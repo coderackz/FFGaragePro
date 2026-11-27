@@ -38,6 +38,8 @@ const DAY = 86_400_000;
 /** Signing in and out, and counting a print (read-only garages can still view and print). */
 const WRITE_ALLOWED_WHEN_READ_ONLY = new Set(["/api/auth/login", "/api/auth/logout", "/api/documents/:id/prints"]);
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const SIGN_LIMIT = 30;
+const SIGN_WINDOW_MS = 10 * 60_000;
 
 export const garageLicence = (g: GarageRow, now: number) =>
   licenceState({ status: g.status, trialEndsAt: g.trial_ends_at, paidUntil: g.paid_until, pausedAt: g.paused_at }, new Date(now));
@@ -86,6 +88,17 @@ export async function createCloudServer(o: CloudOptions): Promise<CloudServer> {
   outbox = new CloudOutbox(admin, host, { now, mailerFor: o.mailerFor });
   integrations = new CloudIntegrations(admin, host, { now });
   const cloudApp = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
+  /** The client's signing page has no sign-in: at most SIGN_LIMIT calls per address per 10 minutes. */
+  const signHits = new Map<string, number[]>();
+  const signAllowed = (ip: string) => {
+    const t = now();
+    const recent = (signHits.get(ip) ?? []).filter((x) => t - x < SIGN_WINDOW_MS);
+    if (recent.length >= SIGN_LIMIT) return false;
+    recent.push(t);
+    signHits.set(ip, recent);
+    if (signHits.size > 10_000) for (const [k, v] of signHits) if (!v.some((x) => t - x < SIGN_WINDOW_MS)) signHits.delete(k);
+    return true;
+  };
 
   const garageFromHeader = (value: unknown): GarageRow | undefined => {
     const code = typeof value === "string" ? normalizeGarageCode(value) : null;
@@ -109,6 +122,8 @@ export async function createCloudServer(o: CloudOptions): Promise<CloudServer> {
   if (o.webDir && existsSync(o.webDir)) {
     await cloudApp.register(fastifyStatic, { root: o.webDir, prefix: "/", index: ["index.html"] });
     cloudApp.setNotFoundHandler((req, reply) => {
+      // The client's signing page: a small page of its own (no garage app, no sign-in).
+      if (req.method === "GET" && /^\/sign\/[^/]+\/[^/?]+/.test(req.url)) return reply.sendFile("sign.html");
       if (req.method === "GET" && !req.url.startsWith("/api") && !req.url.startsWith("/admin/api")) return reply.sendFile("index.html");
       return reply.status(404).send({ error: "Not found" });
     });
@@ -119,6 +134,17 @@ export async function createCloudServer(o: CloudOptions): Promise<CloudServer> {
     const path = (req.url ?? "/").split("?")[0]!;
     if (!path.startsWith("/api/") || path.startsWith("/api/cloud/") || path === "/api/health") return cloudApp.routing(req, res);
 
+    // The client's signing page: the garage code is in the path, and the token is the only key.
+    const sign = /^\/api\/sign\/([^/]+)\/([^/]+)$/.exec(path);
+    if (sign || path.startsWith("/api/public/")) {
+      // The proxy in front adds the caller's address last (anything before it the caller could have written).
+      const ip = (req.headers["x-forwarded-for"] as string | undefined)?.split(",").at(-1)?.trim() || req.socket.remoteAddress || "?";
+      if (!signAllowed(ip)) return sendJson(res, 429, { error: "Too many tries. Wait a few minutes and try again." });
+    }
+    if (sign) {
+      req.headers[GARAGE_HEADER] = sign[1]!;
+      req.url = `/api/public/sign/${sign[2]}`;
+    }
     // Providers' webhooks and OAuth callbacks can't send the garage header: the garage code is in the path instead.
     const hook = /^\/api\/hooks\/([^/]+)\/(.+)$/.exec(path);
     if (hook) {

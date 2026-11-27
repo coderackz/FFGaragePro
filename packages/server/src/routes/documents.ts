@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit";
 import { phoneHas, phoneSearch } from "../phones";
@@ -15,7 +16,7 @@ import { checkStockAvailable, costTakenFor, documentCost, kitParts, kitPartsOf, 
 import { chainOf, checkLineUnits, lineUnits, returnUnits } from "../units";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
 import { getSettings } from "../settings";
-import { garage } from "./setup";
+import { garage, garageOut } from "./setup";
 import { codeProblem, findCode } from "../promo/codes";
 
 interface DocRow {
@@ -427,7 +428,8 @@ export function documentRoutes(
       printCount: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM document_prints WHERE document_id = ?", [id])!.n,
       customer, vehicle, source, derived, creditNotes,
       revision: d.revision ?? 0,
-      approval: approvalOf(d),
+      approval: d.approved_at ? { ...approvalOf(d)!, signature: signatureOf(d) } : null,
+      ...signingLinkOf(d),
       qc: d.type === "jobcard" && d.qc_result
         ? { result: d.qc_result, at: d.qc_at, note: d.qc_note, by: d.qc_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [d.qc_by])?.name ?? null : null }
         : null,
@@ -724,6 +726,143 @@ export function documentRoutes(
     const v = db.get<{ snapshot_json: string }>("SELECT snapshot_json FROM document_versions WHERE document_id = ? AND revision = ?", [req.params.id, Number(req.params.revision)]);
     if (!v) throw notFound("No such version");
     return { document: JSON.parse(v.snapshot_json) };
+  });
+
+  // ---- The client's signing link: the client approves an estimate on a page of its own (served by the cloud) ----
+
+  interface LinkRow {
+    id: string; document_id: string; revision: number; token_hash: string; expires_at: string; created_by: string | null; created_at: string;
+    voided_at: string | null; signed_at: string | null; signed_name: string | null; signature_png: string | null;
+  }
+  const LINK_DAYS = 14;
+  const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+  const latestLink = (docId: string) =>
+    db.get<LinkRow>("SELECT * FROM estimate_links WHERE document_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [docId]) ?? null;
+
+  /** Where a link stands: open to sign, signed, or why it no longer works. */
+  function linkState(l: LinkRow, e: DocRow | undefined): "open" | "signed" | "voided" | "expired" | "changed" {
+    if (l.signed_at) return "signed";
+    if (l.voided_at) return "voided";
+    if (!e || e.revision !== l.revision || !["draft", "sent"].includes(e.status)) return "changed";
+    if (Date.parse(l.expires_at) <= auth.clock()) return "expired";
+    // A newer link replaced it.
+    if (latestLink(e.id)?.id !== l.id) return "voided";
+    return "open";
+  }
+
+  /** The estimate's latest link, as the garage's screens see it (never the token: only its hash is kept). */
+  function signingLinkOf(d: DocRow) {
+    if (d.type !== "estimate") return {};
+    const l = latestLink(d.id);
+    if (!l) return { signingLink: null };
+    const by = l.created_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [l.created_by])?.name ?? null : null;
+    return { signingLink: { createdAt: l.created_at, createdBy: by, expiresAt: l.expires_at, state: linkState(l, d), signedAt: l.signed_at, signedName: l.signed_name } };
+  }
+
+  /** The signature an estimate was approved with online (for the screen and the printout). */
+  const signatureOf = (d: DocRow) =>
+    d.approved_via === "link"
+      ? db.get<{ signature_png: string | null }>("SELECT signature_png FROM estimate_links WHERE document_id = ? AND signed_at IS NOT NULL ORDER BY signed_at DESC LIMIT 1", [d.id])?.signature_png ?? null
+      : null;
+
+  /** "Signing link": a new link for a draft or sent estimate (any earlier one stops working). The token is shown once. */
+  app.post<{ Params: { id: string } }>("/api/documents/:id/signing-link", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "documents.edit");
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(auth.clock() + LINK_DAYS * 86_400_000).toISOString();
+    db.tx(() => {
+      const e = getDoc(req.params.id);
+      if (!e) throw notFound("Document not found");
+      if (e.type !== "estimate") throw badRequest("Only estimates are signed online");
+      if (!["draft", "sent"].includes(e.status)) throw conflict(`${e.number} is ${e.status === "approved" ? "already approved" : "converted"}`);
+      if (!db.get("SELECT 1 FROM document_lines WHERE document_id = ?", [e.id])) throw badRequest("Add the work to the estimate first");
+      const t = now();
+      db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [t, e.id]);
+      db.run(
+        "INSERT INTO estimate_links (id, document_id, revision, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [newId(), e.id, e.revision, hashToken(token), expiresAt, user.id, t],
+      );
+      // Sent to the client now.
+      if (e.status === "draft") db.run("UPDATE documents SET status = 'sent', updated_at = ? WHERE id = ?", [t, e.id]);
+      audit(db, { action: "estimate.link", entity: "document", entityId: e.id, after: { document: e.number }, userId: user.id });
+    });
+    return { token, expiresAt, document: full(req.params.id, user) };
+  });
+
+  /** "Void link": the estimate's link stops working. */
+  app.post<{ Params: { id: string } }>("/api/documents/:id/signing-link/void", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "documents.edit");
+    db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [now(), req.params.id]);
+    return { document: full(req.params.id, user) };
+  });
+
+  /** What the client's page shows: the printed estimate's content (no costs), or only why the link doesn't work. */
+  function signView(l: LinkRow) {
+    const e = getDoc(l.document_id);
+    const state = linkState(l, e);
+    const g = garage(db);
+    const garageInfo = g ? { name: g.name, phone: g.phone, email: g.email, address: garageOut(db, g).address } : null;
+    if (!e || (state !== "open" && state !== "signed")) return { state, garage: garageInfo };
+    // A signed link shows the version that was signed (its lines, with what was declined), even after a later change.
+    const shown = state === "signed" && e.revision !== l.revision
+      ? JSON.parse(db.get<{ snapshot_json: string }>("SELECT snapshot_json FROM document_versions WHERE document_id = ? AND revision = ?", [e.id, l.revision])?.snapshot_json ?? "null")
+      : null;
+    const d = shown ?? full(e.id, { id: "", name: "", username: "", role: "advisor" });
+    return {
+      state, garage: garageInfo,
+      signed: state === "signed" ? { name: l.signed_name, at: l.signed_at } : null,
+      estimate: {
+        number: d.number, date: d.createdAt, customerName: d.customer?.name ?? null, notes: d.notes, pricesIncludeVat: d.pricesIncludeVat,
+        vehicle: d.vehicle ? { plate: d.vehicle.plate, make: d.vehicle.make, model: d.vehicle.model, year: d.vehicle.year } : null,
+        lines: (d.lines as { kind: string; description: string; details: string | null; qty: number; unit: string | null; unitPriceFils: number; discountPct: number; grossFils: number; declined: boolean; suppliedBy: string; condition: string }[]).map((x) => ({
+          kind: x.kind, description: x.description, details: x.details, qty: x.qty, unit: x.unit, unitPriceFils: x.unitPriceFils, discountPct: x.discountPct,
+          grossFils: x.grossFils, declined: x.declined, used: x.condition === "used", suppliedByFleetFix: x.suppliedBy === "fleetfix",
+        })),
+        totals: d.totals,
+      },
+    };
+  }
+
+  const linkByToken = (token: string) =>
+    /^[A-Za-z0-9_-]{20,100}$/.test(token) ? db.get<LinkRow>("SELECT * FROM estimate_links WHERE token_hash = ?", [hashToken(token)]) : undefined;
+
+  /** The client's page (no sign-in: the token is the key). */
+  app.get<{ Params: { token: string } }>("/api/public/sign/:token", async (req) => {
+    const l = linkByToken(req.params.token);
+    if (!l) throw notFound("This link isn't valid. Ask the garage for a new one.");
+    return signView(l);
+  });
+
+  /** The client approves: their name, signature and the lines they left unticked. Recorded as "Signed online". */
+  app.post<{ Params: { token: string } }>("/api/public/sign/:token", async (req) => {
+    const input = estimateSignSchema.parse(req.body);
+    const result = db.tx(() => {
+      const l = linkByToken(req.params.token);
+      if (!l) throw notFound("This link isn't valid. Ask the garage for a new one.");
+      const e = getDoc(l.document_id)!;
+      const state = linkState(l, e);
+      if (state === "signed") throw conflict("This estimate is already approved. Thank you.");
+      if (state === "expired") throw conflict("This link has expired. Ask the garage for a new one.");
+      if (state !== "open") throw conflict("This estimate has changed. Ask the garage for a new link.");
+      const lines = currentLines(e.id);
+      const declined = new Set(input.declined);
+      if (input.declined.some((p) => p >= lines.length)) throw badRequest("That line isn't on the estimate");
+      if (declined.size >= lines.length) throw badRequest("Tick the work you approve");
+      // The approval acts as whoever sent the link (the job card's lines and stock follow, as with Record approval).
+      const sender = (l.created_by && db.get<SessionUser>("SELECT id, name, username, role FROM users WHERE id = ?", [l.created_by]))
+        || db.get<SessionUser>("SELECT id, name, username, role FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1")!;
+      writeLines(e.id, lines.map((x, i) => ({ ...x, declined: declined.has(i) })), sender.id);
+      const t = now();
+      recordApproval(getDoc(e.id)!, { via: "link", byName: input.name, at: t, note: null, recordedBy: null }, sender);
+      db.run("UPDATE estimate_links SET signed_at = ?, signed_name = ?, signature_png = ?, signed_ip = ?, signed_agent = ? WHERE id = ?", [
+        t, input.name, input.signature, req.ip ?? null, String(req.headers["user-agent"] ?? "").slice(0, 300) || null, l.id,
+      ]);
+      audit(db, { action: "estimate.signed", entity: "document", entityId: e.id, after: { document: e.number, name: input.name }, userId: null });
+      return db.get<LinkRow>("SELECT * FROM estimate_links WHERE id = ?", [l.id])!;
+    });
+    return signView(result);
   });
 
   /**
