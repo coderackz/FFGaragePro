@@ -866,12 +866,14 @@ export function documentRoutes(
   });
 
   /**
-   * A job card with no estimate (a walk-in who agreed at the counter): its approval recorded on it, and it becomes
-   * Approved, so its parts leave the shelf. One with an estimate is approved through the estimate.
+   * A job card with no estimate (a walk-in who agreed at the counter), or one converted from an estimate that wasn't
+   * approved: its approval recorded on it, and it becomes Approved, so its parts leave the shelf. One with an estimate
+   * still open is approved through the estimate.
    */
   function approveJob(job: DocRow, a: { via: string; byName: string; at: string; note: string | null }, user: SessionUser) {
+    // Its estimate takes the approval, unless it was converted before it was approved (the old way): then here.
     const e = jobEstimate(job);
-    if (e) throw conflict(`Record the approval on ${e.number}`);
+    if (e && e.status !== "converted") throw conflict(`Record the approval on ${e.number}`);
     if (job.status !== "open") throw conflict(`${job.number} is already approved`);
     db.run(
       `UPDATE documents SET status = 'approved', approved_at = ?, approved_via = ?, approved_by_name = ?, approval_note = ?, approval_recorded_by = ?,

@@ -79,6 +79,9 @@ test("tyres by DOT, batteries by serial, and kits", async ({ page, request }) =>
   await shot("03-jobcard");
   const saved = (await api("get", `/api/documents/${jc.id}`)).document;
   expect(saved.lines.find((l: { partId: string }) => l.partId === tyre.id).units.map((u: { code: string }) => u.code)).toEqual(["2524", "2524"]);
+  // Open, the kit's parts are still on the shelf; approved (at the counter), they leave it.
+  expect((await api("get", `/api/parts/${oil.id}`)).part.onHand).toBe(20);
+  await api("post", `/api/documents/${jc.id}/approve`, { via: "in_person", byName: "Ali Hassan", declined: [] });
   expect((await api("get", `/api/parts/${oil.id}`)).part.onHand).toBe(15.5);
   expect((await api("get", `/api/parts/${filter.id}`)).part.onHand).toBe(4);
 

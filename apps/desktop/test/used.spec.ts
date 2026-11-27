@@ -136,10 +136,10 @@ test.describe.serial("used parts", () => {
     await page.goto(`/#/documents/${first.id}`);
     await page.getByRole("button", { name: "Create invoice" }).click();
     await expect(page.getByText("INV-00001", { exact: true })).toBeVisible();
-    expect(dialogs).toEqual([]);
+    expect(dialogs).toEqual([`${first.number} hasn't passed QC. Invoice anyway?`]); // bought: nothing about the used part
     await page.getByRole("button", { name: "Issue invoice" }).click();
     await expect(page.getByText("INV-00001 issued")).toBeVisible();
-    expect(dialogs).toHaveLength(1); // the usual "Issue this tax invoice?"
+    expect(dialogs).toHaveLength(2); // and the usual "Issue this tax invoice?"
     await expect(page.getByText(`Warranty until ${shown(day(7))}`)).toBeVisible();
     expect((await api("get", "/api/parts")).parts).toEqual([]);
   });
@@ -157,7 +157,9 @@ test.describe.serial("used parts", () => {
     await expect(page.getByText("INV-00002", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Issue invoice" }).click();
     await expect(page.getByText("INV-00002 issued")).toBeVisible();
-    expect(dialogs[0]).toBe(`Warranty on Alternator ended on ${shown(day(-7))}. The invoice will print no warranty remaining.`);
+    // Invoiced before QC (asked first), then the warranty is said before issuing.
+    expect(dialogs[0]).toBe(`${jc.number} hasn't passed QC. Invoice anyway?`);
+    expect(dialogs[1]).toBe(`Warranty on Alternator ended on ${shown(day(-7))}. The invoice will print no warranty remaining.`);
     // The same seller, not a second one.
     expect((await api("get", "/api/suppliers")).suppliers.filter((s: { name: string }) => s.name === "Al Sajaa Used Parts")).toHaveLength(1);
   });

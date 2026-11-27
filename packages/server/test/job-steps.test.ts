@@ -119,6 +119,11 @@ describe("job card steps", () => {
     const fromDraft = (await call(app, "POST", `/api/documents/${b.id}/convert`, accountant, {})).body.document;
     expect(fromDraft.status).toBe("open");
     expect(await stock()).toBe(4);
+    // Its estimate is converted and can't be approved any more: the approval is recorded on the job card.
+    const res = await call(app, "POST", `/api/documents/${fromDraft.id}/approve`, accountant, { via: "phone", byName: "Ahmed", declined: [] });
+    expect(res.status).toBe(200);
+    expect(res.body.document.status).toBe("approved");
+    expect(await stock()).toBe(3);
   });
 
   it("an Open job card invoiced straight away takes its stock when the invoice is issued", async () => {

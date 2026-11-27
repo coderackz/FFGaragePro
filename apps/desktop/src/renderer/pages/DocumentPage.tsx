@@ -415,9 +415,9 @@ function DocumentScreen() {
   const onConvert = () => run("convert", async () => {
     const id = await saveFirst();
     if (!id) return;
-    if (type === "jobcard" && doc && doc.status !== "completed" && !window.confirm(`${doc.number} hasn't passed QC. Invoice anyway?`)) return;
     const unbought = type === "jobcard" ? draftRef.current.lines.find((l) => lineCounts(l) && l.kind === "part" && l.condition === "used" && !l.poLineId) : undefined;
     if (unbought && !window.confirm(`${unbought.description.trim()} is marked used but its purchase isn't recorded. After converting it can't be bought here, and its cost stays pending. Convert anyway?`)) return;
+    if (type === "jobcard" && doc && doc.status !== "completed" && !window.confirm(`${doc.number} hasn't passed QC. Invoice anyway?`)) return;
     const res = await approval.withApproval((a) => post<{ document: DocumentFull; warning?: string }>(`/api/documents/${id}/convert`, { approval: a }));
     toast.success(`${res.document.number} created`);
     if (res.warning) toast.warning(res.warning);
@@ -657,7 +657,7 @@ function DocumentScreen() {
             )}
             {doc && type === "jobcard" && can("documents.edit") && (
               <>
-                {doc.status === "open" && !doc.estimate && (
+                {doc.status === "open" && (!doc.estimate || doc.estimate.status === "converted") && (
                   <Button onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
                 )}
                 {doc.status === "approved" && <Button variant="primary" busy={busy === "step:start"} onClick={() => onStep("start")}>Start work</Button>}
