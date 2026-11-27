@@ -100,3 +100,10 @@ export async function orderRequest(app: App, token: string, poId: string, suppli
     version: priced.purchaseOrder.version, choices: lines.map((l) => ({ poLineId: l.id, supplierId })),
   })).purchaseOrders[0];
 }
+
+/** A job card's client approval (a walk-in, recorded at the counter): from Open, its parts leave the shelf. */
+export async function approveJob(app: App, token: string, jobId: string) {
+  const res = await call(app, "POST", `/api/documents/${jobId}/approve`, token, { via: "in_person", byName: "Customer", declined: [] });
+  if (res.status !== 200) throw new Error(JSON.stringify(res.body));
+  return res.body.document;
+}

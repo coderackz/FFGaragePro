@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
 import { z } from "zod";
 import { audit } from "../audit";
@@ -31,6 +31,8 @@ interface DocRow {
   /** An estimate for a job card; its version (EST-00012-1 is 1); the client's approval as recorded. */
   for_job_id: string | null; revision: number; approved_at: string | null; approved_via: string | null; approved_by_name: string | null;
   approval_note: string | null; approval_recorded_by: string | null; series: string;
+  /** A job card's last QC: passed or failed, by whom, when, why. */
+  qc_result: "passed" | "failed" | null; qc_by: string | null; qc_at: string | null; qc_note: string | null;
 }
 interface LineRow {
   id: string; position: number; kind: string; description: string; qty: number; unit_price_fils: number;
@@ -52,7 +54,8 @@ const awaitingVendor = (l: LineRow) =>
 /** Statuses a user may set by hand; the rest come from convert / issue / payments. */
 const MANUAL_STATUSES: Record<DocType, readonly string[]> = {
   estimate: ["draft", "sent", "approved"],
-  jobcard: ["open", "in_progress", "completed"],
+  // A job card moves through its steps (Record approval, Start work, QC…), never by setting a status.
+  jobcard: [],
   invoice: [],
   credit_note: [],
 };
@@ -246,7 +249,7 @@ export function documentRoutes(
   /** Replaces a document's lines. A job card's stock follows its lines straight away. */
   /** A line as written: a kit line copied from another document keeps the parts its kit had there (kitJson). */
   type LineWrite = LineInput & { kitJson?: string | null; declined?: boolean };
-  function writeLines(docId: string, input: LineWrite[], userId: string): void {
+  function writeLines(docId: string, input: LineWrite[], userId: string, opts: { block?: boolean } = {}): void {
     for (const l of input) if (l.partId && !db.get("SELECT 1 FROM parts WHERE id = ?", [l.partId])) throw badRequest("Part not found");
     const doc = getDoc(docId);
     // Estimates never fit anything; on other documents the tyres and batteries named must be free for this work.
@@ -290,7 +293,7 @@ export function documentRoutes(
     db.run("UPDATE documents SET net_fils = ?, vat_fils = ?, gross_fils = ?, promo_discount_fils = ?, updated_at = ? WHERE id = ?", [
       net, vat, gross, promo?.discountFils ?? 0, now(), docId,
     ]);
-    if (getDoc(docId)?.type === "jobcard") reconcileDocumentStock(db, docId, userId, { block: blockStock() });
+    if (getDoc(docId)?.type === "jobcard") reconcileDocumentStock(db, docId, userId, { block: opts.block ?? blockStock() });
   }
 
   function checkVehicle(customerId: string, vehicleId: string | null | undefined): void {
@@ -304,7 +307,7 @@ export function documentRoutes(
     user: SessionUser,
     d: {
       type: DocType; customerId: string; vehicleId: string | null; odometer: number | null; notes: string | null; sourceId: string | null;
-      pricesIncludeVat: boolean;
+      pricesIncludeVat: boolean; status?: string;
     },
     lines: LineInput[],
     reserved: Reserved | null,
@@ -316,7 +319,7 @@ export function documentRoutes(
       `INSERT INTO documents (id, type, series, seq, number, status, customer_id, vehicle_id, odometer, notes, source_id, prices_include_vat,
          created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, d.type, series, seq, number, DOC_STATUSES[d.type][0], d.customerId, d.vehicleId, d.odometer, d.notes, d.sourceId, d.pricesIncludeVat ? 1 : 0, user.id, t, t],
+      [id, d.type, series, seq, number, d.status ?? DOC_STATUSES[d.type][0], d.customerId, d.vehicleId, d.odometer, d.notes, d.sourceId, d.pricesIncludeVat ? 1 : 0, user.id, t, t],
     );
     writeLines(id, lines, user.id);
     if (d.vehicleId && d.odometer) {
@@ -425,6 +428,9 @@ export function documentRoutes(
       customer, vehicle, source, derived, creditNotes,
       revision: d.revision ?? 0,
       approval: approvalOf(d),
+      qc: d.type === "jobcard" && d.qc_result
+        ? { result: d.qc_result, at: d.qc_at, note: d.qc_note, by: d.qc_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [d.qc_by])?.name ?? null : null }
+        : null,
       ...est.doc,
       lines: lines.map((l) => ({
         declined: !!l.declined, ...est.line(l),
@@ -490,7 +496,7 @@ export function documentRoutes(
     // Everything that can refuse the save runs before a number is taken (on a linked PC, from the cloud's series).
     checkVehicle(input.customerId, input.vehicleId);
     const approved = checkDiscounts(user, null, input.lines, input.approval);
-    if (input.type === "jobcard" && blockStock()) checkStockAvailable(db, input.lines, []);
+    // A new job card is Open: it takes no stock until the client approves.
     const limit = input.type === "jobcard"
       ? checkCreditLimit(user, input.customerId, docTotals(input.lines, vatRate(), getSettings(db).tax.pricesIncludeVat).grossFils, input.approval)
       : {};
@@ -648,16 +654,20 @@ export function documentRoutes(
       out.push({ ...j, qty: a.qty, unitPriceFils: a.unitPriceFils, discountPct: a.discountPct, details: a.details, unit: a.unit });
     }
     est.forEach((a, i) => { if (!used.has(i) && !a.declined) out.push({ ...a, declined: false, poLineId: null, unitIds: [] }); });
-    writeLines(job.id, out, userId);
+    // The client's yes is a fact: it never fails for stock (the shelf may go below zero, as sync allows).
+    writeLines(job.id, out, userId, { block: false });
   }
 
   /** Records an estimate's approval (how, who, when, who recorded it) and writes it back to its job card. */
-  function recordApproval(e: DocRow, a: { via: string; byName: string | null; at: string; note: string | null }, user: SessionUser) {
+  function recordApproval(e: DocRow, a: { via: string; byName: string | null; at: string; note: string | null; recordedBy?: string | null }, user: SessionUser) {
     db.run(
       `UPDATE documents SET status = 'approved', approved_at = ?, approved_via = ?, approved_by_name = ?, approval_note = ?, approval_recorded_by = ?,
          updated_at = ? WHERE id = ?`,
-      [a.at, a.via, a.byName, a.note, user.id, now(), e.id],
+      [a.at, a.via, a.byName, a.note, a.recordedBy === undefined ? user.id : a.recordedBy, now(), e.id],
     );
+    // Its job card is approved too (from Open), so its parts now leave the shelf.
+    const job = estimateJob(e);
+    if (job && job.status === "open") db.run("UPDATE documents SET status = 'approved', updated_at = ? WHERE id = ?", [now(), job.id]);
     writeBack(getDoc(e.id)!, user.id);
   }
 
@@ -716,6 +726,59 @@ export function documentRoutes(
     return { document: JSON.parse(v.snapshot_json) };
   });
 
+  /**
+   * A job card with no estimate (a walk-in who agreed at the counter): its approval recorded on it, and it becomes
+   * Approved, so its parts leave the shelf. One with an estimate is approved through the estimate.
+   */
+  function approveJob(job: DocRow, a: { via: string; byName: string; at: string; note: string | null }, user: SessionUser) {
+    const e = jobEstimate(job);
+    if (e) throw conflict(`Record the approval on ${e.number}`);
+    if (job.status !== "open") throw conflict(`${job.number} is already approved`);
+    db.run(
+      `UPDATE documents SET status = 'approved', approved_at = ?, approved_via = ?, approved_by_name = ?, approval_note = ?, approval_recorded_by = ?,
+         updated_at = ? WHERE id = ?`,
+      [a.at, a.via, a.byName, a.note, user.id, now(), job.id],
+    );
+    reconcileDocumentStock(db, job.id, user.id, { block: false });
+  }
+
+  /** A job card's steps: Approved → In progress → QC → Completed (QC failed goes back; Completed can be reopened). */
+  const STEP_MOVES: Record<JobStep, { from: string; to: string; label: string }> = {
+    start: { from: "approved", to: "in_progress", label: "Work started" },
+    ready_for_qc: { from: "in_progress", to: "qc", label: "Ready for QC" },
+    qc_passed: { from: "qc", to: "completed", label: "QC passed" },
+    qc_failed: { from: "qc", to: "in_progress", label: "QC failed" },
+    reopen: { from: "completed", to: "in_progress", label: "Reopened" },
+  };
+
+  app.post<{ Params: { id: string } }>("/api/documents/:id/step", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "documents.edit");
+    const { step, note } = jobStepSchema.parse(req.body);
+    db.tx(() => {
+      const d = getDoc(req.params.id);
+      if (!d) throw notFound("Document not found");
+      if (d.type !== "jobcard") throw badRequest("Only job cards have steps");
+      if (d.status === "converted") throw conflict(`${d.number} has been invoiced`);
+      const move = STEP_MOVES[step];
+      if (d.status === "open") throw conflict(`${d.number} isn't approved yet`);
+      if (d.status !== move.from) throw conflict(`${d.number} is ${d.status === "in_progress" ? "in progress" : d.status === "qc" ? "waiting for QC" : d.status}`);
+      if (step === "qc_failed" && !note) throw badRequest("Say what needs fixing");
+      const t = now();
+      if (step === "qc_passed" || step === "qc_failed") {
+        db.run("UPDATE documents SET status = ?, qc_result = ?, qc_by = ?, qc_at = ?, qc_note = ?, updated_at = ? WHERE id = ?", [
+          move.to, step === "qc_passed" ? "passed" : "failed", user.id, t, note, t, d.id,
+        ]);
+      } else if (step === "reopen") {
+        db.run("UPDATE documents SET status = ?, qc_result = NULL, qc_by = NULL, qc_at = NULL, qc_note = NULL, updated_at = ? WHERE id = ?", [move.to, t, d.id]);
+      } else {
+        db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [move.to, t, d.id]);
+      }
+      audit(db, { action: `job.${step}`, entity: "document", entityId: d.id, after: { document: d.number, step: move.label, note }, userId: user.id });
+    });
+    return { document: full(req.params.id, user) };
+  });
+
   /** "Record approval": the client approved the estimate — how, who, when — and which lines they declined. */
   app.post<{ Params: { id: string } }>("/api/documents/:id/approve", async (req) => {
     const user = sessionUser(db, req);
@@ -723,10 +786,14 @@ export function documentRoutes(
     const input = estimateApprovalSchema.parse(req.body);
     const at = input.at ?? now();
     if (Date.parse(at) > Date.now() + 120_000) throw badRequest("The approval can't be later than now");
-    db.tx(() => {
+    const jobId = db.tx(() => {
       const e = getDoc(req.params.id);
       if (!e) throw notFound("Document not found");
-      if (e.type !== "estimate") throw badRequest("Only estimates are approved");
+      if (e.type === "jobcard") {
+        approveJob(e, { via: input.via, byName: input.byName, at, note: input.note }, user);
+        return e.id;
+      }
+      if (e.type !== "estimate") throw badRequest("Only estimates and job cards are approved");
       if (e.status === "approved") throw conflict(`${e.number} is already approved`);
       if (e.status === "converted") throw conflict(`${e.number} has been converted`);
       const declined = new Set(input.declined);
@@ -734,16 +801,28 @@ export function documentRoutes(
       if (input.declined.some((p) => p >= lines.length)) throw badRequest("That line isn't on the estimate");
       writeLines(e.id, lines.map((l, i) => ({ ...l, declined: declined.has(i) })), user.id);
       recordApproval(getDoc(e.id)!, { via: input.via, byName: input.byName, at, note: input.note }, user);
+      return estimateJob(getDoc(e.id)!)?.id ?? null;
     });
-    return { document: full(req.params.id, user) };
+    const warning = jobId ? belowZero(jobId) : null;
+    return { document: full(req.params.id, user), ...(warning ? { warning } : {}) };
   });
+
+  /** After an approval took a job card's parts: the shelf counts it left below zero (the approval never fails for stock). */
+  function belowZero(jobId: string): string | null {
+    const low = db.all<{ part_no: string; on_hand: number; unit: string }>(
+      `SELECT DISTINCT p.part_no, p.on_hand, p.unit FROM stock_movements m JOIN parts p ON p.id = m.part_id
+       WHERE m.document_id = ? AND p.stocked = 1 AND p.on_hand < 0 ORDER BY p.part_no`, [jobId],
+    );
+    return low.length ? `Not enough on the shelf: ${low.map((p) => `${p.part_no} is at ${p.on_hand} ${p.unit}`).join(", ")}. Order more.` : null;
+  }
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/convert", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, "documents.edit");
     const before = getDoc(req.params.id);
     const convertsTo = before && CONVERTS_TO[before.type as DocType];
-    if (before && convertsTo === "jobcard" && blockStock()) {
+    // A job card from an approved estimate starts Approved and takes its stock; from one not approved, Open (none).
+    if (before && convertsTo === "jobcard" && before.status === "approved" && blockStock()) {
       const lines = db.all<{ kind: string; part_id: string | null; qty: number; supplied_by: string }>(
         "SELECT kind, part_id, qty, supplied_by FROM document_lines WHERE document_id = ?", [before.id],
       ).map((l) => ({ kind: l.kind, partId: l.part_id, qty: l.qty, suppliedBy: l.supplied_by }));
@@ -768,7 +847,10 @@ export function documentRoutes(
         partId: l.part_id, suppliedBy: l.supplied_by as LineInput["suppliedBy"], poLineId: l.po_line_id, unitIds: unitIdsOf(l), kitJson: l.kit_json ?? null,
         details: l.details ?? null, unit: l.unit ?? null, condition: l.condition,
       }));
-      const newDocId = insertDoc(user, { type: target, customerId: d.customer_id, vehicleId: d.vehicle_id, odometer: d.odometer, notes: d.notes, sourceId: d.id, pricesIncludeVat: !!d.prices_include_vat }, lines, target === convertsTo ? reserved : null);
+      const newDocId = insertDoc(user, {
+        type: target, customerId: d.customer_id, vehicleId: d.vehicle_id, odometer: d.odometer, notes: d.notes, sourceId: d.id, pricesIncludeVat: !!d.prices_include_vat,
+        ...(target === "jobcard" && d.status === "approved" ? { status: "approved" } : {}),
+      }, lines, target === convertsTo ? reserved : null);
       // The overall discount goes with the work, with its confirmation.
       if (d.discount_kind) {
         db.run(

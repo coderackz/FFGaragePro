@@ -97,15 +97,18 @@ function takenByPart(db: Db, ids: string[]): Map<string, { qty: number; costFils
 }
 
 /**
- * Makes the stock taken for a document's chain equal to the stocked, garage-supplied part lines on it,
+ * Makes the stock taken for a document's chain equal to the stocked, garage-supplied part lines on it (none while a
+ * job card is Open, waiting for the client's approval),
  * by posting only the difference. Saving the same lines twice posts nothing. Then the tracked units (tyres, batteries)
  * named on the lines are fitted to it; returns the units another document already held. Call inside db.tx.
  */
 export function reconcileDocumentStock(db: Db, docId: string, userId: string, opts: { block?: boolean } = {}): UnitConflict[] {
-  const doc = db.get<ChainDoc>("SELECT id, type, source_id FROM documents WHERE id = ?", [docId]);
+  const doc = db.get<ChainDoc & { status: string }>("SELECT id, type, source_id, status FROM documents WHERE id = ?", [docId]);
   // Estimates take nothing; a credit note's returns are its own movements, posted once when it is issued.
   if (!doc || doc.type === "estimate" || doc.type === "credit_note") return [];
-  const wanted = partsWanted(
+  // A job card the client hasn't approved yet takes nothing from the shelf (anything it held goes back).
+  const waiting = doc.type === "jobcard" && doc.status === "open";
+  const wanted = waiting ? new Map<string, number>() : partsWanted(
     db,
     db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
       "SELECT part_id AS partId, qty, supplied_by AS suppliedBy, kit_json AS kitJson FROM document_lines WHERE document_id = ?", [docId],
@@ -126,6 +129,7 @@ export function reconcileDocumentStock(db: Db, docId: string, userId: string, op
       postMovement(db, { partId, qty: -diff, reason: doc.type === "jobcard" ? "job" : "invoice", documentId: docId, userId });
     }
   }
+  // Tyres and batteries named on it are held for it even while it is Open, so no other job takes them.
   return reconcileDocumentUnits(db, docId);
 }
 

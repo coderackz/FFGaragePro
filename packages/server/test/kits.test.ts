@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { call, makeApp, setUp } from "./helpers";
+import { approveJob, call, makeApp, setUp } from "./helpers";
 
 async function garage() {
   const app = await makeApp();
@@ -30,6 +30,8 @@ describe("kits", () => {
     ]);
     // On a job card the kit takes its parts off the shelf.
     const jc = (await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [g.kitLine(1)] })).body.document;
+    expect([await g.onHand(g.filter), await g.onHand(g.oil)]).toEqual([3, 10]); // Open: nothing yet
+    await approveJob(g.app, g.owner, jc.id);
     expect([await g.onHand(g.filter), await g.onHand(g.oil)]).toEqual([2, 5.5]);
     await call(g.app, "PATCH", `/api/documents/${jc.id}`, g.owner, { lines: [g.kitLine(2)] });
     expect([await g.onHand(g.filter), await g.onHand(g.oil)]).toEqual([1, 1]);
@@ -44,6 +46,7 @@ describe("kits", () => {
     expect((await call(g.app, "GET", `/api/parts/${g.kit.id}`, g.owner)).body.part.kitAvailable).toBe(0);
     // A job card that drops the kit puts its parts back.
     const jc2 = (await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [g.kitLine(1)] })).body.document;
+    await approveJob(g.app, g.owner, jc2.id);
     expect(await g.onHand(g.filter)).toBe(0);
     await call(g.app, "PATCH", `/api/documents/${jc2.id}`, g.owner, { lines: [] });
     expect([await g.onHand(g.filter), await g.onHand(g.oil)]).toEqual([1, 1]);
@@ -52,11 +55,12 @@ describe("kits", () => {
   it("kit block", async () => {
     const g = await garage();
     await call(g.app, "PUT", "/api/settings/inventory", g.owner, { belowZero: "block" });
+    const jc = (await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [g.kitLine(2)] })).body.document;
+    await approveJob(g.app, g.owner, jc.id);
     // 3 kits need 13.5 L of oil; there are 10.
-    const r = await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [g.kitLine(3)] });
+    const r = await call(g.app, "PUT", `/api/documents/${jc.id}/lines`, g.owner, { lines: [g.kitLine(3)] });
     expect(r.status).toBe(409);
     expect(r.body.error).toMatch(/5W30/);
-    expect((await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [g.kitLine(2)] })).status).toBe(200);
   });
 
   it("kit rules", async () => {

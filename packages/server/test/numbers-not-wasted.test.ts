@@ -29,15 +29,16 @@ describe("refused saves don't use up numbers", () => {
     }
   });
 
-  it("a job card refused for stock takes no number, created or converted", async () => {
+  it("a job card refused for stock takes no number when converted from an approved estimate", async () => {
     const { app, owner, customer, asked } = await linkedGarage();
     try {
       await call(app, "PUT", "/api/settings/inventory", owner, { belowZero: "block" });
       const part = await createPart(app, owner, {}, { qty: 1, unitCostFils: 2000 });
       const lines = [{ kind: "part", description: "Oil filter", qty: 3, unitPriceFils: 3500, discountPct: 0, partId: part.id }];
       const est = (await call(app, "POST", "/api/documents", owner, { type: "estimate", customerId: customer.id, lines })).body.document;
+      await call(app, "POST", `/api/documents/${est.id}/approve`, owner, { via: "phone", byName: "Ahmed", declined: [] });
       const before = asked();
-      expect((await call(app, "POST", "/api/documents", owner, { type: "jobcard", customerId: customer.id, lines })).body.code).toBe("out_of_stock");
+      // A new job card is Open and takes nothing, so only an approved estimate's job card can be refused.
       expect((await call(app, "POST", `/api/documents/${est.id}/convert`, owner)).body.code).toBe("out_of_stock");
       expect(asked()).toBe(before);
     } finally {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reconcileDocumentStock } from "../src/stock";
-import { call, makeApp, setUp } from "./helpers";
+import { approveJob, call, makeApp, setUp } from "./helpers";
 
 async function garage() {
   const app = await makeApp();
@@ -19,7 +19,8 @@ async function garage() {
   const doc = async (type: string, lines: unknown[]) => {
     const r = await call(app, "POST", "/api/documents", owner, { type, customerId: customer.id, lines });
     if (r.status !== 200) throw new Error(JSON.stringify(r.body));
-    return r.body.document;
+    // A job card takes its stock once the client approves it.
+    return type === "jobcard" ? approveJob(app, owner, r.body.document.id) : r.body.document;
   };
   const partLine = (partId: string, qty: number, unitIds: string[] = []) => ({ kind: "part", partId, description: "x", qty, unitPriceFils: 1000, discountPct: 0, unitIds });
   return { app, owner, part, customer, onHand, doc, partLine };

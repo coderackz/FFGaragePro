@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUser, call, createPart, makeApp, onHand, setUp, type App } from "./helpers";
+import { addUser, approveJob, call, createPart, makeApp, onHand, setUp, type App } from "./helpers";
 
 async function world() {
   const app = await makeApp();
@@ -18,7 +18,8 @@ const labour = { kind: "labour", description: "Fitting", qty: 1, unitPriceFils: 
 async function newDoc(app: App, token: string, type: string, customerId: string, lines: unknown[]) {
   const res = await call(app, "POST", "/api/documents", token, { type, customerId, lines });
   if (res.status !== 200) throw new Error(JSON.stringify(res.body));
-  return res.body.document;
+  // A job card takes its stock once the client approves it.
+  return type === "jobcard" ? approveJob(app, token, res.body.document.id) : res.body.document;
 }
 const putLines = (app: App, token: string, id: string, lines: unknown[]) => call(app, "PUT", `/api/documents/${id}/lines`, token, { lines });
 
@@ -29,9 +30,10 @@ describe("stock follows documents", () => {
     expect(await onHand(app, owner, a.id)).toBe(10);
   });
 
-  it("estimate converted to a job card takes stock", async () => {
+  it("an approved estimate converted to a job card takes stock", async () => {
     const { app, owner, a, customer } = await world();
     const est = await newDoc(app, owner, "estimate", customer.id, [partLine(a, 2)]);
+    await call(app, "POST", `/api/documents/${est.id}/approve`, owner, { via: "phone", byName: "Ahmed", declined: [] });
     const jc = (await call(app, "POST", `/api/documents/${est.id}/convert`, owner)).body.document;
     expect(jc.lines[0].partId).toBe(a.id);
     expect(await onHand(app, owner, a.id)).toBe(8);

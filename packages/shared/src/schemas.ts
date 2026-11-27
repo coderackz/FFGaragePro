@@ -416,6 +416,20 @@ export const estimateApprovalSchema = z.object({
   declined: z.array(z.number().int().min(0).max(499)).max(500).default([]),
 });
 
+/** A job card's next step: Start work, Ready for QC, QC passed / failed (note required), Reopen. */
+export const JOB_STEPS = ["start", "ready_for_qc", "qc_passed", "qc_failed", "reopen"] as const;
+export type JobStep = (typeof JOB_STEPS)[number];
+export const jobStepSchema = z.object({ step: z.enum(JOB_STEPS), note: optionalText(500) });
+
+/** The client approving an estimate on its signing link. */
+export const SIGNATURE_MAX = 200_000;
+export const estimateSignSchema = z.object({
+  name: text(120).min(1, "Enter your name"),
+  signature: z.string().max(SIGNATURE_MAX, "The signature is too large").regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, "Sign in the box"),
+  declined: z.array(z.number().int().min(0).max(499)).max(500).default([]),
+  agree: z.literal(true, { message: "Tick to approve the work" }),
+});
+
 /** "Request parts" on a job card: every part line that can be requested, at once. */
 export const requestPartsSchema = z.object({ documentId: z.string().uuid() });
 

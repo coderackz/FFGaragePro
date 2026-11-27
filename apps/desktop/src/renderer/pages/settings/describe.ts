@@ -97,6 +97,16 @@ export function describeAudit(e: AuditEntry): string {
     }
     case "credit_note.issue":
       return `Issued ${after.creditNote} against ${after.invoice}: ${after.reason}`;
+    case "job.start":
+    case "job.ready_for_qc":
+    case "job.qc_passed":
+    case "job.qc_failed":
+    case "job.reopen":
+      return `${after.document ?? "A job card"}: ${after.step}${after.note ? ` — ${after.note}` : ""}`;
+    case "estimate.link":
+      return `Made a signing link for ${after.document ?? "an estimate"}`;
+    case "estimate.signed":
+      return `${after.document ?? "An estimate"} was signed online by ${after.name}`;
     case "backup.restore":
       return after.file ? `Restored a backup (${after.file})` : "Restored a backup";
     default:

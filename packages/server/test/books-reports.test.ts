@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dubaiDate, SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { addDays } from "../src/books/post";
 import { customerBalance } from "../src/ledger";
-import { call, createPart, makeApp, setUp } from "./helpers";
+import { approveJob, call, createPart, makeApp, setUp } from "./helpers";
 
 const A = SYSTEM_ACCOUNTS;
 const RENT = "00000000-0000-4000-8000-0000000a6010";
@@ -23,6 +23,7 @@ async function day() {
     type: "jobcard", customerId: customer.id,
     lines: [{ kind: "labour", description: "Service", qty: 1, unitPriceFils: 10000, discountPct: 0 }, { kind: "part", description: "Oil filter", qty: 1, unitPriceFils: 6000, discountPct: 0, partId: part.id }],
   })).body.document;
+  await approveJob(app, owner, jc.id);
   const inv = (await call(app, "POST", `/api/documents/${jc.id}/convert`, owner, {})).body.document;
   await call(app, "POST", `/api/documents/${inv.id}/issue`, owner);
   await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 16800, method: "cash" });
@@ -112,6 +113,7 @@ describe("reports", () => {
     const customer = (await call(app, "POST", "/api/customers", owner, { name: "X" })).body.customer;
     const part = await createPart(app, owner, {}, { qty: 2, unitCostFils: 2500 });
     const jc = (await call(app, "POST", "/api/documents", owner, { type: "jobcard", customerId: customer.id, lines: [{ kind: "part", description: "Filter", qty: 1, unitPriceFils: 4000, discountPct: 0, partId: part.id }] })).body.document;
+    await approveJob(app, owner, jc.id);
     const proposal = (await call(app, "GET", "/api/books/opening/proposal", owner)).body;
     const draft = (await call(app, "POST", "/api/books/drafts", owner, { kind: "opening", date: proposal.date, narration: "Opening", lines: proposal.lines })).body.draft;
     const posted = (await call(app, "POST", `/api/books/drafts/${draft.id}/post`, owner)).body.entry;

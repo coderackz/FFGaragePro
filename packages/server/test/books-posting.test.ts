@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dubaiDate, SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { postPending } from "../src/books/pending";
 import { addDays } from "../src/books/post";
-import { call, createPart, makeApp, setUp, type App } from "./helpers";
+import { approveJob, call, createPart, makeApp, setUp, type App } from "./helpers";
 
 const A = SYSTEM_ACCOUNTS;
 const today = () => dubaiDate(new Date().toISOString());
@@ -14,8 +14,11 @@ async function books(startDate = today()) {
   const owner = await setUp(app);
   expect((await call(app, "PUT", "/api/settings/books", owner, { startDate })).status).toBe(200);
   const customer = (await call(app, "POST", "/api/customers", owner, { kind: "company", name: "Gulf Fleet LLC" })).body.customer;
-  const doc = async (type: string, lines: unknown[], extra: Record<string, unknown> = {}) =>
-    (await call(app, "POST", "/api/documents", owner, { type, customerId: customer.id, lines, ...extra })).body.document;
+  const doc = async (type: string, lines: unknown[], extra: Record<string, unknown> = {}) => {
+    const d = (await call(app, "POST", "/api/documents", owner, { type, customerId: customer.id, lines, ...extra })).body.document;
+    // A job card takes its stock (into work in progress) once the client approves it.
+    return type === "jobcard" ? approveJob(app, owner, d.id) : d;
+  };
   const issue = async (id: string) => (await call(app, "POST", `/api/documents/${id}/issue`, owner)).body.document;
   return { app, owner, customer, doc, issue };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dubaiDate, SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { postPending } from "../src/books/pending";
-import { addUser, call, makeApp, setUp } from "./helpers";
+import { approveJob, addUser, call, makeApp, setUp } from "./helpers";
 
 const today = () => dubaiDate(new Date().toISOString());
 
@@ -35,6 +35,7 @@ describe("warranty claims", () => {
     // On the shelf: that's a return, not a claim.
     expect((await g.claim({ partId: battery.id, unitId: u!.id, reason: "Won't hold charge" })).body.error).toMatch(/return it/);
     const jc = (await call(g.app, "POST", "/api/documents", g.owner, { type: "jobcard", customerId: g.customer.id, lines: [{ kind: "part", partId: battery.id, description: "Battery", qty: 1, unitPriceFils: 40000, discountPct: 0, unitIds: [u!.id] }] })).body.document;
+    await approveJob(g.app, g.owner, jc.id);
     const made = await g.claim({ partId: battery.id, unitId: u!.id, documentId: jc.id, reason: "Won't hold charge" });
     expect(made.status).toBe(200);
     expect(made.body.warrantyClaim).toMatchObject({ number: "WC-00001", status: "open", unit: { code: "SN-1" }, documentNumber: jc.number });

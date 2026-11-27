@@ -1691,6 +1691,34 @@ CREATE TABLE document_versions (
 CREATE INDEX document_versions_document ON document_versions(document_id);
 `,
   },
+  {
+    id: 32,
+    // Job card steps (Open → Approved → In progress → QC → Completed) and the client's signing links.
+    // Open job cards from before already took their stock: they become Approved (an Open one now takes none).
+    sql: `
+ALTER TABLE documents ADD COLUMN qc_result TEXT CHECK (qc_result IN ('passed','failed'));
+ALTER TABLE documents ADD COLUMN qc_by TEXT REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN qc_at TEXT;
+ALTER TABLE documents ADD COLUMN qc_note TEXT;
+UPDATE documents SET status = 'approved' WHERE type = 'jobcard' AND status = 'open';
+CREATE TABLE estimate_links (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES documents(id),
+  revision INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  voided_at TEXT,
+  signed_at TEXT,
+  signed_name TEXT,
+  signature_png TEXT,
+  signed_ip TEXT,
+  signed_agent TEXT
+);
+CREATE INDEX estimate_links_document ON estimate_links(document_id);
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

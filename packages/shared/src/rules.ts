@@ -63,7 +63,7 @@ export function can(role: Role, action: Action): boolean {
 /** Status values per document type, in workflow order. */
 export const DOC_STATUSES = {
   estimate: ["draft", "sent", "approved", "converted"],
-  jobcard: ["open", "in_progress", "completed", "converted"],
+  jobcard: ["open", "approved", "in_progress", "qc", "completed", "converted"],
   invoice: ["draft", "issued", "part_paid", "paid"],
   credit_note: ["issued"],
 } as const satisfies Record<DocType, readonly string[]>;
@@ -77,6 +77,7 @@ export const STATUS_LABELS: Record<string, string> = {
   converted: "Converted",
   open: "Open",
   in_progress: "In Progress",
+  qc: "QC",
   completed: "Completed",
   issued: "Issued",
   part_paid: "Part Paid",

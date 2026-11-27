@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FLEETFIX_SUPPLIER_ID } from "@ffgp/shared";
-import { addUser, call, createPart, makeApp, onHand, setUp, type App } from "./helpers";
+import { addUser, approveJob, call, createPart, makeApp, onHand, setUp, type App } from "./helpers";
 
 // Final-review findings: two PCs working on the same job card / purchase order, and costs.
 
@@ -118,6 +118,7 @@ describe("shelf / per-job switch (I2)", () => {
     const { app, owner, advisor, customer } = await world();
     const pads = await createPart(app, owner, { partNo: "BP-77", name: "Brake pads" }, { qty: 2, unitCostFils: 1000 });
     const jc = await jobCard(app, advisor, customer.id, [line(pads, 2)]);
+    await approveJob(app, advisor, jc.id);
     expect(await onHand(app, owner, pads.id)).toBe(0);
     const res = await call(app, "PATCH", `/api/parts/${pads.id}`, owner, { partNo: "BP-77", name: "Brake pads", stocked: false, sellPriceFils: 3500 });
     expect(res.status).toBe(409);
@@ -131,10 +132,11 @@ describe("notes survive status changes (I3)", () => {
     const po = (await call(app, "POST", "/api/purchase-orders", accountant, { supplierId: FLEETFIX_SUPPLIER_ID, notes: "Deliver before 10am", lines: [{ description: "Coolant", qty: 1 }] })).body.purchaseOrder;
     expect((await call(app, "PATCH", `/api/purchase-orders/${po.id}`, accountant, { status: "sent" })).body.purchaseOrder.notes).toBe("Deliver before 10am");
   });
-  it("changing a job card's status keeps its notes", async () => {
+  it("moving a job card on a step keeps its notes", async () => {
     const { app, advisor, customer } = await world();
     const jc = (await call(app, "POST", "/api/documents", advisor, { type: "jobcard", customerId: customer.id, notes: "Noise from front left", lines: [labour] })).body.document;
-    expect((await call(app, "PATCH", `/api/documents/${jc.id}`, advisor, { status: "in_progress" })).body.document.notes).toBe("Noise from front left");
+    await approveJob(app, advisor, jc.id);
+    expect((await call(app, "POST", `/api/documents/${jc.id}/step`, advisor, { step: "start" })).body.document.notes).toBe("Noise from front left");
   });
 });
 
