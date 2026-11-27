@@ -111,7 +111,7 @@ const headCss = (extra = "") => `<style>${PAGE_CSS}${extra}</style>`;
 
 const KIND = { labour: "Labour", part: "Part", other: "Other" } as Record<string, string>;
 /** How an estimate was approved, as printed. */
-const APPROVED_VIA: Record<string, string> = { phone: "by phone", in_person: "in person", signed: "signed copy", reply: "by WhatsApp / email reply" };
+const APPROVED_VIA: Record<string, string> = { phone: "by phone", in_person: "in person", signed: "signed copy", reply: "by WhatsApp / email reply", link: "signed online" };
 
 /** Self-contained A4 HTML for one document. The garage is the seller, so its details lead the page. */
 /**
@@ -236,7 +236,7 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   </div>
   <table class="items"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="8" style="color:#a1a1aa">No items</td></tr>`}</tbody></table>
   <div class="bottom">
-    <div class="notes">${isCredit && doc.reason ? `<h3>${t("Reason")}</h3>${esc(doc.reason)}` : ""}${doc.notes ? `<h3>${t("Notes")}</h3>${esc(doc.notes)}` : ""}${doc.type === "estimate" ? `<div style="margin-top:3mm;color:#71717a">Prices in AED. Estimate valid for ${ds.estimateValidDays} days. Additional work found during repair will be quoted separately.</div>` : ""}${doc.type === "estimate" && doc.approval ? `<div style="margin-top:2mm"><b>Approved</b> ${esc([doc.approval.byName, APPROVED_VIA[doc.approval.via] ?? null, date(doc.approval.at)].filter(Boolean).join(" · "))}</div>` : ""}${isInvoice && ds.warranty ? `<div class="warranty"><b>${t("Warranty")}:</b> ${esc(ds.warranty)}</div>` : ""}${words}</div>
+    <div class="notes">${isCredit && doc.reason ? `<h3>${t("Reason")}</h3>${esc(doc.reason)}` : ""}${doc.notes ? `<h3>${t("Notes")}</h3>${esc(doc.notes)}` : ""}${doc.type === "estimate" ? `<div style="margin-top:3mm;color:#71717a">Prices in AED. Estimate valid for ${ds.estimateValidDays} days. Additional work found during repair will be quoted separately.</div>` : ""}${doc.type === "estimate" && doc.approval ? `<div style="margin-top:2mm"><b>Approved</b> ${esc([doc.approval.byName, APPROVED_VIA[doc.approval.via] ?? null, date(doc.approval.at)].filter(Boolean).join(" · "))}${doc.approval.signature && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(doc.approval.signature) ? `<br><img src="${doc.approval.signature}" alt="Signature" style="height:14mm;margin-top:1mm">` : ""}</div>` : ""}${isInvoice && ds.warranty ? `<div class="warranty"><b>${t("Warranty")}:</b> ${esc(ds.warranty)}</div>` : ""}${words}</div>
     ${totals}
   </div>
   ${terms}

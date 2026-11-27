@@ -8,7 +8,7 @@ const dataDir = mkdtempSync(join(tmpdir(), "ffgp-cloud-e2e-"));
 
 export default defineConfig({
   testDir: "apps/desktop/test",
-  testMatch: "cloud.spec.ts",
+  testMatch: ["cloud.spec.ts", "cloud-signing.spec.ts"],
   outputDir: "test-results/cloud",
   timeout: 150_000,
   use: { baseURL: "http://localhost:4791", viewport: { width: 1440, height: 900 }, colorScheme: "light" },

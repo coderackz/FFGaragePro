@@ -24,6 +24,7 @@ import { DiscountRow, type DiscountRequest } from "../components/document/Discou
 import { ProgressCard } from "../components/document/ProgressCard";
 import { APPROVAL_WAY_LABELS, RecordApprovalDialog } from "../components/document/RecordApprovalDialog";
 import { QcDialog } from "../components/document/QcDialog";
+import { canSignOnline, SigningLinkDialog, SigningLinkStatus } from "../components/document/SigningLinkDialog";
 import { VehicleCard } from "../components/document/VehicleCard";
 import { useOwnerApproval } from "../components/OwnerApproval";
 import { printDocument } from "../print/print";
@@ -588,6 +589,7 @@ function DocumentScreen() {
     if (step === "qc_passed") message("vehicle_ready", res.document);
   });
   const [qc, setQc] = useState<"passed" | "failed" | null>(null);
+  const [linking, setLinking] = useState(false);
 
   const onPrint = (mode: "pdf" | "print") => run(mode, async () => {
     const id = await saveFirst();
@@ -668,6 +670,9 @@ function DocumentScreen() {
                 )}
                 {doc.status === "completed" && <Button busy={busy === "step:reopen"} onClick={() => onStep("reopen")}>Reopen</Button>}
               </>
+            )}
+            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && canSignOnline() && (
+              <Button onClick={() => run("link", async () => { if (await saveFirst()) setLinking(true); })}>Signing link</Button>
             )}
             {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && (
               <Button icon={<ClipboardCheck className="size-4" />} onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
@@ -863,9 +868,13 @@ function DocumentScreen() {
                 <div><b>{APPROVAL_WAY_LABELS[doc.approval.via as keyof typeof APPROVAL_WAY_LABELS] ?? doc.approval.via}</b>{doc.approval.byName ? ` · ${doc.approval.byName}` : ""}</div>
                 <div className="text-zinc-600">{formatDateTime(doc.approval.at)}{doc.approval.recordedBy ? ` · recorded by ${doc.approval.recordedBy}` : ""}</div>
                 {doc.approval.note && <div className="text-zinc-600">{doc.approval.note}</div>}
+                {doc.approval.signature && <img src={doc.approval.signature} alt={`Signature of ${doc.approval.byName ?? "the client"}`} className="mt-1 h-16 rounded border border-zinc-200 bg-white" />}
                 {doc.lines.some((l) => l.declined) && <div className="text-zinc-600">{doc.lines.filter((l) => l.declined).length} declined</div>}
               </div>
             </Card>
+          )}
+          {doc?.signingLink && doc.signingLink.state !== "signed" && (
+            <Card title="Signing link"><SigningLinkStatus link={doc.signingLink} /></Card>
           )}
           {doc?.qc && (
             <Card title="QC">
@@ -973,6 +982,7 @@ function DocumentScreen() {
       )}
       {doc && <PaymentModal open={paying} doc={doc} onClose={() => setPaying(false)} onPaid={(d) => { docQuery.setData({ document: d }); void paymentMessage(d); }} />}
       {doc && (type === "estimate" || type === "jobcard") && <RecordApprovalDialog doc={doc} open={approving} onClose={() => setApproving(false)} onDone={(d) => docQuery.setData({ document: d })} />}
+      {doc && type === "estimate" && <SigningLinkDialog doc={doc} garage={garage} settings={settings ?? DEFAULT_SETTINGS} open={linking} onClose={() => setLinking(false)} onDone={(d) => docQuery.setData({ document: d })} />}
       {doc && type === "jobcard" && <QcDialog number={doc.number} result={qc} busy={busy === "step:qc_passed" || busy === "step:qc_failed"} onClose={() => setQc(null)} onSave={(note) => onStep(qc === "failed" ? "qc_failed" : "qc_passed", note)} />}
       {doc && isInvoice && <CreditNoteDialog invoice={doc} open={crediting} onClose={() => setCrediting(false)} onDone={(cn) => navigate(`/documents/${cn.id}`)} />}
     </>

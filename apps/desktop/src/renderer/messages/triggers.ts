@@ -28,6 +28,8 @@ export interface SendRequest {
   manual?: boolean;
   /** Automatic email already went; only the WhatsApp half is left to ask about. */
   whatsappOnly?: boolean;
+  /** Added after the message text, e.g. the estimate's signing link. */
+  extraText?: string;
 }
 
 // ── The Send dialog is opened from anywhere through this hook-up (SendDialogHost listens). ─────────────────────────
@@ -100,7 +102,8 @@ export async function loadRecipients(r: SendRequest): Promise<{ customer: Custom
 /** Subject and text, filled for `to`. */
 export function compose(r: SendRequest, ev: Pick<MessageEventSettings, "subjectEn" | "textEn">, to: Recipient, balanceFils: number | null) {
   const values = messageValues({ ...r.values, contactName: to.name, balanceFils });
-  return { subject: fillTemplate(ev.subjectEn, values), body: fillTemplate(ev.textEn, values) };
+  const body = fillTemplate(ev.textEn, values);
+  return { subject: fillTemplate(ev.subjectEn, values), body: r.extraText ? `${body.trimEnd()}\n\n${r.extraText}` : body };
 }
 
 export async function queueEmail(

@@ -52,6 +52,7 @@ type CloudStatus =
   | {
       linked: true;
       syncing: boolean;
+      url: string;
       garageCode: string;
       deviceCode: string;
       lastSyncAt: string | null;

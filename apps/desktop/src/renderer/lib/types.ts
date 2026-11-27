@@ -22,7 +22,9 @@ export interface Vehicle {
   mulkiya?: { front: boolean; back: boolean };
 }
 
-export interface EstimateApproval { at: string; via: string; byName: string | null; note: string | null; recordedBy: string | null }
+export interface EstimateApproval { at: string; via: string; byName: string | null; note: string | null; recordedBy: string | null; signature?: string | null }
+/** An estimate's latest signing link (the token itself is shown only when it is made). */
+export interface SigningLink { createdAt: string; createdBy: string | null; expiresAt: string; state: "open" | "signed" | "voided" | "expired" | "changed"; signedAt: string | null; signedName: string | null }
 export interface DocLine {
   id?: string; kind: LineKind; description: string; qty: number; unitPriceFils: number; discountPct: number;
   /** Estimates: the client declined it (listed, counts nothing). */
@@ -82,6 +84,7 @@ export interface DocumentFull {
   /** Estimates: the version (EST-00012-1 is 1), the client's approval as recorded, the job card it's for, earlier versions. */
   revision?: number;
   approval?: EstimateApproval | null;
+  signingLink?: SigningLink | null;
   /** A job card's last QC check. */
   qc?: { result: "passed" | "failed"; at: string | null; note: string | null; by: string | null } | null;
   forJob?: { id: string; number: string } | null;

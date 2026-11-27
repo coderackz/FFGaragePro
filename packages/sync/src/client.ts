@@ -24,6 +24,8 @@ export type SyncResult = { ok: true; pushed: number; pulled: number; issues: num
 
 export interface SyncStatus {
   linked: true;
+  /** The cloud's address, e.g. https://garagepro.fleetfix.ae (signing links point there). */
+  url: string;
   garageCode: string;
   deviceCode: string;
   lastSyncAt: string | null;
@@ -266,6 +268,7 @@ export class SyncClient {
     const licence = this.licence();
     return {
       linked: true,
+      url: this.link.url,
       garageCode: this.link.garageCode,
       deviceCode: this.link.deviceCode,
       lastSyncAt: getState(db, "last_sync_at") ?? null,

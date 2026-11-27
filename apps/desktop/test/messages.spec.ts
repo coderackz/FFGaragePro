@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from "pdf-lib";
 import { SMTPServer } from "smtp-server";
-import { setUpGarage, shooter, waitSaved } from "./flow";
+import { completeJob, setUpGarage, shooter, waitSaved } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
@@ -170,7 +170,7 @@ test.describe.serial("messages", () => {
     const jc = (await (await request.post(`${API}/api/documents`, { headers, data: { type: "jobcard", customerId: customer.id, driverName: "Ali", driverPhone: "050 123 4567" } })).json()).document;
 
     await page.goto(`/#/documents/${jc.id}`);
-    await page.getByLabel("Status").selectOption("completed");
+    await completeJob(page);
     // "Ask first" doesn't interrupt: a notification offers the message.
     await expect(page.getByText("Vehicle ready: Send a message?")).toBeVisible();
     await page.getByRole("button", { name: "Send message" }).click();
@@ -202,7 +202,7 @@ test.describe.serial("messages", () => {
     const customer = (await (await request.post(`${API}/api/customers`, { headers, data: { kind: "individual", name: "Mona Saeed", phone: "050 765 4321" } })).json()).customer;
     const jc = (await (await request.post(`${API}/api/documents`, { headers, data: { type: "jobcard", customerId: customer.id } })).json()).document;
     await page.goto(`/#/documents/${jc.id}`);
-    await page.getByLabel("Status").selectOption("completed");
+    await completeJob(page);
     await page.getByRole("button", { name: "Send message" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Template").selectOption({ label: "Thank you note" });

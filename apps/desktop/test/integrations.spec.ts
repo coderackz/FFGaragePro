@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { completeJob, setUpGarage, shooter } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
@@ -41,7 +41,7 @@ test("integrations: WhatsApp Business API and Zoho Books (fake providers)", asyn
   const vehicle = (await (await request.post(`${API}/api/vehicles`, { headers, data: { customerId: customer.id, plate: "DXB K 4521" } })).json()).vehicle;
   const jc = (await (await request.post(`${API}/api/documents`, { headers, data: { type: "jobcard", customerId: customer.id, vehicleId: vehicle.id } })).json()).document;
   await page.goto(`/#/documents/${jc.id}`);
-  await page.getByLabel("Status").selectOption("completed");
+  await completeJob(page);
   await page.getByRole("button", { name: "Send message" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Template").selectOption({ label: "Ready (API)" });

@@ -67,6 +67,7 @@ and margin (Owner and Accountant only). Parts list import from CSV.
     npm run e2e:tracked                             # tyre by DOT received → kit → job card picks oldest DOTs + kit → battery found by serial
     npm run e2e:planning                            # suggested order → draft PO → min/max accepted → ABC, dead stock, valuation
     npm run e2e:estimates                           # job card → estimate → phone approval with a line declined → job card updated → re-estimate EST-00001-1
+    npm run e2e:jobsteps                            # walk-in job card: Open (no stock) → approved at the counter → start → QC failed → QC passed → invoice
     npm run e2e:vehicles                            # makes and models: misspellings corrected with Undo, model fills the make, VIN fills the make, owner merges a spelling
     npm run e2e:requests                            # advisor requests parts (no vendor seen) → two vendors asked → prices compared → ordered per vendor → sent → received
     npm run e2e:used                                # used part on an estimate → bought → taken off and put back → warranty on the invoice; purchase VAT
@@ -80,7 +81,7 @@ owner the garage ID and a one-time setup code. Stage 2 adds sync with the PC app
 
     npm run cloud                                   # build the browser app and run the cloud on http://localhost:4790
     npm run admin:create -w @ffgp/cloud -- fleetfix "Fleet Fix Admin" <password>   # first staff login
-    npm run e2e:cloud                               # Fleet Fix creates a garage, the owner runs a garage day in the browser
+    npm run e2e:cloud                               # Fleet Fix creates a garage, the owner runs a garage day in the browser; a client signs an estimate's link on a phone
 
 **Fleetfix Cloud — Stage 2 (PC ↔ cloud sync):** a PC links to its cloud garage once (Settings → Fleetfix
 cloud, or "Connect to Fleetfix cloud" on first run). A new PC signs in and downloads the garage; a PC that

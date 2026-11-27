@@ -62,8 +62,8 @@ export async function garageDay(page: Page, shot: (name: string) => Promise<unkn
   await expect(page.getByTestId("approval")).toContainText("Phone call");
   await page.getByRole("button", { name: "Convert to job card" }).click();
   await expect(page.getByText("JC-00001", { exact: true })).toBeVisible();
-  await page.getByLabel("Status").selectOption("completed");
-  await expect(page.getByText("Marked as Completed")).toBeVisible();
+  // From an approved estimate the job card starts Approved: work, QC, done.
+  await completeJob(page);
   await shot("05-jobcard");
 
   await page.getByRole("button", { name: "Create invoice" }).click();
@@ -101,8 +101,28 @@ export async function setUpGarage(page: Page, shot: (name: string) => Promise<un
 }
 
 /**
+ * A job card through its steps to Completed: the walk-in's approval (if it has none), Start work, Ready for QC,
+ * QC passed.
+ */
+export async function completeJob(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog");
+  await expect(page.getByRole("button", { name: /^(Record approval|Start work)$/ })).toBeVisible();
+  if (await page.getByRole("button", { name: "Record approval" }).isVisible()) {
+    await page.getByRole("button", { name: "Record approval" }).click();
+    await dialog.getByRole("button", { name: "Record approval" }).click();
+    await expect(page.getByTestId("approval")).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Start work" }).click();
+  await page.getByRole("button", { name: "Ready for QC" }).click();
+  await page.getByRole("button", { name: "QC passed" }).click();
+  await dialog.getByRole("button", { name: "QC passed" }).click();
+  await expect(page.getByTestId("qc")).toContainText("Passed");
+}
+
+/**
  * Inventory, after garageDay: a stocked oil filter (opening stock 10 at AED 18) and a brake disc bought per job.
- * A job card takes one filter off the shelf and requests two discs from Fleet Fix; the owner receives them at
+ * A job card (taking nothing while Open) is approved at the counter, takes one filter off the shelf and requests
+ * two discs from Fleet Fix; the owner receives them at
  * AED 150 each; the invoice shows parts cost AED 318.00 and the shelf shows 9 filters.
  */
 export async function stockDay(page: Page, shot: (name: string) => Promise<unknown>): Promise<void> {
@@ -150,6 +170,12 @@ export async function stockDay(page: Page, shot: (name: string) => Promise<unkno
   await page.getByLabel("Quantity").last().fill("2");
   await waitSaved(page);
   await expect(page.getByText("JC-00002", { exact: true })).toBeVisible();
+  // Open: the filter stays on the shelf until the customer agrees (here, at the counter).
+  await expect(page.getByText("OF-1001 · 10 on shelf")).toBeVisible();
+  await page.getByRole("button", { name: "Record approval" }).click();
+  await dialog.getByLabel("In person").check();
+  await dialog.getByRole("button", { name: "Record approval" }).click();
+  await expect(page.getByTestId("approval")).toContainText("In person");
   await expect(page.getByText("OF-1001 · 9 on shelf")).toBeVisible();
   await page.locator("tr", { hasText: "BD-220 · bought per job" }).getByRole("button", { name: "Request part" }).click();
   await expect(page.getByText("Requested · PO-00001")).toBeVisible();
@@ -178,6 +204,7 @@ export async function stockDay(page: Page, shot: (name: string) => Promise<unkno
 
   await page.getByRole("link", { name: "JC-00002" }).click();
   await expect(page.getByText("Received · PO-00001")).toBeVisible();
+  // Invoiced before QC: it asks first (callers accept dialogs).
   await page.getByRole("button", { name: "Create invoice" }).click();
   await expect(page.getByText("INV-00002", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Issue invoice" }).click();

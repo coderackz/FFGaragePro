@@ -19,6 +19,7 @@ export default defineConfig({
       input: {
         index: resolve(import.meta.dirname, "src/renderer/index.html"),
         admin: resolve(import.meta.dirname, "src/renderer/admin.html"),
+        sign: resolve(import.meta.dirname, "src/renderer/sign.html"),
       },
     },
   },
