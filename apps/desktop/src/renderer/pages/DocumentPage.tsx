@@ -23,6 +23,7 @@ import { LinesTable } from "../components/document/LinesTable";
 import { DiscountRow, type DiscountRequest } from "../components/document/DiscountRow";
 import { ProgressCard } from "../components/document/ProgressCard";
 import { APPROVAL_WAY_LABELS, RecordApprovalDialog } from "../components/document/RecordApprovalDialog";
+import { QcDialog } from "../components/document/QcDialog";
 import { VehicleCard } from "../components/document/VehicleCard";
 import { useOwnerApproval } from "../components/OwnerApproval";
 import { printDocument } from "../print/print";
@@ -33,7 +34,8 @@ import type { Message, Receipt } from "../lib/types";
 
 const LIST_PATH: Record<DocType, string> = { estimate: "/estimates", jobcard: "/jobcards", invoice: "/invoices", credit_note: "/credit-notes" };
 // Approving an estimate is recorded (Record approval), not chosen here.
-const MANUAL: Record<DocType, readonly string[]> = { estimate: ["draft", "sent"], jobcard: ["open", "in_progress", "completed"], invoice: [], credit_note: [] };
+// A job card moves by its steps (Record approval, Start work, Ready for QC, QC passed/failed, Reopen).
+const MANUAL: Record<DocType, readonly string[]> = { estimate: ["draft", "sent"], jobcard: [], invoice: [], credit_note: [] };
 
 interface Draft {
   customer: { id: string; name: string } | null;
@@ -412,6 +414,7 @@ function DocumentScreen() {
   const onConvert = () => run("convert", async () => {
     const id = await saveFirst();
     if (!id) return;
+    if (type === "jobcard" && doc && doc.status !== "completed" && !window.confirm(`${doc.number} hasn't passed QC. Invoice anyway?`)) return;
     const unbought = type === "jobcard" ? draftRef.current.lines.find((l) => lineCounts(l) && l.kind === "part" && l.condition === "used" && !l.poLineId) : undefined;
     if (unbought && !window.confirm(`${unbought.description.trim()} is marked used but its purchase isn't recorded. After converting it can't be bought here, and its cost stays pending. Convert anyway?`)) return;
     const res = await approval.withApproval((a) => post<{ document: DocumentFull; warning?: string }>(`/api/documents/${id}/convert`, { approval: a }));
@@ -575,6 +578,16 @@ function DocumentScreen() {
     if (garage) await printDocument(document, garage, settings ?? DEFAULT_SETTINGS, "pdf");
   });
   const [approving, setApproving] = useState(false);
+  /** A job card's next step; QC passed tells the customer the vehicle is ready (as Completed did). */
+  const onStep = (step: "start" | "ready_for_qc" | "qc_passed" | "qc_failed" | "reopen", note?: string) => run(`step:${step}`, async () => {
+    if (!(await saveFirst())) return;
+    const res = await post<{ document: DocumentFull }>(`/api/documents/${doc!.id}/step`, { step, ...(note ? { note } : {}) });
+    docQuery.setData(res);
+    setQc(null);
+    toast.success({ start: "Work started", ready_for_qc: "Ready for QC", qc_passed: "QC passed: completed", qc_failed: "Back to work", reopen: "Reopened" }[step]);
+    if (step === "qc_passed") message("vehicle_ready", res.document);
+  });
+  const [qc, setQc] = useState<"passed" | "failed" | null>(null);
 
   const onPrint = (mode: "pdf" | "print") => run(mode, async () => {
     const id = await saveFirst();
@@ -639,6 +652,22 @@ function DocumentScreen() {
               <Button icon={<FilePen className="size-4" />} busy={busy === "estimate"} onClick={onEstimate}>
                 {!doc.estimate ? "Create estimate" : ["approved", "converted"].includes(doc.estimate.status) ? "Re-estimate" : `Update ${doc.estimate.number}`}
               </Button>
+            )}
+            {doc && type === "jobcard" && can("documents.edit") && (
+              <>
+                {doc.status === "open" && !doc.estimate && (
+                  <Button onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
+                )}
+                {doc.status === "approved" && <Button variant="primary" busy={busy === "step:start"} onClick={() => onStep("start")}>Start work</Button>}
+                {doc.status === "in_progress" && <Button variant="primary" busy={busy === "step:ready_for_qc"} onClick={() => onStep("ready_for_qc")}>Ready for QC</Button>}
+                {doc.status === "qc" && (
+                  <>
+                    <Button onClick={() => setQc("failed")}>QC failed</Button>
+                    <Button variant="primary" onClick={() => setQc("passed")}>QC passed</Button>
+                  </>
+                )}
+                {doc.status === "completed" && <Button busy={busy === "step:reopen"} onClick={() => onStep("reopen")}>Reopen</Button>}
+              </>
             )}
             {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && (
               <Button icon={<ClipboardCheck className="size-4" />} onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
@@ -838,6 +867,15 @@ function DocumentScreen() {
               </div>
             </Card>
           )}
+          {doc?.qc && (
+            <Card title="QC">
+              <div className="space-y-1 text-sm" data-testid="qc">
+                <div><b>{doc.qc.result === "passed" ? "Passed" : "Failed"}</b>{doc.qc.by ? ` · ${doc.qc.by}` : ""}</div>
+                {doc.qc.at && <div className="text-zinc-600">{formatDateTime(doc.qc.at)}</div>}
+                {doc.qc.note && <div className="text-zinc-600">{doc.qc.note}</div>}
+              </div>
+            </Card>
+          )}
           {!!doc?.versions?.length && (
             <Card title="Earlier versions" padded={false}>
               <ul className="divide-y divide-zinc-100 text-sm" data-testid="versions">
@@ -934,7 +972,8 @@ function DocumentScreen() {
         </Card>
       )}
       {doc && <PaymentModal open={paying} doc={doc} onClose={() => setPaying(false)} onPaid={(d) => { docQuery.setData({ document: d }); void paymentMessage(d); }} />}
-      {doc && type === "estimate" && <RecordApprovalDialog doc={doc} open={approving} onClose={() => setApproving(false)} onDone={(d) => docQuery.setData({ document: d })} />}
+      {doc && (type === "estimate" || type === "jobcard") && <RecordApprovalDialog doc={doc} open={approving} onClose={() => setApproving(false)} onDone={(d) => docQuery.setData({ document: d })} />}
+      {doc && type === "jobcard" && <QcDialog number={doc.number} result={qc} busy={busy === "step:qc_passed" || busy === "step:qc_failed"} onClose={() => setQc(null)} onSave={(note) => onStep(qc === "failed" ? "qc_failed" : "qc_passed", note)} />}
       {doc && isInvoice && <CreditNoteDialog invoice={doc} open={crediting} onClose={() => setCrediting(false)} onDone={(cn) => navigate(`/documents/${cn.id}`)} />}
     </>
   );

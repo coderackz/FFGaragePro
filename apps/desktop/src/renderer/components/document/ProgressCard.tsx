@@ -5,7 +5,10 @@ import { Card } from "../ui";
 /** The steps a document goes through, by status; "Part paid" sits on the Paid step. */
 const STEPS: Partial<Record<DocType, { label: string; statuses: string[] }[]>> = {
   estimate: [{ label: "Draft", statuses: ["draft"] }, { label: "Sent", statuses: ["sent"] }, { label: "Approved", statuses: ["approved"] }, { label: "Converted", statuses: ["converted"] }],
-  jobcard: [{ label: "Open", statuses: ["open"] }, { label: "In progress", statuses: ["in_progress"] }, { label: "Completed", statuses: ["completed"] }, { label: "Invoiced", statuses: ["converted"] }],
+  jobcard: [
+    { label: "Open", statuses: ["open"] }, { label: "Approved", statuses: ["approved"] }, { label: "In progress", statuses: ["in_progress"] },
+    { label: "QC", statuses: ["qc"] }, { label: "Completed", statuses: ["completed"] }, { label: "Invoiced", statuses: ["converted"] },
+  ],
   invoice: [{ label: "Draft", statuses: ["draft"] }, { label: "Issued", statuses: ["issued"] }, { label: "Paid", statuses: ["part_paid", "paid"] }],
 };
 

@@ -6,8 +6,8 @@ import { formatAED } from "../../lib/format";
 import type { DocumentFull } from "../../lib/types";
 import { Button, Field, Input, Modal, Textarea } from "../ui";
 
-export const APPROVAL_WAY_LABELS: Record<ApprovalWay | "status", string> = {
-  phone: "Phone call", in_person: "In person", signed: "Signed copy", reply: "WhatsApp / email reply", status: "Status set by hand",
+export const APPROVAL_WAY_LABELS: Record<ApprovalWay | "status" | "link", string> = {
+  phone: "Phone call", in_person: "In person", signed: "Signed copy", reply: "WhatsApp / email reply", status: "Status set by hand", link: "Signed online",
 };
 
 /** "Now" as a datetime-local box wants it, in this computer's time. */
@@ -18,7 +18,8 @@ const localNow = () => {
 
 /**
  * Records the client's approval of an estimate: who approved it, how and when, and which lines they declined (those
- * stay listed but count nothing, and come off the job card).
+ * stay listed but count nothing, and come off the job card). On a job card with no estimate (a walk-in), the same
+ * record for the whole job card: it becomes Approved and its parts leave the shelf.
  */
 export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: DocumentFull; open: boolean; onClose: () => void; onDone: (d: DocumentFull) => void }) {
   const [byName, setByName] = useState("");
@@ -27,6 +28,7 @@ export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: Docu
   const [note, setNote] = useState("");
   const [declined, setDeclined] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
+  const isJob = doc.type === "jobcard";
   useEffect(() => {
     if (!open) return;
     setByName(doc.customer.name);
@@ -40,10 +42,11 @@ export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: Docu
   const save = async () => {
     setBusy(true);
     try {
-      const res = await post<{ document: DocumentFull }>(`/api/documents/${doc.id}/approve`, {
-        via, byName: byName.trim(), at: new Date(at).toISOString(), note: note.trim() || null, declined: [...declined],
+      const res = await post<{ document: DocumentFull; warning?: string }>(`/api/documents/${doc.id}/approve`, {
+        via, byName: byName.trim(), at: new Date(at).toISOString(), note: note.trim() || null, declined: isJob ? [] : [...declined],
       });
       toast.success(`${res.document.number} approved${doc.forJob ? `: ${doc.forJob.number} updated` : ""}`);
+      if (res.warning) toast.warning(res.warning);
       onDone(res.document);
       onClose();
     } catch (error) {
@@ -55,7 +58,7 @@ export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: Docu
 
   return (
     <Modal open={open} onClose={onClose} title={`Record approval — ${doc.number}`} width="max-w-xl"
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!byName.trim() || declined.size === doc.lines.length} onClick={() => void save()}>Record approval</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!byName.trim() || (!isJob && declined.size === doc.lines.length)} onClick={() => void save()}>Record approval</Button></>}>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Approved by" className="col-span-2"><Input value={byName} onChange={(e) => setByName(e.target.value)} aria-label="Approved by" /></Field>
         <fieldset className="col-span-2">
@@ -67,7 +70,7 @@ export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: Docu
           </div>
         </fieldset>
         <Field label="When"><Input type="datetime-local" value={at} max={localNow()} onChange={(e) => setAt(e.target.value)} aria-label="When" /></Field>
-        <fieldset className="col-span-2">
+        {!isJob && <fieldset className="col-span-2">
           <legend className="mb-1 text-sm font-medium text-zinc-800">What they approved</legend>
           <ul className="max-h-56 overflow-y-auto rounded-md border border-zinc-200 text-sm">
             {doc.lines.map((l, i) => (
@@ -80,8 +83,9 @@ export function RecordApprovalDialog({ doc, open, onClose, onDone }: { doc: Docu
             ))}
           </ul>
           <div className="mt-1 text-right text-sm">Approved total <b className="tabular">{formatAED(approvedTotal)}</b>{declined.size ? <span className="text-zinc-500"> · {declined.size} declined</span> : null}</div>
-        </fieldset>
-        <Field label="Note" className="col-span-2"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Called at 10:40, agreed to the brakes only" aria-label="Note" /></Field>
+        </fieldset>}
+        {isJob && <p className="col-span-2 text-sm text-zinc-600">The job card becomes Approved and its shelf parts are taken from stock.</p>}
+        <Field label="Note" className="col-span-2"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={isJob ? "e.g. Agreed at the counter, AED 450 limit" : "e.g. Called at 10:40, agreed to the brakes only"} aria-label="Note" /></Field>
       </div>
     </Modal>
   );

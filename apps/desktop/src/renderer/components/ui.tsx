@@ -171,6 +171,7 @@ const statusTone: Record<string, string> = {
   converted: "bg-violet-50 text-violet-700 ring-violet-200",
   open: "bg-amber-50 text-amber-800 ring-amber-200",
   in_progress: "bg-sky-50 text-sky-700 ring-sky-200",
+  qc: "bg-violet-50 text-violet-700 ring-violet-200",
   completed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   issued: "bg-sky-50 text-sky-700 ring-sky-200",
   part_paid: "bg-amber-50 text-amber-800 ring-amber-200",

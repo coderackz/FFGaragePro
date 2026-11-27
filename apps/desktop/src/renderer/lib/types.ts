@@ -82,6 +82,8 @@ export interface DocumentFull {
   /** Estimates: the version (EST-00012-1 is 1), the client's approval as recorded, the job card it's for, earlier versions. */
   revision?: number;
   approval?: EstimateApproval | null;
+  /** A job card's last QC check. */
+  qc?: { result: "passed" | "failed"; at: string | null; note: string | null; by: string | null } | null;
   forJob?: { id: string; number: string } | null;
   versions?: { revision: number; number: string; createdAt: string; approvedVia: string | null; approvedAt: string | null }[];
   /** Job cards: their estimate. */

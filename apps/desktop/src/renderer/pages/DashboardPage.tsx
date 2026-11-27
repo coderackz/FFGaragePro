@@ -48,6 +48,7 @@ export function DashboardPage() {
       approvedEstimates: est.filter((d) => d.status === "approved").length,
       openJobs: jc.filter((d) => d.status !== "converted"),
       readyToInvoice: jc.filter((d) => d.status === "completed").length,
+      awaitingApproval: jc.filter((d) => d.status === "open").length,
       unpaidCount: unpaid.length,
       unpaidFils: unpaid.reduce((s, d) => s + d.balanceFils, 0),
       draftInvoices: inv.filter((d) => d.status === "draft").length,
@@ -74,7 +75,7 @@ export function DashboardPage() {
       <StatementsDueCard />
       <div className="mb-5 grid grid-cols-4 gap-4">
         <Stat to="/estimates" label="Estimates awaiting reply" value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />
-        <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.readyToInvoice} ready to invoice`} accent />
+        <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />
         <Stat to="/invoices" label="Unpaid invoices" value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />
         <Stat to="/invoices" label="Outstanding" value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />
       </div>

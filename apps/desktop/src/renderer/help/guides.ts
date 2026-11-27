@@ -14,16 +14,23 @@ export const GUIDES: Guide[] = [
 Use one PC as the main computer, or link the garage to Fleetfix Cloud: every PC and the browser app then share the same data, and work carries on offline.`,
   },
   {
-    slug: "workshop", title: "The workshop: estimate to invoice", area: "Operations",
+    slug: "workshop", title: "The workshop: job card to invoice", area: "Operations",
     body: `## The flow
 - The advisor inspects the vehicle and opens a **job card** (the complaint, odometer, the work and parts it needs).
 - **Create estimate** on the job card: an estimate with its lines, "for JC-…". Price it (part lines show the vendors' prices and a suggested price to Owner and Accountant), then Send it.
-- **Record approval** when the client agrees (phone call, in person, signed copy, WhatsApp or email reply): who, when, and untick what they declined. The job card takes the approved prices; declined work comes off it.
+- **Signing link** sends the client a link (WhatsApp or email) where they tick the work, sign with a finger and approve. Needs Fleetfix Cloud.
+- Or **Record approval** when the client agrees another way (phone call, in person, signed copy, WhatsApp or email reply): who, when, and untick what they declined. The job card takes the approved prices; declined work comes off it.
 - Extra work later, or a change after approval: **Re-estimate**. The estimate becomes EST-00012-1 (then -2); the version the client approved is kept under "Earlier versions" with its PDF.
 - Ordering parts for work not approved yet asks first.
 - Rarely, an estimate comes first: approve it and **Convert to job card**, as before.
-- Parts fitted on the job card come out of stock straight away.
-- Job done: convert the job card to an invoice and issue it. An issued invoice can't change: correct it with a credit note.
+
+## The job card's steps
+- **Open**: waiting for the client. Its shelf parts stay on the shelf.
+- **Approved**: when its estimate is approved (or, for a walk-in with no estimate, **Record approval** on the job card). Its shelf parts leave stock now. If the shelf runs short, it says so: order more.
+- **Start work** → **In progress** → **Ready for QC** → **QC**.
+- **QC passed** (with a note if you like): **Completed**, and the customer can be told the vehicle is ready. **QC failed**: say what needs fixing; it goes back to In progress.
+- **Reopen** a completed job card if more work turns up.
+- Convert the job card to an invoice and issue it (before QC it asks first). An issued invoice can't change: correct it with a credit note.
 
 ## Saving
 - There's no Save button: the document saves itself a moment after you stop typing ("Saving…", then "Saved").
