@@ -1695,7 +1695,13 @@ CREATE INDEX document_versions_document ON document_versions(document_id);
     id: 32,
     // Job card steps (Open → Approved → In progress → QC → Completed) and the client's signing links.
     // Open job cards from before already took their stock: they become Approved (an Open one now takes none).
+    // Every database (the cloud, each PC) does this to its own job cards, unlogged: sent as a change, a PC updated
+    // late would turn a job card the cloud has since moved on (even invoiced) back to Approved. The documents sync
+    // triggers are dropped first (a linked PC has them); the app puts them back when it starts.
     sql: `
+DROP TRIGGER IF EXISTS sync_documents_ins;
+DROP TRIGGER IF EXISTS sync_documents_upd;
+DROP TRIGGER IF EXISTS sync_documents_del;
 ALTER TABLE documents ADD COLUMN qc_result TEXT CHECK (qc_result IN ('passed','failed'));
 ALTER TABLE documents ADD COLUMN qc_by TEXT REFERENCES users(id);
 ALTER TABLE documents ADD COLUMN qc_at TEXT;
