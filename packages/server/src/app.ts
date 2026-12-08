@@ -78,7 +78,7 @@ export interface AppOptions {
 const allowedOrigin = (origin: string | undefined) =>
   !origin || origin === "null" || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 
-export type GarageAppInstance = FastifyInstance & { db: Db; integrations: IntegrationRunner | null };
+export type GarageAppInstance = FastifyInstance & { db: Db; integrations: IntegrationRunner | null; routeList: string[] };
 
 export async function buildApp(options: AppOptions): Promise<GarageAppInstance> {
   const db = Db.open(options.dataDir);
@@ -172,5 +172,5 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
     await outbox?.stop();
     db.close();
   });
-  return Object.assign(app, { db, integrations }) as unknown as GarageAppInstance;
+  return Object.assign(app, { db, integrations, routeList }) as unknown as GarageAppInstance;
 }

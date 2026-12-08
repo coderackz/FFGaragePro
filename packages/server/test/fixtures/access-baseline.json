@@ -477,59 +477,59 @@
   },
   "POST /api/bank-lines/:id/expense": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/bank-lines/:id/match": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/bank-lines/:id/unmatch": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/bills": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/bills/:id/cancel": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/accounts": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/drafts": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/drafts/:id/post": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/journals/:id/reverse": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/revalue-stock": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/books/year-end": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/cheques/clearances": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/cheques/deposits": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/cores/write-offs": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/customers": {
     "accountant": false,
@@ -553,7 +553,7 @@
   },
   "POST /api/documents/:id/credit-notes": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/documents/:id/estimate": {
     "accountant": false,
@@ -565,7 +565,7 @@
   },
   "POST /api/documents/:id/payments": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/documents/:id/prints": {
     "accountant": false,
@@ -593,47 +593,47 @@
   },
   "POST /api/employees": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/employees/:id/advances": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/employees/:id/advances/:advanceId/cancel": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/employees/:id/leave": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/employees/:id/leave/:leaveId/cancel": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/employees/:id/settlement": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/expenses": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/inventory/levels": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/inventory/suggested-orders": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/message-templates": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/message-templates/:id/archive": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/messages": {
     "accountant": false,
@@ -644,68 +644,68 @@
     "advisor": false
   },
   "POST /api/messages/test": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/money-accounts/:id/imports": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/network/pairing-code": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/pair": {
     "accountant": false,
     "advisor": false
   },
   "POST /api/part-categories": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/parts": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/parts/:id/adjustments": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/parts/:id/fitments/from-vehicle": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/parts/:id/supersede": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/parts/import": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/payroll/runs": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/payroll/runs/:id/approve": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/payroll/runs/:id/bonus-paid": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/payroll/runs/:id/refresh": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/payroll/runs/:id/wps-paid": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/promo-codes": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/public/sign/:token": {
     "accountant": false,
@@ -713,27 +713,27 @@
   },
   "POST /api/purchase-orders": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-orders/:id/lines/:lineId/request-again": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-orders/:id/messages": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-orders/:id/order": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-orders/:id/quotes": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-orders/:id/receive": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/purchase-requests": {
     "accountant": false,
@@ -745,19 +745,19 @@
   },
   "POST /api/receipts": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/receipts/:id/allocations": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/settlements/:id/approve": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/settlements/:id/paid": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/setup": {
     "accountant": false,
@@ -765,43 +765,43 @@
   },
   "POST /api/supplier-payments": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/supplier-payments/:id/allocations": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/supplier-returns": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/suppliers": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/sync-issues/:id/dismiss": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/transfers": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/used-purchases": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/users": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/vat/returns": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/vehicle-names/rename": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "POST /api/vehicles": {
     "accountant": false,
@@ -809,11 +809,11 @@
   },
   "POST /api/warranty-claims": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "POST /api/warranty-claims/:id/resolve": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "PUT /api/documents/:id/discount": {
     "accountant": false,
@@ -825,23 +825,23 @@
   },
   "PUT /api/money-accounts/:id/mapping": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "PUT /api/network/sharing": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "PUT /api/purchase-orders/:id/quote-prices": {
     "accountant": false,
-    "advisor": false
+    "advisor": true
   },
   "PUT /api/settings/:section": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "PUT /api/settings/messages/password": {
-    "accountant": false,
-    "advisor": false
+    "accountant": true,
+    "advisor": true
   },
   "PUT /api/vehicles/:id/files/:kind": {
     "accountant": false,
