@@ -689,7 +689,8 @@ export function documentRoutes(
 
   /** Re-estimate: the version as it was is kept; the estimate becomes the next version (EST-00012-1), a draft again. */
   function revise(e: DocRow, user: SessionUser, forJob: DocRow | null) {
-    const snapshot = full(e.id, { ...user, role: "advisor" });
+    // A saved version is served to anyone who can open the estimate: it never carries costs.
+    const snapshot = full(e.id, NOBODY);
     db.run("INSERT INTO document_versions (id, document_id, revision, number, snapshot_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING", [
       `${e.id}:${e.revision}`, e.id, e.revision, e.number, JSON.stringify(snapshot), user.id, now(),
     ]);
@@ -730,7 +731,7 @@ export function documentRoutes(
   }
 
   /** Records an estimate's approval (how, who, when, who recorded it) and writes it back to its job card. */
-  function recordApproval(e: DocRow, a: { via: string; byName: string | null; at: string; note: string | null; recordedBy?: string | null }, user: SessionUser) {
+  function recordApproval(e: DocRow, a: { via: string; byName: string | null; at: string; note: string | null; recordedBy?: string | null }, user: { id: string }) {
     db.run(
       `UPDATE documents SET status = 'approved', approved_at = ?, approved_via = ?, approved_by_name = ?, approval_note = ?, approval_recorded_by = ?,
          updated_at = ? WHERE id = ?`,
@@ -920,8 +921,8 @@ export function documentRoutes(
       if (input.declined.some((p) => p >= lines.length)) throw badRequest("That line isn't on the estimate");
       if (declined.size >= lines.length) throw badRequest("Tick the work you approve");
       // The approval acts as whoever sent the link (the job card's lines and stock follow, as with Record approval).
-      const sender = (l.created_by && db.get<SessionUser>("SELECT id, name, username, role FROM users WHERE id = ?", [l.created_by]))
-        || db.get<SessionUser>("SELECT id, name, username, role FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1")!;
+      const sender = (l.created_by && db.get<{ id: string }>("SELECT id FROM users WHERE id = ?", [l.created_by]))
+        || db.get<{ id: string }>("SELECT id FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1")!;
       writeLines(e.id, lines.map((x, i) => ({ ...x, declined: declined.has(i) })), sender.id);
       const t = now();
       recordApproval(getDoc(e.id)!, { via: "link", byName: input.name, at: t, note: null, recordedBy: null }, sender);
@@ -939,7 +940,7 @@ export function documentRoutes(
    * approved: its approval recorded on it, and it becomes Approved, so its parts leave the shelf. One with an estimate
    * still open is approved through the estimate.
    */
-  function approveJob(job: DocRow, a: { via: string; byName: string; at: string; note: string | null }, user: SessionUser) {
+  function approveJob(job: DocRow, a: { via: string; byName: string; at: string; note: string | null }, user: { id: string }) {
     // Its estimate takes the approval, unless it was converted before it was approved (the old way): then here.
     const e = jobEstimate(job);
     if (e && e.status !== "converted") throw conflict(`Record the approval on ${e.number}`);

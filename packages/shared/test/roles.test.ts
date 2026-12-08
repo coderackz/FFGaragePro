@@ -79,6 +79,22 @@ describe("normalizePermissions", () => {
     const p = normalizePermissions({ areas: { jobs: "view", nope: "edit" }, rights: ["messages.send", "bogus"] } as unknown as RolePermissions);
     expect(p).toEqual({ areas: { jobs: "view", customers: "view" }, rights: ["messages.send"] });
   });
+  it("treats areas or rights of the wrong shape as none, never substring-matching a string", () => {
+    const shapes = [
+      { areas: { jobs: "view" }, rights: 5 },
+      { areas: { jobs: "view" }, rights: { 0: "invoices.issue" } },
+      { areas: { jobs: "view" }, rights: "invoices.issue,messages.send" },
+      { areas: { jobs: "view" }, rights: true },
+    ];
+    for (const p of shapes) {
+      expect(normalizePermissions(p as unknown as RolePermissions)).toEqual({ areas: { jobs: "view" }, rights: [] });
+      expect([...actionsFor("r", p as unknown as RolePermissions)]).toEqual(["jobs.view"]);
+    }
+    for (const areas of ["jobs", ["edit"], 7, null]) {
+      expect(normalizePermissions({ areas, rights: ["messages.send"] } as unknown as RolePermissions)).toEqual({ areas: { customers: "view" }, rights: ["messages.send"] });
+    }
+    expect(normalizePermissions({} as RolePermissions)).toEqual({ areas: {}, rights: [] });
+  });
   it("drops levels an area doesn't offer, including junk that names an object property", () => {
     const junk = { areas: { customers: "toString", jobs: "constructor", payments: "__proto__", reports: "edit", settings: "view", invoices: "view" }, rights: [] } as unknown as RolePermissions;
     expect(normalizePermissions(junk)).toEqual({ areas: { invoices: "view" }, rights: [] });

@@ -147,6 +147,34 @@ describe("the signed-in user's permissions come from their role", () => {
     expect((await call(app, "POST", "/api/customers", advisor, { name: "X" })).status).toBe(403);
   });
 
+  it("a role whose stored permissions have the wrong shape counts as missing, and nothing crashes", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    const advisor = await addUser(app, owner, "advisor");
+    for (const bad of [
+      { areas: { customers: "edit" }, rights: 5 },
+      { areas: { customers: "edit" }, rights: { 0: "invoices.issue" } },
+      { areas: { customers: "edit" }, rights: "invoices.issue messages.send" },
+      { areas: { customers: "edit" }, rights: true },
+      { areas: "customers", rights: [] },
+      { areas: ["edit"], rights: [] },
+      [],
+      42,
+      null,
+    ]) {
+      app.db.run("UPDATE roles SET permissions = ? WHERE id = 'advisor'", [JSON.stringify(bad)]);
+      const me = await call(app, "GET", "/api/me", advisor);
+      expect(me.status, JSON.stringify(bad)).toBe(200);
+      expect(me.body.user, JSON.stringify(bad)).toMatchObject({ roleName: null, permissions: [], maxDiscountPct: 0 });
+      expect((await call(app, "POST", "/api/customers", advisor, { name: "X" })).status, JSON.stringify(bad)).toBe(403);
+    }
+    // Missing pieces are fine: no rights is no rights.
+    app.db.run("UPDATE roles SET permissions = ? WHERE id = 'advisor'", [JSON.stringify({ areas: { customers: "edit" } })]);
+    const me = (await call(app, "GET", "/api/me", advisor)).body.user;
+    expect(me.roleName).toBe("Service Advisor");
+    expect([...me.permissions].sort()).toEqual(["customers.edit", "customers.view"]);
+  });
+
   it("document changes are checked against the document's own area", async () => {
     const app = await makeApp();
     const owner = await setUp(app);

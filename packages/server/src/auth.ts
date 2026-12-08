@@ -57,15 +57,24 @@ export function bearer(req: FastifyRequest): string | null {
   return header?.startsWith("Bearer ") ? header.slice(7) : null;
 }
 
-/** A role's stored permissions, or null when they can't be read (treated like a missing role). */
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A role's stored permissions, or null when they can't be read (treated like a missing role): not JSON, not an object,
+ * or `areas` / `rights` present in the wrong shape.
+ */
 function readPermissions(json: string | null): RolePermissions | null {
   if (json === null) return null;
+  let p: unknown;
   try {
-    const p = JSON.parse(json) as RolePermissions | null;
-    return p && typeof p === "object" ? p : null;
+    p = JSON.parse(json);
   } catch {
     return null;
   }
+  if (!isObject(p)) return null;
+  if (p.areas !== undefined && !isObject(p.areas)) return null;
+  if (p.rights !== undefined && !Array.isArray(p.rights)) return null;
+  return p as unknown as RolePermissions;
 }
 
 /** The user's role as it stands now: read on every request, so a change applies to the next one. */

@@ -75,13 +75,16 @@ const RANK: Record<Access, number> = { none: 0, view: 1, edit: 2 };
  * doesn't offer are dropped. */
 export function normalizePermissions(p: RolePermissions): RolePermissions {
   const areas: Partial<Record<AreaKey, Access>> = {};
+  // Stored permissions may come from another PC or a hand-edited row: anything of the wrong shape counts as nothing.
+  const given: Record<string, unknown> = typeof p.areas === "object" && p.areas !== null && !Array.isArray(p.areas) ? p.areas : {};
+  const ticked: unknown[] = Array.isArray(p.rights) ? p.rights : [];
   for (const k of AREA_KEYS) {
-    const level = p.areas?.[k];
-    if (typeof level === "string" && areaLevels(k).includes(level)) areas[k] = level;
+    const level = Object.hasOwn(given, k) ? given[k] : undefined;
+    if (typeof level === "string" && (areaLevels(k) as readonly string[]).includes(level)) areas[k] = level as Access;
   }
   const rights: Right[] = [];
   for (const r of RIGHTS) {
-    if (!p.rights?.includes(r.key)) continue;
+    if (!ticked.includes(r.key)) continue;
     rights.push(r.key);
     const want: Access = areaLevels(r.needs).includes("view") ? "view" : "edit";
     if (RANK[areas[r.needs] ?? "none"] < RANK[want]) areas[r.needs] = want;
