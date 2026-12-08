@@ -44,6 +44,17 @@ export const ACTIONS = [
   "payables.manage",
   "payroll.manage",
   "payroll.approve",
+  "customers.view",
+  "jobs.view",
+  "jobs.edit",
+  "invoices.view",
+  "invoices.edit",
+  "payments.view",
+  "inventory.view",
+  "purchases.view",
+  "payables.view",
+  "payroll.view",
+  "integrations.manage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
