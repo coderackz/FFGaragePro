@@ -14,6 +14,8 @@ export interface SyncTable {
 export const SYNC_TABLES: SyncTable[] = [
   { name: "garage", key: "id" },
   { name: "settings", key: "key" },
+  // The roles users hold: before the users.
+  { name: "roles", key: "id" },
   { name: "users", key: "id" },
   { name: "accounts", key: "id" },
   { name: "customers", key: "id" },
