@@ -2,7 +2,6 @@ import clsx from "clsx";
 import { LogOut } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
-import { ROLE_LABELS } from "@ffgp/shared";
 import logo from "../assets/fleetfix-logo.png";
 import { useAuth } from "../lib/auth";
 import { UnsavedProvider, useUnsaved } from "../lib/unsaved";
@@ -69,7 +68,7 @@ function Frame({ children }: { children: ReactNode }) {
           <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-ink">{user?.name.slice(0, 1).toUpperCase()}</div>
           <div className="min-w-0 flex-1 max-lg:hidden">
             <div className="truncate text-sm text-white">{user?.name}</div>
-            <div className="truncate text-xs text-zinc-500">{user && ROLE_LABELS[user.role]}</div>
+            <div className="truncate text-xs text-zinc-500">{user && (user.roleName ?? "No role")}</div>
           </div>
           <button type="button" onClick={() => void signOut()} className="rounded p-1.5 text-zinc-500 hover:bg-white/10 hover:text-white" title="Sign out">
             <LogOut className="size-4" />

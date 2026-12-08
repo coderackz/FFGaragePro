@@ -154,8 +154,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
   const value: AuthContext = {
     state, user, garage, settings, licence, readOnly, chooseGarage, changeGarage,
-    can: (action) => (user ? allowed(user.role, action, readOnly) : false),
-    canSee: (action) => (user ? visible(user.role, action) : false),
+    can: (action) => (user ? allowed(user, action, readOnly) : false),
+    canSee: (action) => (user ? visible(user, action) : false),
     signIn, completeSetup, signOut, refreshGarage, retry: () => void load(),
     startConnect: () => setState({ phase: "connect" }),
   };

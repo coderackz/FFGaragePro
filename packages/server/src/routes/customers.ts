@@ -38,7 +38,7 @@ const CREDIT_FIELDS = ["creditAllowed", "creditLimitFils", "termsDays", "discoun
 
 /** Credit terms are money decisions: only the Owner or an Accountant may set or change them. */
 function checkCreditChange(user: SessionUser, before: Partial<Record<keyof CustomerInput, unknown>>, after: CustomerInput): void {
-  if (can(user.role, "payments.record")) return;
+  if (can(user, "payments.record")) return;
   if (CREDIT_FIELDS.some((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null))) {
     throw forbidden("Only the Owner or an Accountant can change a customer's credit terms");
   }

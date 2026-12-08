@@ -25,7 +25,7 @@ interface AuditRow {
 
 export function settingsRoutes(app: FastifyInstance, db: Db): void {
   app.get("/api/settings", async (req) => {
-    sessionUser(db, req);
+    sessionUser(db, req, { roleless: true });
     const g = garage(db);
     return { garage: g ? garageOut(db, g) : null, settings: getSettings(db) };
   });

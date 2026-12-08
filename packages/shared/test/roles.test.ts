@@ -6,13 +6,13 @@ import {
 
 const builtIn = (id: string) => BUILT_IN_ROLES.find((r) => r.id === id)!;
 
-// Today's sets, copied from rules.ts before documents.edit goes away (Task 4).
-const TODAY_ACCOUNTANT: Action[] = [
+// The old fixed roles' sets, as rules.ts had them before documents.edit was retired.
+const TODAY_ACCOUNTANT: string[] = [
   "customers.edit", "documents.edit", "invoices.issue", "payments.record", "costs.view", "reports.view", "inventory.edit", "purchases.manage",
   "credit_notes.issue", "messages.send", "books.view", "books.post", "payables.manage", "payroll.manage",
 ];
-const TODAY_ADVISOR: Action[] = ["customers.edit", "documents.edit", "invoices.issue", "messages.send"];
-const swapDoc = (set: Action[]): Action[] => set.flatMap((a): Action[] => (a === "documents.edit" ? ["jobs.edit", "invoices.edit"] : [a]));
+const TODAY_ADVISOR: string[] = ["customers.edit", "documents.edit", "invoices.issue", "messages.send"];
+const swapDoc = (set: string[]): string[] => set.flatMap((a) => (a === "documents.edit" ? ["jobs.edit", "invoices.edit"] : [a]));
 const sorted = (s: Iterable<string>) => [...s].sort();
 
 describe("starter roles", () => {
@@ -39,7 +39,7 @@ describe("starter roles", () => {
   it("no starter role gets owner-only or retired actions, and all are already normalized", () => {
     for (const r of BUILT_IN_ROLES) {
       const a = actionsFor(r.id, r.permissions);
-      for (const x of ["users.manage", "audit.view", "integrations.manage", "documents.edit"] as const) expect(a.has(x)).toBe(false);
+      for (const x of ["users.manage", "audit.view", "integrations.manage", "documents.edit"]) expect((a as ReadonlySet<string>).has(x)).toBe(false);
       expect(normalizePermissions(r.permissions)).toEqual(r.permissions);
     }
   });
@@ -58,7 +58,7 @@ describe("actionsFor", () => {
   it("never gives a non-owner an owner-only action, even smuggled into rights", () => {
     const smuggled = { areas: { settings: "edit" }, rights: ["users.manage", "audit.view", "integrations.manage", "documents.edit", "invoices.issue"] } as unknown as RolePermissions;
     const a = actionsFor("r", smuggled);
-    for (const x of ["users.manage", "audit.view", "integrations.manage", "documents.edit"] as const) expect(a.has(x)).toBe(false);
+    for (const x of ["users.manage", "audit.view", "integrations.manage", "documents.edit"]) expect((a as ReadonlySet<string>).has(x)).toBe(false);
     expect(a.has("invoices.issue")).toBe(true);
     expect(a.has("settings.manage")).toBe(true);
   });
@@ -78,6 +78,12 @@ describe("normalizePermissions", () => {
   it("drops unknown areas and rights", () => {
     const p = normalizePermissions({ areas: { jobs: "view", nope: "edit" }, rights: ["messages.send", "bogus"] } as unknown as RolePermissions);
     expect(p).toEqual({ areas: { jobs: "view", customers: "view" }, rights: ["messages.send"] });
+  });
+  it("drops levels an area doesn't offer, including junk that names an object property", () => {
+    const junk = { areas: { customers: "toString", jobs: "constructor", payments: "__proto__", reports: "edit", settings: "view", invoices: "view" }, rights: [] } as unknown as RolePermissions;
+    expect(normalizePermissions(junk)).toEqual({ areas: { invoices: "view" }, rights: [] });
+    const a = actionsFor("r", junk);
+    expect([...a].sort()).toEqual(["invoices.view"]);
   });
 });
 

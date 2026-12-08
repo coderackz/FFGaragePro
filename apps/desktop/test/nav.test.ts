@@ -1,9 +1,12 @@
-import { can as roleCan, type Action } from "@ffgp/shared";
+import { actionsFor, BUILT_IN_ROLES, type Action } from "@ffgp/shared";
 import { describe, expect, it } from "vitest";
 import { navGroups } from "../src/renderer/components/nav";
 import { GUIDES, searchGuides } from "../src/renderer/help/guides";
 
-const as = (role: "owner" | "accountant" | "advisor") => (a: Action) => roleCan(role, a);
+const as = (role: "owner" | "accountant" | "advisor") => {
+  const perms = actionsFor(role, BUILT_IN_ROLES.find((r) => r.id === role)?.permissions ?? null);
+  return (a: Action) => perms.has(a);
+};
 
 describe("the side menu", () => {
   it("owner sees every group in order", () => {

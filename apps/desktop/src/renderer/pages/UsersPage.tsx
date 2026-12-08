@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ROLES, ROLE_LABELS, type Role } from "@ffgp/shared";
+import { BUILT_IN_ROLES, OWNER_ROLE_ID } from "@ffgp/shared";
 import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Table } from "../components/ui";
 import { PasswordField, passwordsMatch } from "../components/fields";
 import { patch, post } from "../lib/api";
@@ -11,7 +11,11 @@ import { formatDate } from "../lib/format";
 import type { User } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
-const ROLE_HELP: Record<Role, string> = {
+/** The roles a user can be given: the Owner and the starter roles (the Roles tab comes later). */
+const ROLE_OPTIONS: readonly { id: string; name: string }[] = [{ id: OWNER_ROLE_ID, name: "Owner" }, ...BUILT_IN_ROLES.map((r) => ({ id: r.id, name: r.name }))];
+const roleName = (id: string) => ROLE_OPTIONS.find((r) => r.id === id)?.name ?? id;
+
+const ROLE_HELP: Record<string, string> = {
   owner: "Everything, including users, settings and reports.",
   accountant: "Invoices, payments and (soon) the accounts. Can see costs.",
   advisor: "Customers, vehicles, estimates, job cards and issuing invoices.",
@@ -33,7 +37,7 @@ export function UsersPage({ back }: { back?: ReactNode } = {}) {
           columns={[
             { header: "Name", cell: (u) => <span className="font-medium">{u.name}{u.id === me?.id && <span className="ml-2 text-xs text-zinc-400">(you)</span>}</span> },
             { header: "Username", cell: (u) => <span className="font-mono text-[13px]">{u.username}</span> },
-            { header: "Role", cell: (u) => <Badge tone={u.role === "owner" ? "brand" : "zinc"}>{ROLE_LABELS[u.role]}</Badge> },
+            { header: "Role", cell: (u) => <Badge tone={u.role === "owner" ? "brand" : "zinc"}>{roleName(u.role)}</Badge> },
             { header: "Status", cell: (u) => (u.active ? "Active" : <Badge tone="red">Disabled</Badge>) },
             { header: "Added", cell: (u) => formatDate(u.createdAt) },
           ]}
@@ -47,7 +51,7 @@ export function UsersPage({ back }: { back?: ReactNode } = {}) {
 function UserModal({ user, onClose, onSaved }: { user: User | "new" | null; onClose: () => void; onSaved: () => void }) {
   const isNew = user === "new";
   const existing = user && user !== "new" ? user : null;
-  const [form, setForm] = useState({ name: "", username: "", role: "advisor" as Role, password: "", confirm: "", active: true });
+  const [form, setForm] = useState({ name: "", username: "", role: "advisor" as string, password: "", confirm: "", active: true });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (user) setForm(existing ? { name: existing.name, username: existing.username, role: existing.role, password: "", confirm: "", active: existing.active ?? true } : { name: "", username: "", role: "advisor", password: "", confirm: "", active: true });
@@ -82,8 +86,8 @@ function UserModal({ user, onClose, onSaved }: { user: User | "new" | null; onCl
         <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus /></Field>
         <Field label="Username"><Input value={form.username} disabled={!isNew} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
         <Field label="Role" hint={ROLE_HELP[form.role]} className="col-span-2">
-          <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+            {ROLE_OPTIONS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </Select>
         </Field>
         <PasswordField label={isNew ? "Password" : "New password"} hint={isNew ? "At least 8 characters." : "Leave blank to keep the current password."}

@@ -71,10 +71,14 @@ export type RoleInput = z.infer<typeof roleInputSchema>;
 
 const RANK: Record<Access, number> = { none: 0, view: 1, edit: 2 };
 
-/** Each ticked right lifts its area to at least View (Edit where the area has no View); unknown keys are dropped. */
+/** Each ticked right lifts its area to at least View (Edit where the area has no View); unknown keys and levels an area
+ * doesn't offer are dropped. */
 export function normalizePermissions(p: RolePermissions): RolePermissions {
   const areas: Partial<Record<AreaKey, Access>> = {};
-  for (const k of AREA_KEYS) if (p.areas?.[k] && p.areas[k] in RANK) areas[k] = p.areas[k];
+  for (const k of AREA_KEYS) {
+    const level = p.areas?.[k];
+    if (typeof level === "string" && areaLevels(k).includes(level)) areas[k] = level;
+  }
   const rights: Right[] = [];
   for (const r of RIGHTS) {
     if (!p.rights?.includes(r.key)) continue;
@@ -87,8 +91,8 @@ export function normalizePermissions(p: RolePermissions): RolePermissions {
 
 export const OWNER_ROLE_ID = "owner";
 
-/** What no role but the Owner may ever hold. `documents.edit` goes when the server switches to the new actions. */
-const OWNER_ONLY: ReadonlySet<Action> = new Set<Action>(["users.manage", "audit.view", "integrations.manage", "documents.edit"]);
+/** What no role but the Owner may ever hold. */
+const OWNER_ONLY: ReadonlySet<Action> = new Set<Action>(["users.manage", "audit.view", "integrations.manage"]);
 
 /** The actions a role grants. The Owner gets all; a role that can't be found gets none. */
 export function actionsFor(roleId: string | null, p: RolePermissions | null): ReadonlySet<Action> {

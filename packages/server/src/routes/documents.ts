@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, CONVERTS_TO, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -9,7 +9,7 @@ import { phoneHas, phoneSearch } from "../phones";
 import { checkNotLocked } from "../books/journals";
 import { LoginThrottle, requireAction, sessionUser, verifyPassword, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
-import { badRequest, conflict, HttpError, notFound, tooManyRequests } from "../errors";
+import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
 import { customerBalance } from "../ledger";
 import { checkStockAvailable, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, unchargedPurchases } from "../stock";
@@ -72,6 +72,17 @@ function linesEditable(doc: DocRow): boolean {
 }
 
 export type DocumentOut = (id: string, user: SessionUser) => unknown;
+
+/** Who the client's signing page reads the estimate as: nobody signed in, so no costs. */
+const NOBODY: SessionUser = { id: "", name: "", username: "", role: "", roleName: null, owner: false, perms: new Set(), maxDiscountPct: 0 };
+
+/**
+ * Before the document is looked up (so a refusal doesn't depend on whether it exists): the user may change some kind of
+ * document. The route then checks the document's own type with `docAction`.
+ */
+function requireSomeDocEdit(user: SessionUser): void {
+  if (!can(user, "jobs.edit") && !can(user, "invoices.edit")) throw forbidden();
+}
 
 export function documentRoutes(
   app: FastifyInstance,
@@ -433,7 +444,7 @@ export function documentRoutes(
        WHERE dl.document_id = ? ORDER BY dl.position`,
       [id],
     );
-    const cost = can(user.role, "costs.view") ? documentCost(db, id) : null;
+    const cost = can(user, "costs.view") ? documentCost(db, id) : null;
     // Payments on this invoice: its receipt allocations (an undone allocation shows as a negative line).
     const payments = db.all<{ id: string; amount_fils: number; method: string; reference: string | null; paid_at: string; created_by_name: string | null; receipt_number: string; receipt_id: string }>(
       `SELECT a.id, a.amount_fils, r.method, r.reference, r.received_at AS paid_at, r.number AS receipt_number, r.id AS receipt_id, u.name AS created_by_name
@@ -457,7 +468,7 @@ export function documentRoutes(
           .map((c) => ({ id: c.id, number: c.number, grossFils: c.gross_fils }))
       : [];
     const createdBy = d.created_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [d.created_by])?.name ?? null : null;
-    const est = estimateView(d, can(user.role, "costs.view"));
+    const est = estimateView(d, can(user, "costs.view"));
     return {
       id: d.id, type: d.type, number: d.number, status: d.status, odometer: d.odometer, notes: d.notes,
       issuedAt: d.issued_at, createdAt: d.created_at, updatedAt: d.updated_at, createdBy,
@@ -537,8 +548,9 @@ export function documentRoutes(
 
   app.post("/api/documents", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const input = documentCreateSchema.parse(req.body);
+    requireAction(user, docAction(input.type, "edit"));
     // Everything that can refuse the save runs before a number is taken (on a linked PC, from the cloud's series).
     checkVehicle(input.customerId, input.vehicleId);
     checkDates(input.type, input.docDate ?? (input.type === "invoice" ? null : dubaiDate(now())), input.promisedDate ?? null, input.validUntil ?? null);
@@ -570,11 +582,12 @@ export function documentRoutes(
 
   app.patch<{ Params: { id: string } }>("/api/documents/:id", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const input = documentUpdateSchema.parse(req.body);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (input.baseUpdatedAt !== undefined && input.baseUpdatedAt !== d.updated_at) {
         throw conflict("This document was changed on another computer. Reload it to see the changes.");
       }
@@ -625,11 +638,12 @@ export function documentRoutes(
 
   app.put<{ Params: { id: string } }>("/api/documents/:id/lines", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const { lines, approval } = z.object({ lines: z.array(lineSchema).max(500), approval: approvalSchema.optional() }).parse(req.body);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       const approved = checkDiscounts(user, d.id, lines, approval);
       writeLines(d.id, lines, user.id);
@@ -731,7 +745,7 @@ export function documentRoutes(
   /** "Create estimate" on a job card: made with its lines; once there, its new lines join it (re-estimated if approved). */
   app.post<{ Params: { id: string } }>("/api/documents/:id/estimate", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("jobcard", "edit"));
     const check = () => {
       const job = getDoc(req.params.id);
       if (!job) throw notFound("Document not found");
@@ -762,7 +776,7 @@ export function documentRoutes(
   /** "Re-estimate" on an estimate that was sent, approved or converted: the next version (EST-00012-1). */
   app.post<{ Params: { id: string } }>("/api/documents/:id/revise", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("estimate", "edit"));
     db.tx(() => {
       const e = getDoc(req.params.id);
       if (!e) throw notFound("Document not found");
@@ -823,7 +837,7 @@ export function documentRoutes(
   /** "Signing link": a new link for a draft or sent estimate (any earlier one stops working). The token is shown once. */
   app.post<{ Params: { id: string } }>("/api/documents/:id/signing-link", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("estimate", "edit"));
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(auth.clock() + LINK_DAYS * 86_400_000).toISOString();
     db.tx(() => {
@@ -848,7 +862,7 @@ export function documentRoutes(
   /** "Void link": the estimate's link stops working. */
   app.post<{ Params: { id: string } }>("/api/documents/:id/signing-link/void", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("estimate", "edit"));
     db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [now(), req.params.id]);
     return { document: full(req.params.id, user) };
   });
@@ -864,7 +878,7 @@ export function documentRoutes(
     const shown = state === "signed" && e.revision !== l.revision
       ? JSON.parse(db.get<{ snapshot_json: string }>("SELECT snapshot_json FROM document_versions WHERE document_id = ? AND revision = ?", [e.id, l.revision])?.snapshot_json ?? "null")
       : null;
-    const d = shown ?? full(e.id, { id: "", name: "", username: "", role: "advisor" });
+    const d = shown ?? full(e.id, NOBODY);
     return {
       state, garage: garageInfo,
       signed: state === "signed" ? { name: l.signed_name, at: l.signed_at } : null,
@@ -949,7 +963,7 @@ export function documentRoutes(
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/step", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("jobcard", "edit"));
     const { step, note } = jobStepSchema.parse(req.body);
     db.tx(() => {
       const d = getDoc(req.params.id);
@@ -978,7 +992,7 @@ export function documentRoutes(
   /** "Record approval": the client approved the estimate — how, who, when — and which lines they declined. */
   app.post<{ Params: { id: string } }>("/api/documents/:id/approve", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("estimate", "edit"));
     const input = estimateApprovalSchema.parse(req.body);
     const at = input.at ?? now();
     if (Date.parse(at) > Date.now() + 120_000) throw badRequest("The approval can't be later than now");
@@ -1014,9 +1028,12 @@ export function documentRoutes(
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/convert", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const before = getDoc(req.params.id);
     const convertsTo = before && CONVERTS_TO[before.type as DocType];
+    // Converting makes the next document: an estimate into a job card needs Job cards Edit, a job card into an invoice
+    // Invoices Edit.
+    if (before) requireAction(user, docAction(convertsTo || (before.type as DocType), "edit"));
     // A job card from an approved estimate starts Approved and takes its stock; from one not approved, Open (none).
     if (before && convertsTo === "jobcard" && before.status === "approved" && blockStock()) {
       const lines = db.all<{ kind: string; part_id: string | null; qty: number; supplied_by: string }>(
@@ -1094,7 +1111,7 @@ export function documentRoutes(
         const base = code ? promoShares(currentLines(d.id), { kind: code.kind, value: code.value, appliesTo: code.applies_to }, !!d.prices_include_vat).baseNetFils : 0;
         const problem = code ? codeProblem(db, code, d, base) : "No such code any more";
         if (problem) {
-          if (!input.promoOverride || !can(user.role, "credit.override")) throw conflict(`Promo ${d.promo_code}: ${problem}`);
+          if (!input.promoOverride || !can(user, "credit.override")) throw conflict(`Promo ${d.promo_code}: ${problem}`);
           db.run("UPDATE documents SET promo_override_by = ? WHERE id = ?", [user.id, d.id]);
           audit(db, { action: "promo.override", entity: "document", entityId: d.id, after: { document: d.number, code: d.promo_code, problem }, userId: user.id });
         }
@@ -1311,11 +1328,12 @@ export function documentRoutes(
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/promo", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const { code } = z.object({ code: z.string().trim().min(1, "Type the code").max(30) }).parse(req.body);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       if (d.discount_kind) throw conflict("Remove the discount first: a document has a promo code or a discount, not both");
       const r = findCode(db, code);
@@ -1333,10 +1351,11 @@ export function documentRoutes(
 
   app.delete<{ Params: { id: string } }>("/api/documents/:id/promo", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       db.run("UPDATE documents SET promo_code = NULL, promo_kind = NULL, promo_value = NULL, promo_applies = NULL, promo_override_by = NULL WHERE id = ?", [d.id]);
       writeLines(d.id, currentLines(d.id), user.id);
@@ -1347,11 +1366,12 @@ export function documentRoutes(
   // ── Overall discount on a document that can still change ───────────────────────────────────────────────────────
   app.put<{ Params: { id: string } }>("/api/documents/:id/discount", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     const input = discountSchema.parse(req.body);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (!linesEditable(d) || d.type === "credit_note") throw conflict(`${d.number} can no longer be edited`);
       if (d.promo_code) throw conflict("Remove the promo code first: a document has a promo code or a discount, not both");
       const lines = currentLines(d.id);
@@ -1374,10 +1394,11 @@ export function documentRoutes(
 
   app.delete<{ Params: { id: string } }>("/api/documents/:id/discount", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireSomeDocEdit(user);
     db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireAction(user, docAction(d.type, "edit"));
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       db.run(
         `UPDATE documents SET discount_kind = NULL, discount_value = NULL, discount_confirmed_by = NULL, discount_confirmed_at = NULL, discount_remark = NULL,

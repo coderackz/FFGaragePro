@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleOf } from "./role-of";
 import { averageCost, can, formatPoNumber, lineSchema, partSchema, receiveSchema, requestPartSchema } from "../src/index";
 
 describe("averageCost", () => {
@@ -17,11 +18,11 @@ describe("averageCost", () => {
 
 describe("inventory permissions", () => {
   it("owner and accountant manage stock and purchases; advisors don't", () => {
-    expect(can("owner", "inventory.edit")).toBe(true);
-    expect(can("accountant", "inventory.edit")).toBe(true);
-    expect(can("accountant", "purchases.manage")).toBe(true);
-    expect(can("advisor", "inventory.edit")).toBe(false);
-    expect(can("advisor", "purchases.manage")).toBe(false);
+    expect(can(roleOf("owner"), "inventory.edit")).toBe(true);
+    expect(can(roleOf("accountant"), "inventory.edit")).toBe(true);
+    expect(can(roleOf("accountant"), "purchases.manage")).toBe(true);
+    expect(can(roleOf("advisor"), "inventory.edit")).toBe(false);
+    expect(can(roleOf("advisor"), "purchases.manage")).toBe(false);
   });
 });
 

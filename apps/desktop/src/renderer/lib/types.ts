@@ -1,7 +1,14 @@
-import type { AddressParts, DocType, LineCondition, LineKind, Role } from "@ffgp/shared";
+import type { Action, AddressParts, DocType, LineCondition, LineKind } from "@ffgp/shared";
 export type { Contact } from "@ffgp/shared";
 
-export interface User { id: string; name: string; username: string; role: Role; active?: boolean; createdAt?: string }
+/** A user. `/api/me` also gives the signed-in user's role name (null when the role is missing) and permissions. */
+export interface User {
+  id: string; name: string; username: string;
+  /** The role id. */
+  role: string;
+  roleName?: string | null; owner?: boolean; permissions?: Action[]; maxDiscountPct?: number;
+  active?: boolean; createdAt?: string;
+}
 /** A PC's backup folder and newest backup (filled by the main process). */
 export interface BackupStatus { folder: string; folderOk: boolean; last: string | null; keepDays: number }
 

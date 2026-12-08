@@ -1,12 +1,3 @@
-export const ROLES = ["owner", "accountant", "advisor"] as const;
-export type Role = (typeof ROLES)[number];
-
-export const ROLE_LABELS: Record<Role, string> = {
-  owner: "Owner",
-  accountant: "Admin / Accountant",
-  advisor: "Service Advisor",
-};
-
 export const DOC_TYPES = ["estimate", "jobcard", "invoice", "credit_note"] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -27,7 +18,6 @@ export const ACTIONS = [
   "users.manage",
   "settings.manage",
   "customers.edit",
-  "documents.edit",
   "invoices.issue",
   "payments.record",
   "costs.view",
@@ -58,17 +48,9 @@ export const ACTIONS = [
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
-const PERMISSIONS: Record<Role, ReadonlySet<Action>> = {
-  owner: new Set(ACTIONS),
-  accountant: new Set<Action>([
-    "customers.edit", "documents.edit", "invoices.issue", "payments.record", "costs.view", "reports.view", "inventory.edit", "purchases.manage",
-    "credit_notes.issue", "messages.send", "books.view", "books.post", "payables.manage", "payroll.manage",
-  ]),
-  advisor: new Set<Action>(["customers.edit", "documents.edit", "invoices.issue", "messages.send"]),
-};
-
-export function can(role: Role, action: Action): boolean {
-  return PERMISSIONS[role].has(action);
+/** Whether the signed-in user (their role's permission set) may do this; no user may do nothing. */
+export function can(subject: { perms: ReadonlySet<Action> } | null, action: Action): boolean {
+  return !!subject?.perms.has(action);
 }
 
 /** Status values per document type, in workflow order. */

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { can, dubaiDate, MESSAGE_STATUSES, messageInputSchema, type Role } from "@ffgp/shared";
+import { can, dubaiDate, MESSAGE_STATUSES, messageInputSchema, type Action } from "@ffgp/shared";
 import { z } from "zod";
 import { requireAction, sessionUser } from "../auth";
 import type { Db } from "../db";
@@ -18,10 +18,11 @@ const testInput = z.object({ to: z.string().trim().regex(/^[^\s@]+@[^\s@]+\.[^\s
 /** Messages: queue an email or log a WhatsApp message, the log, retry, test email, and statements to send. */
 export function messageRoutes(app: FastifyInstance, db: Db, onQueued: () => void = () => {}): void {
   // Payslips carry salaries: only people who run payroll see or send them.
-  const seesPayslips = (user: { role: Role }) => can(user.role, "payroll.manage");
+  type Subject = { perms: ReadonlySet<Action> };
+  const seesPayslips = (user: Subject) => can(user, "payroll.manage");
   // Messages to vendors: only people who buy.
-  const seesVendors = (user: { role: Role }) => can(user.role, "purchases.manage");
-  const hidden = (user: { role: Role }, m: { event: string; purchaseOrderId: string | null; supplierId: string | null }) =>
+  const seesVendors = (user: Subject) => can(user, "purchases.manage");
+  const hidden = (user: Subject, m: { event: string; purchaseOrderId: string | null; supplierId: string | null }) =>
     (m.event === "payslip" && !seesPayslips(user)) || ((m.purchaseOrderId || m.supplierId) && !seesVendors(user));
   app.get("/api/messages", async (req) => {
     const user = sessionUser(db, req);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { addressPartsSchema } from "./address";
 import { TRACKING } from "./tracked";
 import { attributesSchema, fitmentSchema, packSchema, partNumberSchema } from "./catalogue";
-import { DOC_TYPES, ROLES } from "./rules";
+import { DOC_TYPES } from "./rules";
 import { LINE_CONDITIONS } from "./used";
 import { EMIRATES } from "./vat";
 
@@ -41,12 +41,12 @@ export const loginSchema = z.object({ username: text(60).min(1), password: z.str
 export const userCreateSchema = z.object({
   name: text().min(1),
   username: text(60).min(3).regex(/^[a-z0-9._-]+$/i),
-  role: z.enum(ROLES),
+  role: text(40).min(1),
   password: passwordSchema,
 });
 export const userUpdateSchema = z.object({
   name: text().min(1).optional(),
-  role: z.enum(ROLES).optional(),
+  role: text(40).min(1).optional(),
   active: z.boolean().optional(),
   password: passwordSchema.optional(),
 });

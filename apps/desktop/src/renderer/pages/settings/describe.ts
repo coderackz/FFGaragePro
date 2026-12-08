@@ -1,4 +1,4 @@
-import { formatAED, formatDay, ROLE_LABELS, type Role } from "@ffgp/shared";
+import { BUILT_IN_ROLES, formatAED, formatDay, OWNER_ROLE_ID } from "@ffgp/shared";
 
 export interface AuditEntry {
   id: string;
@@ -42,6 +42,9 @@ const FIELD_NAMES: Record<string, string> = {
   creditNotePrefix: "Credit note prefix", receiptPrefix: "Receipt prefix", creditNoteStart: "Next credit note number", receiptStart: "Next receipt number", role: "Role", active: "Active", passwordChanged: "Password",
 };
 
+/** Role names for the log: the Owner and the starter roles (a role the Owner made shows its id). */
+const ROLE_NAMES: Record<string, string> = { [OWNER_ROLE_ID]: "Owner", ...Object.fromEntries(BUILT_IN_ROLES.map((r) => [r.id, r.name])) };
+
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function value(field: string, v: unknown): string {
@@ -50,7 +53,7 @@ function value(field: string, v: unknown): string {
   if (typeof v === "boolean") return field === "passwordChanged" ? "changed" : v ? "Yes" : "No";
   if (field.endsWith("Fils") && typeof v === "number") return formatAED(v);
   if (field.endsWith("Pct") && typeof v === "number") return `${v}%`;
-  if (field === "role" && typeof v === "string" && v in ROLE_LABELS) return ROLE_LABELS[v as Role];
+  if (field === "role" && typeof v === "string" && Object.hasOwn(ROLE_NAMES, v)) return ROLE_NAMES[v]!;
   if (typeof v === "string" && ["warn", "block", "approve", "plain", "letterhead", "quarterly", "monthly"].includes(v)) return capital(v);
   return String(v);
 }

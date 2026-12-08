@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { userCreateSchema, userUpdateSchema } from "@ffgp/shared";
+import { OWNER_ROLE_ID, userCreateSchema, userUpdateSchema } from "@ffgp/shared";
 import { audit } from "../audit";
 import { hashPassword, requireAction, sessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
@@ -7,6 +7,11 @@ import { badRequest, conflict, notFound } from "../errors";
 
 interface UserRow { id: string; name: string; username: string; role: string; active: number; created_at: string }
 const out = (u: UserRow) => ({ id: u.id, name: u.name, username: u.username, role: u.role, active: !!u.active, createdAt: u.created_at });
+
+/** A user can only be given a role this garage has (the Owner's role always counts). */
+function checkRole(db: Db, role: string): void {
+  if (role !== OWNER_ROLE_ID && !db.get("SELECT 1 FROM roles WHERE id = ?", [role])) throw badRequest("That role doesn't exist");
+}
 
 export function userRoutes(app: FastifyInstance, db: Db): void {
   app.get("/api/users", async (req) => {
@@ -18,6 +23,7 @@ export function userRoutes(app: FastifyInstance, db: Db): void {
     const me = sessionUser(db, req);
     requireAction(me, "users.manage");
     const input = userCreateSchema.parse(req.body);
+    checkRole(db, input.role);
     if (db.get("SELECT 1 FROM users WHERE username = ?", [input.username])) throw conflict("That username is taken");
     const id = newId();
     const t = now();
@@ -34,10 +40,11 @@ export function userRoutes(app: FastifyInstance, db: Db): void {
     const me = sessionUser(db, req);
     requireAction(me, "users.manage");
     const input = userUpdateSchema.parse(req.body);
+    if (input.role !== undefined) checkRole(db, input.role);
     return db.tx(() => {
       const user = db.get<UserRow>("SELECT id, name, username, role, active, created_at FROM users WHERE id = ?", [req.params.id]);
       if (!user) throw notFound("User not found");
-      const losingOwner = user.role === "owner" && ((input.role && input.role !== "owner") || input.active === false);
+      const losingOwner = user.role === OWNER_ROLE_ID && ((input.role && input.role !== OWNER_ROLE_ID) || input.active === false);
       if (losingOwner) {
         const owners = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1")!.n;
         if (owners <= 1) throw badRequest("There must be at least one active owner");

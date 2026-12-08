@@ -201,7 +201,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
       },
     );
     const { rows, more } = page(fetched, limit);
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     type Out = ReturnType<typeof partOut> & { kitAvailable: number | null; matchedBy: string | null; fitsVehicle: boolean; replacesPartNo: string | null; rank: number };
     const fitSet = new Set(fitting), notFitSet = new Set(notFitting);
     const out = (p: PartRow, replaces: string | null = null): Out => {
@@ -234,7 +234,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
     const user = sessionUser(db, req);
     const p = getPart(req.params.id);
     if (!p) throw notFound("Part not found");
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     const detail = partDetail(db, p, showCost);
     const movements = db.all<{
       id: string; qty: number; unit_cost_fils: number; reason: string; note: string | null; created_at: string;
@@ -308,7 +308,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
     const user = sessionUser(db, req);
     if (!getPart(req.params.id)) throw notFound("Part not found");
     const status = z.enum(["in_stock", "fitted", "returned", "written_off"]).catch("in_stock").parse(req.query.status);
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     return { units: unitsOf(db, req.params.id, status).map((u) => unitOut(db, u, showCost)) };
   });
 
@@ -324,7 +324,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
        WHERE u.code LIKE ? ESCAPE '\\' ORDER BY u.received_at DESC LIMIT 50`,
       [like(q)],
     );
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     return {
       units: rows.map((u) => ({ ...unitOut(db, u, showCost), partNo: u.part_no, partName: u.part_name, customerName: u.customer_name, vehiclePlate: u.vehicle_plate })),
     };
@@ -338,7 +338,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
       if (!getPart(req.params.id)) throw notFound("Part not found");
       supersede(db, req.params.id, byPartId);
     });
-    return { part: partDetail(db, getPart(req.params.id)!, can(user.role, "costs.view")) };
+    return { part: partDetail(db, getPart(req.params.id)!, can(user, "costs.view")) };
   });
 
   // "Fits this vehicle": the job's vehicle (make, model, its year, engine) added to the part's fitment.
@@ -354,7 +354,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
       addFitment(db, req.params.id, { make: v.make, model: v.model, yearFrom: v.year, yearTo: v.year, engine: v.engine });
       db.run("UPDATE parts SET updated_at = ? WHERE id = ?", [now(), req.params.id]);
     });
-    return { part: partDetail(db, getPart(req.params.id)!, can(user.role, "costs.view")) };
+    return { part: partDetail(db, getPart(req.params.id)!, can(user, "costs.view")) };
   });
 
   // ---- Categories (Settings → Inventory) ----

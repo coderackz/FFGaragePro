@@ -35,7 +35,7 @@ export function inventoryRoutes(app: FastifyInstance, db: Db): void {
   app.get("/api/inventory/suggested-orders", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, "purchases.manage");
-    return { suppliers: suggestedOrders(db, can(user.role, "costs.view")) };
+    return { suppliers: suggestedOrders(db, can(user, "costs.view")) };
   });
 
   // Stock reports: values, so only for those who may see costs.

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { FastifyRequest } from "fastify";
-import { can, type Action, type Role } from "@ffgp/shared";
+import { actionsFor, can, OWNER_ROLE_ID, type Action, type RolePermissions } from "@ffgp/shared";
 import type { Db } from "./db";
 import { forbidden, unauthorized } from "./errors";
 
@@ -10,7 +10,13 @@ export interface SessionUser {
   id: string;
   name: string;
   username: string;
-  role: Role;
+  /** The role id held in users.role. */
+  role: string;
+  /** The role's name; null when the role can't be found (e.g. deleted on another PC). */
+  roleName: string | null;
+  owner: boolean;
+  perms: ReadonlySet<Action>;
+  maxDiscountPct: number;
 }
 
 export function hashPassword(password: string): string {
@@ -51,20 +57,47 @@ export function bearer(req: FastifyRequest): string | null {
   return header?.startsWith("Bearer ") ? header.slice(7) : null;
 }
 
-export function sessionUser(db: Db, req: FastifyRequest): SessionUser {
+/** A role's stored permissions, or null when they can't be read (treated like a missing role). */
+function readPermissions(json: string | null): RolePermissions | null {
+  if (json === null) return null;
+  try {
+    const p = JSON.parse(json) as RolePermissions | null;
+    return p && typeof p === "object" ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The user's role as it stands now: read on every request, so a change applies to the next one. */
+function withRole(db: Db, u: { id: string; name: string; username: string; role: string }): SessionUser {
+  const r = db.get<{ name: string; permissions: string; max_discount_pct: number }>("SELECT name, permissions, max_discount_pct FROM roles WHERE id = ?", [u.role]);
+  const base = { id: u.id, name: u.name, username: u.username, role: u.role };
+  if (u.role === OWNER_ROLE_ID) return { ...base, roleName: r?.name ?? "Owner", owner: true, perms: actionsFor(OWNER_ROLE_ID, null), maxDiscountPct: 100 };
+  const p = r ? readPermissions(r.permissions) : null;
+  if (!r || !p) return { ...base, roleName: null, owner: false, perms: new Set(), maxDiscountPct: 0 };
+  return { ...base, roleName: r.name, owner: false, perms: actionsFor(u.role, p), maxDiscountPct: r.max_discount_pct };
+}
+
+/**
+ * The signed-in user with their role's permissions. A user whose role is missing gets no access at all (403) unless
+ * the route lets them in to learn that (`/api/me`, the settings every screen loads).
+ */
+export function sessionUser(db: Db, req: FastifyRequest, opts: { roleless?: boolean } = {}): SessionUser {
   const token = bearer(req);
   if (!token) throw unauthorized();
-  const row = db.get<SessionUser & { active: number }>(
+  const row = db.get<{ id: string; name: string; username: string; role: string; active: number }>(
     `SELECT u.id, u.name, u.username, u.role, u.active FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
     [tokenHash(token), new Date().toISOString()],
   );
   if (!row || !row.active) throw unauthorized();
-  return { id: row.id, name: row.name, username: row.username, role: row.role };
+  const user = withRole(db, row);
+  if (!user.owner && user.roleName === null && !opts.roleless) throw forbidden("Your role was removed — ask the Owner");
+  return user;
 }
 
 export function requireAction(user: SessionUser, action: Action): void {
-  if (!can(user.role, action)) throw forbidden();
+  if (!can(user, action)) throw forbidden();
 }
 
 const LOCK_AFTER = 5;

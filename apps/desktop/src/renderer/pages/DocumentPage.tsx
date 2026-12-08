@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import {
-  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
+  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, docAction, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
 } from "@ffgp/shared";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
@@ -665,12 +665,12 @@ function DocumentScreen() {
                 {MANUAL[type].map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
               </Select>
             )}
-            {doc && type === "jobcard" && doc.status !== "converted" && can("documents.edit") && (
+            {doc && type === "jobcard" && doc.status !== "converted" && can(docAction(type, "edit")) && (
               <Button icon={<FilePen className="size-4" />} busy={busy === "estimate"} onClick={onEstimate}>
                 {!doc.estimate ? "Create estimate" : ["approved", "converted"].includes(doc.estimate.status) ? "Re-estimate" : `Update ${doc.estimate.number}`}
               </Button>
             )}
-            {doc && type === "jobcard" && can("documents.edit") && (
+            {doc && type === "jobcard" && can(docAction(type, "edit")) && (
               <>
                 {doc.status === "open" && (!doc.estimate || doc.estimate.status === "converted") && (
                   <Button onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
@@ -686,13 +686,13 @@ function DocumentScreen() {
                 {doc.status === "completed" && <Button busy={busy === "step:reopen"} onClick={() => onStep("reopen")}>Reopen</Button>}
               </>
             )}
-            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && canSignOnline() && (
+            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can(docAction(type, "edit")) && canSignOnline() && (
               <Button onClick={() => run("link", async () => { if (await saveFirst()) setLinking(true); })}>Signing link</Button>
             )}
-            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && (
+            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can(docAction(type, "edit")) && (
               <Button icon={<ClipboardCheck className="size-4" />} onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
             )}
-            {doc && type === "estimate" && doc.status !== "draft" && can("documents.edit") && (doc.status !== "converted" || doc.derived) && (
+            {doc && type === "estimate" && doc.status !== "draft" && can(docAction(type, "edit")) && (doc.status !== "converted" || doc.derived) && (
               <Button icon={<FilePen className="size-4" />} busy={busy === "revise"} onClick={onRevise}>Re-estimate</Button>
             )}
             {doc && next && doc.status !== "converted" && !doc.forJob && !(type === "estimate" && doc.derived) && (
@@ -785,7 +785,7 @@ function DocumentScreen() {
           </Card>
 
           <Card title={type === "jobcard" ? "Work & parts" : "Items"} padded={false}
-            actions={type === "jobcard" && !isNew && editable && can("documents.edit") && toRequest.length > 0 && (
+            actions={type === "jobcard" && !isNew && editable && can(docAction(type, "edit")) && toRequest.length > 0 && (
               <Button size="sm" icon={<PackagePlus className="size-3.5" />} busy={busy === "request-all"} onClick={onRequestAll}>Request parts ({toRequest.length})</Button>
             )}>
             <LinesTable
@@ -793,7 +793,7 @@ function DocumentScreen() {
               promoFils={shareTerms && type !== "credit_note" ? promoLines.map((l) => l.promoFils ?? 0) : undefined}
               onRemove={onRemoveLine}
               onAdd={(k) => update({ lines: [...draft.lines, { ...blankLine(k, settings?.pricing.labourRateFils), discountPct: customerDetail.data?.customer.discountPct ?? 0 }] })}
-              onRequest={type === "jobcard" && !isNew && editable && can("documents.edit") ? onRequest : undefined}
+              onRequest={type === "jobcard" && !isNew && editable && can(docAction(type, "edit")) ? onRequest : undefined}
               onAlreadyBought={type === "jobcard" && !isNew && editable && can("purchases.manage") ? onAlreadyBought : undefined}
               onBuyUsed={type === "jobcard" && !isNew && editable && can("purchases.manage") ? onBuyUsed : undefined}
               showCost={can("costs.view")}

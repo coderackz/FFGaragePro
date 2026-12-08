@@ -34,7 +34,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     requireAction(user, "purchases.manage");
     const s = supplierOut(supplier(req.params.id));
     // Balances are for those who look after paying suppliers.
-    return { supplier: can(user.role, "payables.manage") ? { ...s, ...supplierBalance(db, s.id) } : s };
+    return { supplier: can(user, "payables.manage") ? { ...s, ...supplierBalance(db, s.id) } : s };
   });
 
   app.get<{ Params: { id: string } }>("/api/suppliers/:id/open-items", async (req) => {
