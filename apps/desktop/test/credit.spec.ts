@@ -21,7 +21,10 @@ test.describe.serial("credit customers", () => {
     await page.getByRole("button", { name: "New customer" }).click();
     await page.getByLabel("Type").selectOption("company");
     await page.getByLabel("Company name").fill("Emirates Logistics LLC");
-    await page.getByLabel("Allow credit (pays later, by its payment terms)").check();
+    await expect(page.getByLabel("Credit limit", { exact: true })).toHaveCount(0); // hidden until switched on
+    await shot("customer-cash");
+    await page.getByRole("switch", { name: /Credit customer/ }).click();
+    await shot("customer-credit");
     await page.getByLabel("Credit limit", { exact: true }).fill("1000");
     await page.getByLabel("Payment terms", { exact: true }).fill("30");
     await page.getByRole("button", { name: "Save customer" }).click();

@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { checkEmail, checkOdometer, checkPhone, checkPlate, checkTrn, checkYear, EMPTY_ADDRESS, filsToInput, parseAED, type VehicleFileKind } from "@ffgp/shared";
@@ -100,12 +101,21 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
           <Textarea {...f("notes")} rows={2} className="min-h-0" />
         </Field>
         {canCredit && (
-          <fieldset className="col-span-2 rounded-lg border border-zinc-200 p-3" data-testid="credit-terms">
-            <legend className="px-1 text-sm font-semibold text-zinc-900">Credit</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={credit.creditAllowed} onChange={(e) => setCredit({ ...credit, creditAllowed: e.target.checked })} className="size-4 accent-zinc-900" />
-              Allow credit (pays later, by its payment terms)
-            </label>
+          <div className="col-span-2 rounded-lg border border-zinc-200 p-3" data-testid="credit-terms">
+            <button
+              type="button" role="switch" aria-checked={credit.creditAllowed}
+              onClick={() => setCredit({ ...credit, creditAllowed: !credit.creditAllowed })}
+              className="flex w-full items-center justify-between gap-3 text-left text-sm"
+            >
+              <span>
+                <span className="block font-semibold text-zinc-900">Credit customer</span>
+                <span className="block text-zinc-600">Pays later, by its payment terms</span>
+              </span>
+              <span className={clsx("relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors", credit.creditAllowed ? "bg-brand-700" : "bg-zinc-300")}>
+                <span className={clsx("absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform", credit.creditAllowed && "translate-x-5")} />
+              </span>
+            </button>
+            {credit.creditAllowed && (
             <div className="mt-3 grid grid-cols-2 gap-3">
               <Field label="Credit limit (AED)" hint="0 = no limit">
                 <MoneyInput fils={credit.creditLimitFils} onChange={(v) => setCredit({ ...credit, creditLimitFils: v })} aria-label="Credit limit" />
@@ -127,7 +137,8 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
                 <Input type="date" value={credit.openingBalanceDate} onChange={(e) => setCredit({ ...credit, openingBalanceDate: e.target.value })} aria-label="Opening balance date" />
               </Field>
             </div>
-          </fieldset>
+            )}
+          </div>
         )}
       </form>
     </Modal>
