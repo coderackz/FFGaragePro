@@ -86,6 +86,12 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   // Closing drops every connection, including spare ones a browser opened ahead of time without a request yet;
   // otherwise a restart (sharing on/off, linking to the cloud) waits for them to time out (~1 minute).
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, forceCloseConnections: true });
+  // Every route buildApp registers, as "METHOD /url" (the access baseline test walks this list).
+  const routeList: string[] = [];
+  app.decorate("routeList", routeList);
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) if (method !== "OPTIONS" && method !== "HEAD") routeList.push(`${method} ${route.url}`);
+  });
   const now = options.now ?? Date.now;
   if (!options.cloud) {
     // The screens load from file:// (Electron) or a dev server; web pages from anywhere else get no access.
