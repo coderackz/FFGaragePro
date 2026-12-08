@@ -32,6 +32,11 @@ Use one PC as the main computer, or link the garage to Fleetfix Cloud: every PC 
 - **Reopen** a completed job card if more work turns up.
 - Convert the job card to an invoice and issue it (before QC it asks first). An issued invoice can't change: correct it with a credit note.
 
+## Dates
+- A job card has a **Date in** (today unless you change it) and, if agreed, a **Promised by** date. An estimate has its date and, if the prices are limited, **Valid until**. Both print.
+- An invoice's **Invoice date** is left blank for the day it's issued. Choose an earlier day to enter old paperwork: it can't be in the future, in a month the books are locked or a VAT period already filed. Dated out of order with the invoices numbered around it, it's issued with a warning.
+- A credit note, a payment received, a delivery received, a return to the supplier, a core write-off and a warranty claim each take a date too (today unless changed). A purchase order has an order date (the day it's sent, unless chosen) and an expected date.
+
 ## Saving
 - There's no Save button: the document saves itself a moment after you stop typing ("Saving…", then "Saved").
 - A new one gets its number once it has a customer and a line with a title.

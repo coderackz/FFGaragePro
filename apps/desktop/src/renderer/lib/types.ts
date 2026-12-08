@@ -67,6 +67,8 @@ export interface DocRef { id: string; number: string; type: DocType; issuedAt?: 
 export interface DocumentFull {
   id: string; type: DocType; number: string; status: string; odometer: number | null; notes: string | null; issuedAt: string | null;
   createdAt: string; updatedAt: string; createdBy: string | null; editable: boolean;
+  /** Dates the garage chose (YYYY-MM-DD): its own date (a draft invoice's is blank: the day it's issued), a job card's promised date, an estimate's valid-until. */
+  docDate?: string | null; promisedDate?: string | null; validUntil?: string | null;
   /** Prices were typed including VAT (fixed when the document was created). */
   pricesIncludeVat: boolean;
   /** Times an issued invoice has been printed (the 2nd print onwards says COPY). */
@@ -105,6 +107,7 @@ export interface DocumentFull {
 export interface DocumentSummary {
   id: string; type: DocType; number: string; status: string; customerName: string; plate: string | null; grossFils: number;
   paidFils: number; balanceFils: number; createdAt: string; issuedAt: string | null; dueDate?: string | null; creditedFils?: number;
+  docDate?: string | null;
 }
 
 // ---- Inventory ----
@@ -165,9 +168,13 @@ export interface PoLine {
 export interface GoodsReceipt {
   id: string; supplierInvoiceNo: string | null; supplierInvoiceDate: string | null; netFils: number; vatFils: number; grossFils: number;
   createdAt: string; createdBy: string | null;
+  /** The day the parts arrived. */
+  receivedDate?: string | null;
 }
 export interface PurchaseOrder {
   id: string; number: string; status: string; version: number; notes: string | null; createdAt: string; updatedAt: string; createdBy: string | null;
+  /** The day it was ordered (blank on a draft: the day it's sent) and when the parts are expected. */
+  orderDate?: string | null; expectedDate?: string | null;
   /** Every line is a used part bought for a job. */
   usedPart?: boolean;
   /** Null: a job card's request, its vendor not chosen yet. */
@@ -204,6 +211,7 @@ export interface LatePart { poLineId: string; purchaseOrderId: string; purchaseO
 export interface BuyerList { requests: PartsRequest[]; unsent: UnsentOrder[]; late: LatePart[] }
 export interface PurchaseOrderSummary {
   id: string; number: string; status: string; supplierId: string | null; supplierName: string | null; lineCount: number; usedPart?: boolean; createdAt: string; netFils?: number;
+  orderDate?: string | null; expectedDate?: string | null;
 }
 
 /** A payment from a customer and what it was put against (Settings Part 2). */

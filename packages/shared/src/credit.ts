@@ -47,6 +47,14 @@ export function dubaiDate(iso: string): string {
   return new Date(Date.parse(iso) + DUBAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * The issue time of a document dated `day` (a date the garage chose): today keeps the real time, an earlier day is
+ * noon in Dubai (08:00 UTC), so its Dubai date, books and VAT period are that day.
+ */
+export function timeForDay(day: string, nowIso: string): string {
+  return day === dubaiDate(nowIso) ? nowIso : `${day}T08:00:00.000Z`;
+}
+
 /** YYYY-MM-DD plus `days`. */
 export function addDays(ymd: string, days: number): string {
   return new Date(Date.parse(`${ymd}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);

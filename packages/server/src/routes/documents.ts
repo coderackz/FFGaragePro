@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, CONVERTS_TO, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -34,6 +34,8 @@ interface DocRow {
   approval_note: string | null; approval_recorded_by: string | null; series: string;
   /** A job card's last QC: passed or failed, by whom, when, why. */
   qc_result: "passed" | "failed" | null; qc_by: string | null; qc_at: string | null; qc_note: string | null;
+  /** Dates the garage chose (YYYY-MM-DD): the document's own date (a draft invoice's is blank until issued), a job card's promised date, an estimate's valid-until. */
+  doc_date: string | null; promised_date: string | null; valid_until: string | null;
 }
 interface LineRow {
   id: string; position: number; kind: string; description: string; qty: number; unit_price_fils: number;
@@ -309,6 +311,8 @@ export function documentRoutes(
     d: {
       type: DocType; customerId: string; vehicleId: string | null; odometer: number | null; notes: string | null; sourceId: string | null;
       pricesIncludeVat: boolean; status?: string;
+      /** Left out: today for a job card or estimate, blank (the day it's issued) for an invoice. */
+      docDate?: string | null; promisedDate?: string | null; validUntil?: string | null;
     },
     lines: LineInput[],
     reserved: Reserved | null,
@@ -316,17 +320,56 @@ export function documentRoutes(
     const id = newId();
     const { series, seq, number } = nextNumber(d.type, reserved);
     const t = now();
+    const docDate = d.docDate !== undefined && d.docDate !== null ? d.docDate : d.type === "invoice" ? null : dubaiDate(t);
+    checkDates(d.type, docDate, d.promisedDate ?? null, d.validUntil ?? null);
     db.run(
       `INSERT INTO documents (id, type, series, seq, number, status, customer_id, vehicle_id, odometer, notes, source_id, prices_include_vat,
-         created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, d.type, series, seq, number, d.status ?? DOC_STATUSES[d.type][0], d.customerId, d.vehicleId, d.odometer, d.notes, d.sourceId, d.pricesIncludeVat ? 1 : 0, user.id, t, t],
+         created_by, created_at, updated_at, doc_date, promised_date, valid_until)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, d.type, series, seq, number, d.status ?? DOC_STATUSES[d.type][0], d.customerId, d.vehicleId, d.odometer, d.notes, d.sourceId, d.pricesIncludeVat ? 1 : 0, user.id, t, t,
+        docDate, d.type === "jobcard" ? d.promisedDate ?? null : null, d.type === "estimate" ? d.validUntil ?? null : null],
     );
     writeLines(id, lines, user.id);
     if (d.vehicleId && d.odometer) {
       db.run("UPDATE vehicles SET odometer = MAX(COALESCE(odometer, 0), ?), updated_at = ? WHERE id = ?", [d.odometer, t, d.vehicleId]);
     }
     return id;
+  }
+
+  /**
+   * The dates on a document hang together: a job card isn't promised before it came in, an estimate isn't valid until
+   * before its date, and an invoice's date (it will go into the books) isn't in the future or a locked period.
+   */
+  function checkDates(type: DocType, docDate: string | null, promised: string | null, validUntil: string | null): void {
+    if (type === "jobcard" && promised && docDate && promised < docDate) throw badRequest("The promised date can't be before the date in");
+    if (type === "estimate" && validUntil && docDate && validUntil < docDate) throw badRequest("Valid until can't be before the estimate date");
+    if (type === "invoice" && docDate) checkInvoiceDay(docDate);
+  }
+
+  /**
+   * An invoice dated out of step with the invoices numbered around it (allowed: the garage may be catching up on
+   * paperwork, but the tax invoices' numbers should follow their dates). Null when in order.
+   */
+  function outOfOrder(d: DocRow, day: string): string | null {
+    const later = db.get<{ number: string; doc_date: string }>(
+      `SELECT number, doc_date FROM documents WHERE type = ? AND series = ? AND seq < ? AND status <> 'draft' AND doc_date > ?
+       ORDER BY doc_date DESC LIMIT 1`,
+      [d.type, d.series, d.seq, day],
+    );
+    if (later) return `${later.number} has an earlier number but is dated ${formatDay(later.doc_date)}: the numbers and dates are out of order.`;
+    const earlier = db.get<{ number: string; doc_date: string }>(
+      `SELECT number, doc_date FROM documents WHERE type = ? AND series = ? AND seq > ? AND status <> 'draft' AND doc_date < ?
+       ORDER BY doc_date LIMIT 1`,
+      [d.type, d.series, d.seq, day],
+    );
+    if (earlier) return `${earlier.number} has a later number but is dated ${formatDay(earlier.doc_date)}: the numbers and dates are out of order.`;
+    return null;
+  }
+
+  /** A day an invoice or credit note goes into the books: today or before, and not in a locked month or filed VAT period. */
+  function checkInvoiceDay(day: string): void {
+    if (day > dubaiDate(now())) throw badRequest("The date can't be in the future");
+    checkNotLocked(db, day);
   }
 
   /** A bought used line's purchase date and warranty (no seller, no cost: every role sees these). */
@@ -418,6 +461,7 @@ export function documentRoutes(
     return {
       id: d.id, type: d.type, number: d.number, status: d.status, odometer: d.odometer, notes: d.notes,
       issuedAt: d.issued_at, createdAt: d.created_at, updatedAt: d.updated_at, createdBy,
+      docDate: d.doc_date, promisedDate: d.promised_date, validUntil: d.valid_until,
       editable: linesEditable(d),
       pricesIncludeVat: !!d.prices_include_vat,
       dueDate: d.due_date, lpoNumber: d.lpo_number, reason: d.reason,
@@ -481,7 +525,7 @@ export function documentRoutes(
       documents: rows.map((d) => ({
         id: d.id, type: d.type, number: d.number, status: d.status, customerName: d.customer_name, plate: d.plate,
         grossFils: d.gross_fils, paidFils: d.paid_fils, balanceFils: d.type === "invoice" ? d.gross_fils - d.credited_fils - d.paid_fils : 0,
-        createdAt: d.created_at, issuedAt: d.issued_at, dueDate: d.due_date, creditedFils: d.credited_fils,
+        createdAt: d.created_at, issuedAt: d.issued_at, dueDate: d.due_date, creditedFils: d.credited_fils, docDate: d.doc_date,
       })),
     };
   });
@@ -497,6 +541,7 @@ export function documentRoutes(
     const input = documentCreateSchema.parse(req.body);
     // Everything that can refuse the save runs before a number is taken (on a linked PC, from the cloud's series).
     checkVehicle(input.customerId, input.vehicleId);
+    checkDates(input.type, input.docDate ?? (input.type === "invoice" ? null : dubaiDate(now())), input.promisedDate ?? null, input.validUntil ?? null);
     const approved = checkDiscounts(user, null, input.lines, input.approval);
     // A new job card is Open: it takes no stock until the client approves.
     const limit = input.type === "jobcard"
@@ -508,6 +553,7 @@ export function documentRoutes(
       const docId = insertDoc(user, {
         type: input.type, customerId: input.customerId, vehicleId: input.vehicleId ?? null, odometer: input.odometer ?? null, notes: input.notes,
         sourceId: null, pricesIncludeVat: getSettings(db).tax.pricesIncludeVat,
+        docDate: input.docDate, promisedDate: input.promisedDate, validUntil: input.validUntil,
       }, input.lines, reserved);
       if (input.driverName || input.driverPhone) {
         db.run("UPDATE documents SET driver_name = ?, driver_phone = ? WHERE id = ?", [input.driverName, input.driverPhone, docId]);
@@ -533,13 +579,22 @@ export function documentRoutes(
         throw conflict("This document was changed on another computer. Reload it to see the changes.");
       }
       const changesContent = input.lines !== undefined || input.vehicleId !== undefined || input.odometer !== undefined || input.notes !== undefined
-        || input.lpoNumber !== undefined || input.driverName !== undefined || input.driverPhone !== undefined;
+        || input.lpoNumber !== undefined || input.driverName !== undefined || input.driverPhone !== undefined
+        || input.docDate !== undefined || input.promisedDate !== undefined || input.validUntil !== undefined;
       if (changesContent && !linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       if (input.status !== undefined && input.status !== d.status) {
         if (!MANUAL_STATUSES[d.type].includes(input.status)) throw badRequest("That status can't be set directly");
         if (d.status === "converted") throw conflict(`${d.number} has already been converted`);
       }
       if (input.vehicleId !== undefined) checkVehicle(d.customer_id, input.vehicleId);
+      // A job card's or estimate's own date can't be cleared; a draft invoice's can (it is then the day it's issued).
+      const docDate = input.docDate !== undefined && (input.docDate !== null || d.type === "invoice") ? input.docDate : d.doc_date;
+      const promised = d.type === "jobcard" && input.promisedDate !== undefined ? input.promisedDate : d.promised_date;
+      const validUntil = d.type === "estimate" && input.validUntil !== undefined ? input.validUntil : d.valid_until;
+      if (docDate !== d.doc_date || promised !== d.promised_date || validUntil !== d.valid_until) {
+        checkDates(d.type, docDate, promised, validUntil);
+        db.run("UPDATE documents SET doc_date = ?, promised_date = ?, valid_until = ? WHERE id = ?", [docDate, promised, validUntil, d.id]);
+      }
       db.run(
         `UPDATE documents SET vehicle_id = ?, odometer = ?, notes = ?, lpo_number = ?, driver_name = ?, driver_phone = ?, status = ?,
            updated_at = ? WHERE id = ?`,
@@ -1044,17 +1099,23 @@ export function documentRoutes(
           audit(db, { action: "promo.override", entity: "document", entityId: d.id, after: { document: d.number, code: d.promo_code, problem }, userId: user.id });
         }
       }
+      // The invoice's date: as given, else the one chosen on the draft, else today.
+      const t = now();
+      const day = input.date ?? d.doc_date ?? dubaiDate(t);
+      checkInvoiceDay(day);
       const limit = checkCreditLimit(user, d.customer_id, d.gross_fils, input.approval);
       // The tyres and batteries named may have been fitted elsewhere since the draft was saved.
       checkLineUnits(db, chainOf(db, d.id), currentLines(d.id));
       reconcileDocumentStock(db, d.id, user.id, { block: blockStock() });
-      const t = now();
-      const due = dueDate(t, c.terms_days ?? getSettings(db).credit.defaultTermsDays, !!c.credit_allowed);
-      db.run("UPDATE documents SET status = 'issued', issued_at = ?, due_date = ?, lpo_number = ?, updated_at = ? WHERE id = ?", [t, due, lpo, t, d.id]);
+      const issuedAt = timeForDay(day, t);
+      const due = dueDate(issuedAt, c.terms_days ?? getSettings(db).credit.defaultTermsDays, !!c.credit_allowed);
+      db.run("UPDATE documents SET status = 'issued', issued_at = ?, doc_date = ?, due_date = ?, lpo_number = ?, updated_at = ? WHERE id = ?", [issuedAt, day, due, lpo, t, d.id]);
       if (limit.approvedBy) {
         audit(db, { action: "credit.override", entity: "document", entityId: d.id, after: { document: d.number, approvedBy: limit.approvedBy }, userId: user.id });
       }
-      return limit;
+      if (day !== dubaiDate(t)) audit(db, { action: "document.dated", entity: "document", entityId: d.id, after: { document: d.number, date: day }, userId: user.id });
+      const order = outOfOrder(d, day);
+      return { ...limit, warning: [limit.warning, order].filter(Boolean).join(" ") || undefined };
     });
     return { document: full(req.params.id, user), ...(result.warning ? { warning: result.warning } : {}) };
   });
@@ -1109,6 +1170,11 @@ export function documentRoutes(
       const inv = getDoc(req.params.id);
       if (!inv) throw notFound("Document not found");
       if (inv.type !== "invoice" || inv.status === "draft") throw badRequest("Only issued invoices can have a credit note");
+      if (input.date) {
+        const invDay = inv.doc_date ?? dubaiDate(inv.issued_at!);
+        if (input.date < invDay) throw badRequest(`A credit note can't be dated before its invoice (${formatDay(invDay)})`);
+        checkInvoiceDay(input.date);
+      }
       return { inv, lines: creditLines(inv, input.lines) };
     };
     check();
@@ -1118,11 +1184,12 @@ export function documentRoutes(
       const { series, seq, number } = nextNumber("credit_note", reserved);
       const cnId = newId();
       const t = now();
+      const day = input.date ?? dubaiDate(t);
       db.run(
         `INSERT INTO documents (id, type, series, seq, number, status, customer_id, vehicle_id, odometer, source_id, issued_at, prices_include_vat, reason,
-           created_by, created_at, updated_at)
-         VALUES (?, 'credit_note', ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [cnId, series, seq, number, inv.customer_id, inv.vehicle_id, inv.odometer, inv.id, t, inv.prices_include_vat, input.reason, user.id, t, t],
+           created_by, created_at, updated_at, doc_date)
+         VALUES (?, 'credit_note', ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [cnId, series, seq, number, inv.customer_id, inv.vehicle_id, inv.odometer, inv.id, timeForDay(day, t), inv.prices_include_vat, input.reason, user.id, t, t, day],
       );
       const rate = vatRate();
       let net = 0, vat = 0, gross = 0;
@@ -1196,7 +1263,10 @@ export function documentRoutes(
     requireAction(user, "payments.record");
     const input = paymentSchema.parse(req.body);
     // A payment dated back into a locked period of the books (or before they start) is refused.
-    if (input.paidAt) checkNotLocked(db, dubaiDate(input.paidAt));
+    if (input.paidAt) {
+      if (Date.parse(input.paidAt) > Date.now() + 120_000) throw badRequest("The payment date can't be in the future");
+      checkNotLocked(db, dubaiDate(input.paidAt));
+    }
     // The invoice screen's "Record payment": a receipt allocated wholly to this invoice.
     const check = () => {
       const d = getDoc(req.params.id);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import {
-  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, formatDay, warrantyState,
+  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
 } from "@ffgp/shared";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
@@ -26,6 +26,7 @@ import { APPROVAL_WAY_LABELS, RecordApprovalDialog } from "../components/documen
 import { QcDialog } from "../components/document/QcDialog";
 import { canSignOnline, SigningLinkDialog, SigningLinkStatus } from "../components/document/SigningLinkDialog";
 import { VehicleCard } from "../components/document/VehicleCard";
+import { DocumentDates } from "../components/document/DocumentDates";
 import { useOwnerApproval } from "../components/OwnerApproval";
 import { printDocument } from "../print/print";
 import { MessageLog } from "../components/MessageLog";
@@ -49,6 +50,11 @@ interface Draft {
   /** Job cards: the driver who gets "vehicle received/ready" messages. */
   driverName: string;
   driverPhone: string;
+  /** YYYY-MM-DD or "": a job card's date in, an estimate's date, an invoice's date ("" = the day it's issued). */
+  docDate: string;
+  /** Job cards: when the car is promised back. Estimates: how long the prices stand. */
+  promisedDate: string;
+  validUntil: string;
 }
 
 /** The Vehicle list's "+ New vehicle". */
@@ -89,7 +95,8 @@ function DocumentScreen() {
   const type = (doc?.type ?? params.type) as DocType;
   const label = DOC_LABELS[type] ?? "Document";
 
-  const [draft, setDraft] = useState<Draft>({ customer: null, vehicleId: null, odometer: null, notes: "", lines: [blankLine("labour", settings?.pricing.labourRateFils)], lpoNumber: "", driverName: "", driverPhone: "" });
+  const [draft, setDraft] = useState<Draft>({ customer: null, vehicleId: null, odometer: null, notes: "", lines: [blankLine("labour", settings?.pricing.labourRateFils)], lpoNumber: "", driverName: "", driverPhone: "",
+    docDate: params.type === "invoice" ? "" : dubaiDate(new Date().toISOString()), promisedDate: "", validUntil: "" });
   const [crediting, setCrediting] = useState(false);
   const approval = useOwnerApproval();
   const [dirty, setDirty] = useState(false);
@@ -137,6 +144,9 @@ function DocumentScreen() {
     lpoNumber: d.lpoNumber ?? "",
     driverName: d.driverName ?? "",
     driverPhone: d.driverPhone ?? "",
+    docDate: d.docDate ?? "",
+    promisedDate: d.promisedDate ?? "",
+    validUntil: d.validUntil ?? "",
   });
   // Initialise from the loaded document — but never over what's being typed — or restore this PC's unsaved copy
   // when it was made on top of this very version (a crash or power cut, not someone else's change).
@@ -276,7 +286,10 @@ function DocumentScreen() {
     const lines = sentLines(d.lines);
     let id = docIdRef.current;
     const body = { vehicleId: d.vehicleId, odometer: d.odometer, notes: d.notes, lines, ...(type === "invoice" && id ? { lpoNumber: d.lpoNumber } : {}),
-      ...(type === "jobcard" ? { driverName: d.driverName, driverPhone: d.driverPhone } : {}) };
+      ...(type === "jobcard" ? { driverName: d.driverName, driverPhone: d.driverPhone, promisedDate: d.promisedDate || null } : {}),
+      ...(type === "estimate" ? { validUntil: d.validUntil || null } : {}),
+      // A job card or estimate always has a date (left blank, it keeps the one it had); an invoice's blank is the issue day.
+      ...(d.docDate || type === "invoice" ? { docDate: d.docDate || null } : {}) };
     // Auto-save never opens the Owner's approval: it stops and the header asks for it.
     const send = <T,>(fn: (a?: ApprovalInput) => Promise<T>) => (withApproval ? approval.withApproval(fn) : fn(undefined));
     const settle = (savedId: string, updatedAt: string) => {
@@ -432,7 +445,9 @@ function DocumentScreen() {
     for (const l of ended) {
       if (!window.confirm(`Warranty on ${l.description.trim()} ended on ${formatDay(l.warrantyUntil!)}. The invoice will print no warranty remaining.`)) return;
     }
-    if (!window.confirm("Issue this tax invoice? After issuing, it can no longer be edited.")) return;
+    const chosen = draftRef.current.docDate;
+    const dated = chosen && chosen !== dubaiDate(new Date().toISOString()) ? ` dated ${formatDay(chosen)}` : "";
+    if (!window.confirm(`Issue this tax invoice${dated}? After issuing, it can no longer be edited.`)) return;
     // Over the customer's credit limit: a warning, a refusal, or the Owner's approval (Settings → Customers & credit).
     const issue = (a: unknown, promoOverride?: boolean) => post<{ document: DocumentFull; warning?: string }>(`/api/documents/${id}/issue`, { approval: a, promoOverride });
     // Asked once: the credit-limit approval may run this again, with the answer kept.
@@ -753,6 +768,7 @@ function DocumentScreen() {
                   <PhoneField label="Driver phone" before={driverPhoneBefore.current} value={draft.driverPhone} disabled={!editable} onChange={(v) => update({ driverPhone: v })} />
                 </>
               )}
+              <DocumentDates type={type} draft={draft} editable={editable} issued={!!doc?.issuedAt} onChange={update} />
               {isInvoice && (doc || isNew) && (
                 <Field label="LPO number" hint={customerDetail.data?.customer.lpoRequired ? "This customer needs one before the invoice is issued" : "The customer's purchase order, if any"}>
                   <Input value={draft.lpoNumber} disabled={!editable || isNew} onChange={(e) => update({ lpoNumber: e.target.value })} placeholder={isNew ? "Save first" : ""} aria-label="LPO number" />
@@ -1002,19 +1018,24 @@ function PaymentModal({ open, doc, onClose, onPaid }: { open: boolean; doc: Docu
   const [amount, setAmount] = useState(doc.balanceFils);
   const [method, setMethod] = useState<string>("cash");
   const [reference, setReference] = useState("");
+  const today = dubaiDate(new Date().toISOString());
+  const [day, setDay] = useState(today);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (open) {
       setAmount(doc.balanceFils);
       setMethod("cash");
       setReference("");
+      setDay(dubaiDate(new Date().toISOString()));
     }
   }, [open, doc.balanceFils]);
 
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await post<{ document: DocumentFull }>(`/api/documents/${doc.id}/payments`, { amountFils: amount, method, reference });
+      const res = await post<{ document: DocumentFull }>(`/api/documents/${doc.id}/payments`, {
+        amountFils: amount, method, reference, paidAt: timeForDay(day || today, new Date().toISOString()),
+      });
       toast.success(res.document.status === "paid" ? `${doc.number} fully paid` : "Payment recorded");
       onPaid(res.document);
       onClose();
@@ -1051,7 +1072,10 @@ function PaymentModal({ open, doc, onClose, onPaid }: { open: boolean; doc: Docu
             {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
           </Select>
         </Field>
-        <Field label="Reference" hint="Card slip, transfer or cheque number" className="col-span-2">
+        <Field label="Received on">
+          <Input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} aria-label="Received on" />
+        </Field>
+        <Field label="Reference" hint="Card slip, transfer or cheque number">
           <Input value={reference} onChange={(e) => setReference(e.target.value)} />
         </Field>
       </div>

@@ -95,7 +95,7 @@ export function postGoodsReceipts(c: PostCtx): number {
   let n = 0;
   const rows = c.db.all<{ id: string; net_fils: number; gross_fils: number; supplier_id: string; supplier_name: string; invoice_no: string | null; invoice_date: string | null; day: string }>(
     `SELECT g.id, g.net_fils, g.gross_fils, p.supplier_id, s.name AS supplier_name, g.supplier_invoice_no AS invoice_no,
-            g.supplier_invoice_date AS invoice_date, date(g.created_at, ${DUBAI}) AS day
+            g.supplier_invoice_date AS invoice_date, COALESCE(g.received_date, date(g.created_at, ${DUBAI})) AS day
      FROM goods_receipts g JOIN purchase_orders p ON p.id = g.po_id JOIN suppliers s ON s.id = p.supplier_id
      WHERE date(g.created_at, ${DUBAI}) >= ? AND ${unposted("'goods_receipt:' || g.id")} ORDER BY g.created_at`,
     [c.start],
@@ -165,7 +165,7 @@ export function postSupplierReturns(c: PostCtx): number {
 export function postCoreWriteoffs(c: PostCtx): number {
   let n = 0;
   const rows = c.db.all<{ id: string; value_fils: number; part: string; supplier: string; day: string }>(
-    `SELECT w.id, w.value_fils, p.name AS part, s.name AS supplier, date(w.created_at, ${DUBAI}) AS day FROM core_writeoffs w
+    `SELECT w.id, w.value_fils, p.name AS part, s.name AS supplier, COALESCE(w.writeoff_date, date(w.created_at, ${DUBAI})) AS day FROM core_writeoffs w
      JOIN parts p ON p.id = w.part_id JOIN suppliers s ON s.id = w.supplier_id
      WHERE date(w.created_at, ${DUBAI}) >= ? AND w.value_fils <> 0 AND ${unposted("'core_writeoff:' || w.id")} ORDER BY w.created_at`,
     [c.start],

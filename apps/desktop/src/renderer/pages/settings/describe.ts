@@ -1,4 +1,4 @@
-import { formatAED, ROLE_LABELS, type Role } from "@ffgp/shared";
+import { formatAED, formatDay, ROLE_LABELS, type Role } from "@ffgp/shared";
 
 export interface AuditEntry {
   id: string;
@@ -80,6 +80,8 @@ export function describeAudit(e: AuditEntry): string {
     }
     case "discount.confirm":
       return `Gave a ${after.pct}% discount on ${after.document ?? "a document"}: ${after.remark ?? ""}`;
+    case "document.dated":
+      return `Issued ${after.document ?? "an invoice"} dated ${after.date ? formatDay(String(after.date)) : "earlier"}`;
     case "credit.override":
       return `Approved going over the credit limit on ${after.document ?? "a document"}`;
     case "receipt.create": {

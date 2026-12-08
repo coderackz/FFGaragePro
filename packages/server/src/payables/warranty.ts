@@ -1,4 +1,4 @@
-import { formatNumberOf, prefixOf, type warrantyClaimSchema, type warrantyResolveSchema } from "@ffgp/shared";
+import { dubaiDate, formatNumberOf, prefixOf, type warrantyClaimSchema, type warrantyResolveSchema } from "@ffgp/shared";
 import type { z } from "zod";
 import type { SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
@@ -15,6 +15,7 @@ import { returnOut, writeDebitNote } from "./returns";
 interface ClaimRow {
   id: string; number: string; supplier_id: string; part_id: string; unit_id: string | null; document_id: string | null; qty: number; reason: string;
   status: "open" | "replaced" | "credited" | "rejected"; outcome_note: string | null; return_id: string | null; created_at: string; closed_at: string | null;
+  claim_date: string | null;
 }
 
 export function claimOut(db: Db, id: string) {
@@ -27,7 +28,7 @@ export function claimOut(db: Db, id: string) {
   if (!c) throw notFound("Warranty claim not found");
   const note = c.return_id ? returnOut(db, c.return_id) : null;
   return {
-    id: c.id, number: c.number, status: c.status, reason: c.reason, qty: c.qty, outcomeNote: c.outcome_note, createdAt: c.created_at, closedAt: c.closed_at,
+    id: c.id, number: c.number, status: c.status, reason: c.reason, qty: c.qty, outcomeNote: c.outcome_note, createdAt: c.created_at, closedAt: c.closed_at, claimDate: c.claim_date,
     createdBy: c.created_by_name, supplier: { id: c.supplier_id, name: c.supplier_name }, part: { id: c.part_id, partNo: c.part_no, name: c.part_name },
     unit: c.unit_id ? { id: c.unit_id, code: c.unit_code } : null, documentId: c.document_id, documentNumber: c.doc_number,
     debitNote: note ? { id: note.id, number: note.number, grossFils: note.grossFils } : null,
@@ -59,10 +60,12 @@ export function createClaim(db: Db, input: z.infer<typeof warrantyClaimSchema>, 
   const number = formatNumberOf("warranty_claim", seq, series, prefixOf(getSettings(db), "warranty_claim"));
   const id = newId();
   const t = now();
+  const claimDate = input.date ?? dubaiDate(t);
+  if (claimDate > dubaiDate(t)) throw badRequest("The claim date can't be in the future");
   db.run(
-    `INSERT INTO warranty_claims (id, series, seq, number, supplier_id, part_id, unit_id, document_id, qty, reason, status, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
-    [id, series, seq, number, input.supplierId, input.partId, input.unitId, input.documentId, qty, input.reason, user.id, t, t],
+    `INSERT INTO warranty_claims (id, series, seq, number, supplier_id, part_id, unit_id, document_id, qty, reason, status, created_by, created_at, updated_at, claim_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+    [id, series, seq, number, input.supplierId, input.partId, input.unitId, input.documentId, qty, input.reason, user.id, t, t, claimDate],
   );
   return id;
 }

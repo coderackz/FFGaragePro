@@ -135,7 +135,8 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   const isInvoice = doc.type === "invoice";
   const isCredit = doc.type === "credit_note";
   const draftInvoice = isInvoice && doc.status === "draft";
-  const docDate = isInvoice || isCredit ? doc.issuedAt ?? doc.createdAt : doc.createdAt;
+  // The date the garage chose (a job card's date in, an estimate's or invoice's date); a draft invoice's blank one is today.
+  const docDate = doc.docDate ? `${doc.docDate}T00:00:00.000Z` : isInvoice || isCredit ? doc.issuedAt ?? new Date().toISOString() : doc.createdAt;
   const vatPct = garage.vatRateBp / 100;
   const c = doc.customer;
   const v = doc.vehicle;
@@ -209,7 +210,9 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   const titleHtml = `<div class="title">
       <div class="en">${title.en}</div>
       <div class="num">${esc(doc.number)}</div>
-      <div class="meta">${t("Date")}: ${date(docDate)}</div>
+      <div class="meta">${doc.type === "jobcard" ? t("Date in") : t("Date")}: ${date(docDate)}</div>
+      ${doc.type === "jobcard" && doc.promisedDate ? `<div class="meta">${t("Promised by")}: ${date(`${doc.promisedDate}T00:00:00.000Z`)}</div>` : ""}
+      ${doc.type === "estimate" && doc.validUntil ? `<div class="meta">${t("Valid until")}: ${date(`${doc.validUntil}T00:00:00.000Z`)}</div>` : ""}
       ${isCredit && doc.source ? `<div class="meta">Credit for ${esc(doc.source.number)}${doc.source.issuedAt ? ` of ${date(doc.source.issuedAt)}` : ""}</div>` : doc.source ? `<div class="meta">Ref: ${esc(doc.source.number)}</div>` : ""}
       ${isInvoice && doc.dueDate ? `<div class="meta">${t("Due")}: ${date(`${doc.dueDate}T00:00:00.000Z`)}</div>` : ""}
       ${isInvoice && doc.lpoNumber ? `<div class="meta">${t("LPO")}: ${esc(doc.lpoNumber)}</div>` : ""}
@@ -273,7 +276,8 @@ export function renderPurchaseOrderHtml(po: PurchaseOrder, garage: Garage, setti
   const titleHtml = `<div class="title">
       <div class="en">PURCHASE ORDER</div>
       <div class="num">${esc(po.number)}</div>
-      <div class="meta">Date: ${date(po.createdAt)}</div>
+      <div class="meta">Date: ${date(po.orderDate ? `${po.orderDate}T00:00:00.000Z` : po.status === "draft" ? new Date().toISOString() : po.createdAt)}</div>
+      ${po.expectedDate ? `<div class="meta">Expected: ${date(`${po.expectedDate}T00:00:00.000Z`)}</div>` : ""}
     </div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(po.number)}</title><style>${PAGE_CSS} .mono { font-family: Consolas, "SF Mono", monospace; font-size: 9pt; }</style></head><body><div class="page">
   ${garageHeader(garage, settings, titleHtml)}

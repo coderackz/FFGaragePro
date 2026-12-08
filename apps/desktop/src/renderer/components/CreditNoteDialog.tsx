@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { dubaiDate } from "@ffgp/shared";
 import { toast } from "sonner";
 import { post } from "../lib/api";
 import { formatAED } from "../lib/format";
 import type { DocumentFull } from "../lib/types";
-import { Button, Field, Modal, NumberInput, Textarea } from "./ui";
+import { Button, Field, Input, Modal, NumberInput, Textarea } from "./ui";
 
 /**
  * A tax credit note against an issued invoice: the whole invoice (what isn't credited yet) or chosen lines and
@@ -16,9 +17,12 @@ export function CreditNoteDialog({ invoice, open, onClose, onDone }: {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
   const [returnToStock, setReturnToStock] = useState(true);
+  const today = dubaiDate(new Date().toISOString());
+  const [day, setDay] = useState(today);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
+    setDay(dubaiDate(new Date().toISOString()));
     setWhole(true);
     setQty({});
     setReason("");
@@ -31,7 +35,7 @@ export function CreditNoteDialog({ invoice, open, onClose, onDone }: {
     setBusy(true);
     try {
       const { document } = await post<{ document: DocumentFull }>(`/api/documents/${invoice.id}/credit-notes`, {
-        reason, returnToStock, ...(whole ? {} : { lines: chosen }),
+        reason, returnToStock, date: day || today, ...(whole ? {} : { lines: chosen }),
       });
       toast.success(`${document.number} issued for ${formatAED(document.totals.grossFils)}`);
       onDone(document);
@@ -67,6 +71,9 @@ export function CreditNoteDialog({ invoice, open, onClose, onDone }: {
             </tbody>
           </table>
         )}
+        <Field label="Date" hint="Not before the invoice, and not in a locked month" className="w-48">
+          <Input type="date" value={day} min={invoice.docDate ?? undefined} max={today} onChange={(e) => setDay(e.target.value)} aria-label="Credit note date" />
+        </Field>
         <Field label="Reason" hint="Printed on the credit note">
           <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong part fitted, returned unused" aria-label="Reason" />
         </Field>

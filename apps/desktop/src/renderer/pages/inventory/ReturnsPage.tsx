@@ -1,5 +1,6 @@
 import { Plus, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { dubaiDate } from "@ffgp/shared";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { Segmented } from "../../components/Segmented";
@@ -18,8 +19,11 @@ interface DebitNote {
   lines: { partNo: string; description: string; qty: number; unitCreditFils: number; units: string[] }[];
 }
 interface CoreOwed { supplierId: string; supplierName: string; partId: string; partNo: string; name: string; qty: number; valueFils: number; depositFils: number }
+/** Today in Dubai (the default for every date on this page). */
+const today = () => dubaiDate(new Date().toISOString());
+
 interface Claim {
-  id: string; number: string; status: "open" | "replaced" | "credited" | "rejected"; reason: string; qty: number; outcomeNote: string | null; createdAt: string;
+  id: string; number: string; status: "open" | "replaced" | "credited" | "rejected"; reason: string; qty: number; outcomeNote: string | null; createdAt: string; claimDate?: string | null;
   supplier: { id: string; name: string }; part: { id: string; partNo: string; name: string }; unit: { id: string; code: string } | null;
   documentId: string | null; documentNumber: string | null; debitNote: { id: string; number: string; grossFils: number } | null;
 }
@@ -83,9 +87,11 @@ function ReturnDialog({ open, kind, onClose, onDone, preset }: {
   const [reason, setReason] = useState("");
   const [ref, setRef] = useState("");
   const [vat, setVat] = useState<number | null>(null);
+  const [day, setDay] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
+    setDay(today());
     setSupplierId(preset?.supplierId ?? ""); setLines(preset ? [preset.line] : [{ partId: "", partNo: "", qty: 1, unitCreditFils: 0, unitIds: [] }]);
     setReason(kind === "core" ? "Old units returned" : ""); setRef(""); setVat(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -96,7 +102,7 @@ function ReturnDialog({ open, kind, onClose, onDone, preset }: {
   const set = (i: number, p: Partial<ReturnLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const submit = () => run(async () => {
     if (lines.some((l) => !l.partId)) throw new Error("Pick each part by its number");
-    await post("/api/supplier-returns", { supplierId, kind, reason, supplierRef: ref || null, ...(vat !== null ? { vatFils: vat } : {}), lines });
+    await post("/api/supplier-returns", { supplierId, kind, reason, supplierRef: ref || null, date: day || today(), ...(vat !== null ? { vatFils: vat } : {}), lines });
     onDone(); onClose();
   }, kind === "core" ? "Cores returned" : "Return made", setBusy);
   return (
@@ -137,7 +143,8 @@ function ReturnDialog({ open, kind, onClose, onDone, preset }: {
         })}
         {!preset && <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setLines((ls) => [...ls, { partId: "", partNo: "", qty: 1, unitCreditFils: 0, unitIds: [] }])}>Add a part</Button>}
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-3">
+      <div className="mt-3 grid grid-cols-4 gap-3">
+        <Field label="Date"><Input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} aria-label="Return date" /></Field>
         <Field label="Reason" className="col-span-2"><Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason" placeholder="e.g. Wrong part supplied" /></Field>
         <Field label="VAT (AED)"><MoneyInput fils={vatShown} onChange={setVat} aria-label="Debit note VAT" /></Field>
       </div>
@@ -180,16 +187,18 @@ function WriteOffDialog({ core, onClose, onDone }: { core: CoreOwed | null; onCl
   const [qty, setQty] = useState(1);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (core) { setQty(core.qty); setReason(""); } }, [core]);
+  const [day, setDay] = useState("");
+  useEffect(() => { if (core) { setQty(core.qty); setReason(""); setDay(today()); } }, [core]);
   if (!core) return null;
   return (
     <Modal open onClose={onClose} title={`Write off cores — ${core.partNo}`}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={reason.trim().length < 3}
-        onClick={() => void run(async () => { await post("/api/cores/write-offs", { supplierId: core.supplierId, partId: core.partId, qty, reason }); onDone(); onClose(); }, "Written off", setBusy)}>Write off</Button></>}>
+        onClick={() => void run(async () => { await post("/api/cores/write-offs", { supplierId: core.supplierId, partId: core.partId, qty, reason, date: day || today() }); onDone(); onClose(); }, "Written off", setBusy)}>Write off</Button></>}>
       <p className="mb-3 text-sm text-zinc-600">The deposits on cores that won't go back to {core.supplierName} become a cost.</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label={`How many (of ${core.qty})`}><NumberInput value={qty} onChange={(v) => setQty(Math.max(1, Math.min(core.qty, Math.round(v))))} aria-label="Cores to write off" /></Field>
         <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Write-off reason" placeholder="e.g. Customer kept the old unit" /></Field>
+        <Field label="Date"><Input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} aria-label="Write-off date" /></Field>
       </div>
     </Modal>
   );
@@ -213,7 +222,7 @@ function Claims() {
         <Card padded={false}>
           <Table rows={data.warrantyClaims} rowKey={(c) => c.id} empty={<Empty title={status === "open" ? "No open claims" : "No claims yet"} />} columns={[
             { header: "Number", cell: (c) => <span className="font-mono">{c.number}</span> },
-            { header: "Opened", cell: (c) => formatDate(c.createdAt) },
+            { header: "Opened", cell: (c) => formatDate(c.claimDate ? `${c.claimDate}T00:00:00Z` : c.createdAt) },
             { header: "Supplier", cell: (c) => c.supplier.name },
             { header: "Part", cell: (c) => <span><span className="font-mono">{c.part.partNo}</span> {c.part.name}{c.unit ? <span className="block text-xs text-zinc-500">Serial {c.unit.code}</span> : null}</span> },
             { header: "What failed", cell: (c) => <span className="text-zinc-600">{c.reason}{c.documentNumber ? <span className="block text-xs">on {c.documentNumber}</span> : null}</span> },
@@ -242,13 +251,14 @@ function ClaimDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
   const [busy, setBusy] = useState(false);
   const parts = useApi<{ parts: Part[] }>(open ? `/api/parts?active=1&limit=${ALL}` : null).data?.parts ?? [];
   const found = useApi<{ units: StockUnit[] }>(open && serial.trim().length >= 3 ? `/api/stock-units?q=${encodeURIComponent(serial.trim())}` : null).data?.units ?? [];
-  useEffect(() => { if (open) { setSerial(""); setUnit(null); setSupplierId(""); setPartNo(""); setQty(1); setReason(""); } }, [open]);
+  const [day, setDay] = useState("");
+  useEffect(() => { if (open) { setSerial(""); setUnit(null); setSupplierId(""); setPartNo(""); setQty(1); setReason(""); setDay(today()); } }, [open]);
   const part = useMemo(() => (unit ? parts.find((p) => p.id === unit.partId) : parts.find((p) => p.partNo.toLowerCase() === partNo.trim().toLowerCase())), [unit, parts, partNo]);
   return (
     <Modal open={open} onClose={onClose} title="New warranty claim" width="max-w-2xl"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!supplierId || !part || reason.trim().length < 3}
         onClick={() => void run(async () => {
-          await post("/api/warranty-claims", { supplierId, partId: part!.id, unitId: unit?.id ?? null, documentId: unit?.documentId ?? null, qty: unit ? 1 : qty, reason });
+          await post("/api/warranty-claims", { supplierId, partId: part!.id, unitId: unit?.id ?? null, documentId: unit?.documentId ?? null, qty: unit ? 1 : qty, reason, date: day || today() });
           onDone(); onClose();
         }, "Claim opened", setBusy)}>Open claim</Button></>}>
       <div className="grid grid-cols-2 gap-3">
@@ -281,6 +291,7 @@ function ClaimDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
           </Select>
         </Field>
         <Field label="What failed"><Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="What failed" /></Field>
+        <Field label="Claim date"><Input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} aria-label="Claim date" /></Field>
       </div>
     </Modal>
   );

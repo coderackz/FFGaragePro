@@ -52,6 +52,12 @@ export const userUpdateSchema = z.object({
 });
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-01-31");
+const realDate = (d: string) => {
+  const t = Date.parse(`${d}T00:00:00.000Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
+/** A day that exists (2026-02-30 doesn't). */
+const day = ymd.refine(realDate, "That isn't a real date");
 
 export const customerSchema = z.object({
   kind: z.enum(["individual", "company"]).default("individual"),
@@ -137,6 +143,12 @@ export const documentCreateSchema = z.object({
   /** Job cards: the driver who gets "vehicle received/ready" messages. */
   driverName: optionalText(120),
   driverPhone: optionalText(40),
+  /** The document's date: a job card's date in, an estimate's date, an invoice's date (blank = the day it's issued). */
+  docDate: day.nullable().optional(),
+  /** Job cards: when the car is promised back. */
+  promisedDate: day.nullable().optional(),
+  /** Estimates: how long the prices stand. */
+  validUntil: day.nullable().optional(),
 });
 export type DocumentCreateInput = z.infer<typeof documentCreateSchema>;
 
@@ -151,6 +163,9 @@ export const documentUpdateSchema = z.object({
   /** Job cards: the driver who gets "vehicle received/ready" messages. */
   driverName: patchText(120),
   driverPhone: patchText(40),
+  docDate: day.nullable().optional(),
+  promisedDate: day.nullable().optional(),
+  validUntil: day.nullable().optional(),
   /** The version (updatedAt) the screen started from: a save over someone else's newer change is refused. */
   baseUpdatedAt: z.string().max(40).optional(),
 });
@@ -161,6 +176,8 @@ export const issueSchema = z.object({
   approval: approvalSchema.optional(),
   /** The owner issues it with a promo code that has expired or been used up (recorded in the activity log). */
   promoOverride: z.boolean().optional(),
+  /** The invoice's date (default: the draft's chosen date, else today). */
+  date: day.optional(),
 });
 
 export const PAYMENT_METHODS = ["cash", "card", "bank_transfer", "cheque"] as const;
@@ -196,6 +213,8 @@ export const creditNoteSchema = z.object({
   lines: z.array(z.object({ lineId: z.string(), qty: z.number().positive().max(100000), unitIds: z.array(z.string().uuid()).max(1000).default([]) })).max(500).optional(),
   returnToStock: z.boolean().default(true),
   approval: approvalSchema.optional(),
+  /** The credit note's date (default today). */
+  date: day.optional(),
 });
 
 // ---- Inventory ----
@@ -290,17 +309,24 @@ export const poLineSchema = z
 export const poSchema = z.object({
   supplierId: z.string().uuid(),
   notes: optionalText(4000),
+  /** The day it was ordered (default today) and when the parts are expected. */
+  orderDate: day.optional(),
+  expectedDate: day.nullable().optional(),
   lines: z.array(poLineSchema).max(200).default([]),
 });
 export const poUpdateSchema = z.object({
   /** The version the editor loaded; a different current version means another PC changed it. */
   version: z.number().int().min(0).optional(),
   notes: patchText(4000),
+  orderDate: day.optional(),
+  expectedDate: day.nullable().optional(),
   status: z.enum(["sent", "cancelled"]).optional(),
   lines: z.array(poLineSchema.extend({ id: z.string().uuid().optional() })).max(200).optional(),
 });
 
 export const receiveSchema = z.object({
+  /** The day the parts arrived (default today). */
+  receivedDate: day.optional(),
   supplierInvoiceNo: optionalText(60),
   supplierInvoiceDate: optionalText(10),
   vatFils: money.default(0),
@@ -322,6 +348,8 @@ export const supplierReturnSchema = z.object({
   reason: z.string().trim().min(3, "Give a reason").max(500),
   /** The supplier's own reference (their credit note or return number). */
   supplierRef: optionalText(60),
+  /** The day they went back (default today). */
+  date: day.optional(),
   /** VAT on the debit note; by default the garage's rate on the net. */
   vatFils: money.optional(),
   lines: z.array(z.object({
@@ -333,6 +361,7 @@ export const supplierReturnSchema = z.object({
 export const coreWriteoffSchema = z.object({
   supplierId: z.string().uuid(), partId: z.string().uuid(), qty: z.number().int().positive().max(100000),
   reason: z.string().trim().min(3, "Give a reason").max(500),
+  date: day.optional(),
 });
 export const warrantyClaimSchema = z.object({
   supplierId: z.string().uuid(), partId: z.string().uuid(),
@@ -342,6 +371,7 @@ export const warrantyClaimSchema = z.object({
   reason: z.string().trim().min(3, "Say what failed").max(500),
   /** The job the part failed on, if any. */
   documentId: z.string().uuid().nullable().optional().transform((v) => v ?? null),
+  date: day.optional(),
 });
 export const warrantyResolveSchema = z.object({
   outcome: z.enum(["replaced", "credited", "rejected"]),
@@ -353,12 +383,6 @@ export const warrantyResolveSchema = z.object({
   vatFils: money.optional(),
 }).refine((r) => r.outcome !== "credited" || (r.creditFils ?? 0) > 0, { message: "Enter what the supplier credited", path: ["creditFils"] });
 
-const realDate = (d: string) => {
-  const t = Date.parse(`${d}T00:00:00.000Z`);
-  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
-};
-/** A day that exists (2026-02-30 doesn't). */
-const day = ymd.refine(realDate, "That isn't a real date");
 
 /** "Buy used part": a used line of an open job card, bought from a saved or a new seller. */
 export const usedPurchaseSchema = z.object({

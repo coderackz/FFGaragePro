@@ -12,7 +12,7 @@ import {
   chequesInHand, chequesIssued, clearCheques, createExpense, createTransfer, depositCheques, expensePhoto, listExpenses, moneyAccounts,
 } from "../payables/money";
 import { reserveNumber, type NumberSource } from "../numbering";
-import { coresOwed, createSupplierReturn, listReturns, returnOut, writeOffCores } from "../payables/returns";
+import { bookDay, coresOwed, createSupplierReturn, listReturns, returnOut, writeOffCores } from "../payables/returns";
 import { claimOut, createClaim, listClaims, resolveClaim } from "../payables/warranty";
 import { supplierOut } from "./parts";
 
@@ -92,6 +92,8 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     const user = sessionUser(db, req);
     requireAction(user, "payables.manage");
     const input = supplierReturnSchema.parse(req.body);
+    // A date that would be refused is refused before a number is taken.
+    bookDay(db, input.date);
     const reserved = await reserveNumber(o.numbers, "supplier_return");
     const id = db.tx(() => createSupplierReturn(db, input, user, o.numbers, reserved));
     return { supplierReturn: returnOut(db, id) };
@@ -121,6 +123,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     const user = sessionUser(db, req);
     requireAction(user, "payables.manage");
     const input = warrantyClaimSchema.parse(req.body);
+    if (input.date && input.date > dubaiDate(new Date().toISOString())) throw badRequest("The claim date can't be in the future");
     const reserved = await reserveNumber(o.numbers, "warranty_claim");
     const id = db.tx(() => createClaim(db, input, user, o.numbers, reserved));
     return { warrantyClaim: claimOut(db, id) };

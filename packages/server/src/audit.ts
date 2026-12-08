@@ -4,7 +4,8 @@ export type AuditAction =
   | "settings.change" | "discount.approve" | "user.create" | "user.update" | "backup.restore"
   | "credit.override" | "receipt.create" | "receipt.allocate" | "credit_note.issue"
   | "payroll.approve" | "payroll.paid" | "settlement.approve" | "settlement.paid" | "promo.override" | "discount.confirm"
-  | "job.start" | "job.ready_for_qc" | "job.qc_passed" | "job.qc_failed" | "job.reopen" | "estimate.link" | "estimate.signed";
+  | "job.start" | "job.ready_for_qc" | "job.qc_passed" | "job.qc_failed" | "job.reopen" | "estimate.link" | "estimate.signed"
+  | "document.dated";
 
 export interface AuditEntry {
   action: AuditAction;

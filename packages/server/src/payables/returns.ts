@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, notFound } from "../errors";
+import { checkNotLocked } from "../books/journals";
 import { takeNumber, type NumberSource, type Reserved } from "../numbering";
 import { garage } from "../routes/setup";
 import { getSettings } from "../settings";
@@ -21,6 +22,14 @@ interface ReturnRow {
   net_fils: number; vat_fils: number; gross_fils: number; created_by: string | null; created_at: string;
 }
 const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
+
+/** A date the garage chose for something that goes into the books: today or before, and not in a locked period. */
+export function bookDay(db: Db, day: string | undefined): string {
+  if (!day) return today();
+  if (day > today()) throw badRequest("The date can't be in the future");
+  checkNotLocked(db, day);
+  return day;
+}
 const vatOn = (db: Db, net: number) => roundFils((net * (garage(db)?.vat_rate_bp ?? 500)) / 10000);
 
 /** A debit note as the screens show it. */
@@ -77,7 +86,7 @@ const coresOf = (db: Db, supplierId: string, partId: string) => coresOwed(db, su
 /** Writes the debit note itself (numbered RTS) and its lines. Call inside db.tx; returns its id. */
 export function writeDebitNote(
   db: Db, user: SessionUser, numbers: NumberSource | undefined, reserved: Reserved | null,
-  head: { supplierId: string; kind: ReturnKind; reason: string; supplierRef?: string | null; vatFils?: number },
+  head: { supplierId: string; kind: ReturnKind; reason: string; supplierRef?: string | null; vatFils?: number; date?: string },
   lines: { partId: string; description: string; qty: number; unitCreditFils: number; unitCostFils: number; unitIds: string[]; netFils?: number }[],
 ): string {
   const { series, seq } = takeNumber(db, "supplier_return", reserved, numbers);
@@ -90,7 +99,7 @@ export function writeDebitNote(
   db.run(
     `INSERT INTO supplier_returns (id, series, seq, number, supplier_id, kind, return_date, reason, supplier_ref, net_fils, vat_fils, gross_fils, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, series, seq, number, head.supplierId, head.kind, today(), head.reason, head.supplierRef ?? null, net, vat, net + vat, user.id, now()],
+    [id, series, seq, number, head.supplierId, head.kind, bookDay(db, head.date), head.reason, head.supplierRef ?? null, net, vat, net + vat, user.id, now()],
   );
   lines.forEach((l, i) => db.run(
     `INSERT INTO supplier_return_lines (id, return_id, position, part_id, description, qty, unit_credit_fils, unit_cost_fils, net_fils, unit_ids_json)
@@ -128,7 +137,7 @@ export function createSupplierReturn(db: Db, input: ReturnInput, user: SessionUs
     }
     return { ...l, description: `${p.name} (${p.part_no})`, unitCostFils: input.kind === "return" ? p.avg_cost_fils : 0, netFils };
   });
-  const id = writeDebitNote(db, user, numbers, reserved, { supplierId: input.supplierId, kind: input.kind, reason: input.reason, supplierRef: input.supplierRef, vatFils: input.vatFils }, lines);
+  const id = writeDebitNote(db, user, numbers, reserved, { supplierId: input.supplierId, kind: input.kind, reason: input.reason, supplierRef: input.supplierRef, vatFils: input.vatFils, date: input.date }, lines);
   if (input.kind === "return") {
     const number = db.get<{ number: string }>("SELECT number FROM supplier_returns WHERE id = ?", [id])!.number;
     for (const l of lines) {
@@ -146,8 +155,8 @@ export function writeOffCores(db: Db, input: WriteoffInput, user: SessionUser): 
   // The last ones owed take what's left, so the deposits clear to the fil.
   const value = input.qty === owed.qty ? owed.valueFils : Math.round(owed.valueFils * (input.qty / owed.qty));
   const id = newId();
-  db.run("INSERT INTO core_writeoffs (id, supplier_id, part_id, qty, value_fils, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-    id, input.supplierId, input.partId, input.qty, value, input.reason, user.id, now(),
+  db.run("INSERT INTO core_writeoffs (id, supplier_id, part_id, qty, value_fils, reason, created_by, created_at, writeoff_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+    id, input.supplierId, input.partId, input.qty, value, input.reason, user.id, now(), bookDay(db, input.date),
   ]);
   return id;
 }

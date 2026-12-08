@@ -21,6 +21,8 @@ interface PoRow {
   /** Null: a request for a job card, its vendor not chosen yet. */
   id: string; seq: number; number: string; supplier_id: string | null; status: string; notes: string | null; net_fils: number; version: number;
   created_by: string | null; created_at: string; updated_at: string; job_document_id: string | null;
+  /** Chosen dates (YYYY-MM-DD): when it was ordered (blank on a draft: the day it's sent) and when the parts are expected. */
+  order_date: string | null; expected_date: string | null;
 }
 interface PoLineRow {
   id: string; po_id: string; position: number; part_id: string | null; description: string; qty: number; received_qty: number;
@@ -87,6 +89,11 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       [id, series, seq, number, supplierId, notes, user.id, t, t, jobDocumentId],
     );
     return id;
+  }
+
+  /** Parts aren't expected before they were ordered. */
+  function checkPoDates(orderDate: string | null, expected: string | null): void {
+    if (orderDate && expected && expected < orderDate) throw badRequest("The expected date can't be before the order date");
   }
 
   /** This job card's open request (no vendor yet, not ordered), if there is one. */
@@ -189,10 +196,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     }, 0);
     const receiptId = newId();
     const t = now();
+    const receivedDate = input.receivedDate ?? dubaiDate(t);
+    if (receivedDate > dubaiDate(t)) throw badRequest("The received date can't be in the future");
     db.run(
-      `INSERT INTO goods_receipts (id, po_id, supplier_invoice_no, supplier_invoice_date, net_fils, vat_fils, gross_fils, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [receiptId, po.id, input.supplierInvoiceNo ?? null, input.supplierInvoiceDate ?? null, net, input.vatFils, net + input.vatFils, user.id, t],
+      `INSERT INTO goods_receipts (id, po_id, supplier_invoice_no, supplier_invoice_date, net_fils, vat_fils, gross_fils, created_by, created_at, received_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [receiptId, po.id, input.supplierInvoiceNo ?? null, input.supplierInvoiceDate ?? null, net, input.vatFils, net + input.vatFils, user.id, t, receivedDate],
     );
     for (const [i, r] of input.lines.entries()) {
       const line = lines.get(r.poLineId)!;
@@ -218,7 +227,8 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       }
     }
     const done = [...lines.values()].every((l) => l.received_qty >= l.qty);
-    db.run("UPDATE purchase_orders SET status = ?, updated_at = ? WHERE id = ?", [done ? "received" : "part_received", t, po.id]);
+    // Received without being sent (bought on the spot): ordered the day it came.
+    db.run("UPDATE purchase_orders SET status = ?, order_date = COALESCE(order_date, ?), updated_at = ? WHERE id = ?", [done ? "received" : "part_received", receivedDate, t, po.id]);
     updateNet(po.id);
   }
 
@@ -240,7 +250,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       [id],
     );
     const receipts = db.all<{
-      id: string; supplier_invoice_no: string | null; supplier_invoice_date: string | null; net_fils: number; vat_fils: number;
+      id: string; supplier_invoice_no: string | null; supplier_invoice_date: string | null; received_date: string | null; net_fils: number; vat_fils: number;
       gross_fils: number; created_at: string; created_by_name: string | null;
     }>(
       "SELECT r.*, u.name AS created_by_name FROM goods_receipts r LEFT JOIN users u ON u.id = r.created_by WHERE r.po_id = ? ORDER BY r.created_at",
@@ -249,6 +259,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     const createdBy = po.created_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [po.created_by])?.name ?? null : null;
     return {
       id: po.id, number: po.number, status: po.status, version: po.version, notes: po.notes, createdAt: po.created_at, updatedAt: po.updated_at, createdBy,
+      orderDate: po.order_date, expectedDate: po.expected_date,
       supplier: supplier && { id: supplier.id, name: supplier.name, trn: supplier.trn, phone: supplier.phone, email: supplier.email, address: supplier.address, isFleetfix: !!supplier.is_fleetfix },
       editable: po.status === "draft",
       /** A job card's request: no vendor yet; the buyer asks vendors for prices, then orders. */
@@ -272,7 +283,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
             netFils: po.net_fils,
             receipts: receipts.map((r) => ({
               id: r.id, supplierInvoiceNo: r.supplier_invoice_no, supplierInvoiceDate: r.supplier_invoice_date, netFils: r.net_fils,
-              vatFils: r.vat_fils, grossFils: r.gross_fils, createdAt: r.created_at, createdBy: r.created_by_name,
+              vatFils: r.vat_fils, grossFils: r.gross_fils, createdAt: r.created_at, createdBy: r.created_by_name, receivedDate: r.received_date,
             })),
           }
         : {}),
@@ -297,7 +308,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       purchaseOrders: rows.map((r) => ({
         id: r.id, number: r.number, status: r.status, supplierId: r.supplier_id, supplierName: r.supplier_name, lineCount: r.line_count,
         usedPart: r.line_count > 0 && r.used_count === r.line_count,
-        createdAt: r.created_at, ...(showCost ? { netFils: r.net_fils } : {}),
+        createdAt: r.created_at, orderDate: r.order_date, expectedDate: r.expected_date, ...(showCost ? { netFils: r.net_fils } : {}),
       })),
       more,
     };
@@ -315,7 +326,11 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     const input = poSchema.parse(req.body);
     const reserved = await reserveNumber(numbers, "purchase_order");
     const id = db.tx(() => {
+      checkPoDates(input.orderDate ?? null, input.expectedDate ?? null);
       const poId = createPo(user, input.supplierId, input.notes, reserved);
+      if (input.orderDate || input.expectedDate) {
+        db.run("UPDATE purchase_orders SET order_date = ?, expected_date = ? WHERE id = ?", [input.orderDate ?? null, input.expectedDate ?? null, poId]);
+      }
       for (const line of input.lines) addLine(poId, line);
       updateNet(poId);
       return poId;
@@ -339,6 +354,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
         updateNet(po.id);
       }
       if (input.notes !== undefined) db.run("UPDATE purchase_orders SET notes = ? WHERE id = ?", [input.notes, po.id]);
+      if (input.orderDate !== undefined || input.expectedDate !== undefined) {
+        const orderDate = input.orderDate ?? po.order_date;
+        const expected = input.expectedDate !== undefined ? input.expectedDate : po.expected_date;
+        checkPoDates(orderDate, expected);
+        db.run("UPDATE purchase_orders SET order_date = ?, expected_date = ? WHERE id = ?", [orderDate, expected, po.id]);
+      }
       if (input.status && input.status !== po.status) {
         if (input.status === "sent" && po.status !== "draft") throw conflict(`${po.number} has already been sent`);
         if (input.status === "sent" && !po.supplier_id) throw conflict(NO_VENDOR);
@@ -347,6 +368,8 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
           unlinkJobs("SELECT id FROM po_lines WHERE po_id = ?", [po.id]);
         }
         db.run("UPDATE purchase_orders SET status = ? WHERE id = ?", [input.status, po.id]);
+        // Sent without a chosen order date: ordered today.
+        if (input.status === "sent") db.run("UPDATE purchase_orders SET order_date = COALESCE(order_date, ?) WHERE id = ?", [dubaiDate(now()), po.id]);
       }
       updateNet(po.id);
     });
@@ -463,7 +486,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       const net = lineNet(input.qty, input.unitCostFils!);
       const vatFils = input.vatFils ?? startingVat(supplierId, net);
       receive(getPo(poId)!, {
-        supplierInvoiceNo: input.supplierInvoiceNo, supplierInvoiceDate: purchaseDay(input.purchasedOn), vatFils,
+        receivedDate: purchaseDay(input.purchasedOn), supplierInvoiceNo: input.supplierInvoiceNo, supplierInvoiceDate: purchaseDay(input.purchasedOn), vatFils,
         lines: [{ poLineId, qty: input.qty, unitCostFils: input.unitCostFils!, units: input.units }],
       }, user);
     });
@@ -514,7 +537,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
           [`${po.id}:${input.supplierId}`, po.id, input.supplierId, t, user.id, t, t],
         );
       } else if (po.status === "draft") {
-        db.run("UPDATE purchase_orders SET status = 'sent', updated_at = ? WHERE id = ?", [t, po.id]);
+        db.run("UPDATE purchase_orders SET status = 'sent', order_date = COALESCE(order_date, ?), updated_at = ? WHERE id = ?", [dubaiDate(t), t, po.id]);
         updateNet(po.id);
       }
       return queueMessage(db, {
@@ -725,7 +748,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       touchDocument(input.documentId);
       updateNet(poId);
       receive(getPo(poId)!, {
-        supplierInvoiceNo: input.bill?.invoiceNo ?? null, supplierInvoiceDate: purchasedOn, vatFils: input.bill?.vatFils ?? 0,
+        receivedDate: purchasedOn, supplierInvoiceNo: input.bill?.invoiceNo ?? null, supplierInvoiceDate: purchasedOn, vatFils: input.bill?.vatFils ?? 0,
         lines: [{ poLineId, qty: input.qty, unitCostFils: input.unitCostFils, units: [] }],
       }, user);
       // An advance already paid to this seller goes against it.

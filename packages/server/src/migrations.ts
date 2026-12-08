@@ -1725,6 +1725,45 @@ CREATE TABLE estimate_links (
 CREATE INDEX estimate_links_document ON estimate_links(document_id);
 `,
   },
+  {
+    id: 33,
+    // Dates the garage chooses (YYYY-MM-DD): a job card's date in and promised date, an estimate's date and valid-until,
+    // an invoice's / credit note's date, a PO's order and expected dates, the day goods arrived, a core write-off's and a
+    // warranty claim's date. Existing rows take their Dubai day; a draft invoice stays blank (= the day it's issued).
+    // Each database fills its own rows unlogged (the same answer everywhere): the sync triggers of the tables filled
+    // are dropped first, as migrations 30 and 32; the app puts them back, with the new columns, when it starts.
+    sql: `
+DROP TRIGGER IF EXISTS sync_documents_ins;
+DROP TRIGGER IF EXISTS sync_documents_upd;
+DROP TRIGGER IF EXISTS sync_documents_del;
+DROP TRIGGER IF EXISTS sync_purchase_orders_ins;
+DROP TRIGGER IF EXISTS sync_purchase_orders_upd;
+DROP TRIGGER IF EXISTS sync_purchase_orders_del;
+DROP TRIGGER IF EXISTS sync_goods_receipts_ins;
+DROP TRIGGER IF EXISTS sync_goods_receipts_upd;
+DROP TRIGGER IF EXISTS sync_goods_receipts_del;
+DROP TRIGGER IF EXISTS sync_core_writeoffs_ins;
+DROP TRIGGER IF EXISTS sync_core_writeoffs_upd;
+DROP TRIGGER IF EXISTS sync_core_writeoffs_del;
+DROP TRIGGER IF EXISTS sync_warranty_claims_ins;
+DROP TRIGGER IF EXISTS sync_warranty_claims_upd;
+DROP TRIGGER IF EXISTS sync_warranty_claims_del;
+ALTER TABLE documents ADD COLUMN doc_date TEXT;
+ALTER TABLE documents ADD COLUMN promised_date TEXT;
+ALTER TABLE documents ADD COLUMN valid_until TEXT;
+UPDATE documents SET doc_date = date(COALESCE(issued_at, created_at), '+4 hours')
+  WHERE NOT (type = 'invoice' AND issued_at IS NULL);
+ALTER TABLE purchase_orders ADD COLUMN order_date TEXT;
+ALTER TABLE purchase_orders ADD COLUMN expected_date TEXT;
+UPDATE purchase_orders SET order_date = date(created_at, '+4 hours') WHERE status <> 'draft';
+ALTER TABLE goods_receipts ADD COLUMN received_date TEXT;
+UPDATE goods_receipts SET received_date = date(created_at, '+4 hours');
+ALTER TABLE core_writeoffs ADD COLUMN writeoff_date TEXT;
+UPDATE core_writeoffs SET writeoff_date = date(created_at, '+4 hours');
+ALTER TABLE warranty_claims ADD COLUMN claim_date TEXT;
+UPDATE warranty_claims SET claim_date = date(created_at, '+4 hours');
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

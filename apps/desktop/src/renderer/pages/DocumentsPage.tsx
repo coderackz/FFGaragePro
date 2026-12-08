@@ -56,7 +56,7 @@ export function DocumentsPage({ type }: { type: DocType }) {
           empty={!loading && <Empty icon={<FileText className="size-10" />} title={`No ${label.toLowerCase()}s${status || q ? " match" : " yet"}`} />}
           columns={[
             { header: "Number", cell: (d) => <span className="font-mono font-medium">{d.number}</span> },
-            { header: "Date", cell: (d) => formatDate(d.issuedAt ?? d.createdAt) },
+            { header: "Date", cell: (d) => formatDate(d.docDate ? `${d.docDate}T00:00:00Z` : d.issuedAt ?? d.createdAt) },
             { header: "Customer", cell: (d) => d.customerName },
             { header: "Vehicle", cell: (d) => <span className="font-mono text-[13px]">{d.plate ?? "—"}</span> },
             { header: "Status", cell: (d) => <StatusBadge status={d.status} /> },

@@ -23,6 +23,8 @@ export function ReceiveDialog({ po, open, onClose, onDone }: { po: PurchaseOrder
   const [rows, setRows] = useState<Row[]>([]);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
+  const [receivedDate, setReceivedDate] = useState("");
+  const today = dubaiDate(new Date().toISOString());
   const [vatFils, setVatFils] = useState(0);
   const [vatTouched, setVatTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,7 +35,7 @@ export function ReceiveDialog({ po, open, onClose, onDone }: { po: PurchaseOrder
       const remaining = Math.round((l.qty - (l.receivedQty ?? 0)) * 1000) / 1000;
       return { poLineId: l.id!, description: l.description, remaining, qty: remaining, unitCostFils: l.unitCostFils ?? 0, packSize: l.packSize ?? null, packCostFils: l.packCostFils ?? null, tracking: l.partTracking ?? "none", codes: "", coreFils: l.coreFils ?? 0 };
     }));
-    setInvoiceNo(""); setInvoiceDate(dubaiDate(new Date().toISOString())); setVatTouched(false);
+    setInvoiceNo(""); setInvoiceDate(dubaiDate(new Date().toISOString())); setReceivedDate(dubaiDate(new Date().toISOString())); setVatTouched(false);
   }, [open, po]);
 
   // Whole packs at the PO's price: packs × the pack price, as the server works it out.
@@ -48,7 +50,7 @@ export function ReceiveDialog({ po, open, onClose, onDone }: { po: PurchaseOrder
     setBusy(true);
     try {
       const res = await post<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po.id}/receive`, {
-        supplierInvoiceNo: invoiceNo || null, supplierInvoiceDate: invoiceDate || null, vatFils,
+        receivedDate: receivedDate || today, supplierInvoiceNo: invoiceNo || null, supplierInvoiceDate: invoiceDate || null, vatFils,
         lines: rows.filter((r) => r.qty > 0).map(({ poLineId, qty, unitCostFils, tracking, codes, coreFils }) => ({ poLineId, qty, unitCostFils, units: tracking === "none" ? [] : splitCodes(codes, tracking), coreFils })),
       });
       toast.success(res.purchaseOrder.status === "received" ? `${po.number} fully received` : "Delivery recorded");
@@ -87,6 +89,7 @@ export function ReceiveDialog({ po, open, onClose, onDone }: { po: PurchaseOrder
       </table>
       {over && <div className="mb-3 text-sm text-red-700">You can't receive more than is still waiting.</div>}
       <div className="grid grid-cols-4 gap-3">
+        <Field label="Received on"><Input type="date" value={receivedDate} max={today} onChange={(e) => setReceivedDate(e.target.value)} aria-label="Received on" /></Field>
         <Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} /></Field>
         <Field label="Invoice date"><Input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} /></Field>
         <Field label="VAT on invoice (AED)"><MoneyInput fils={vatFils} onChange={(v) => { setVatTouched(true); setVatFils(v); }} aria-label="VAT" /><PurchaseVatNote supplier={po.supplier ?? undefined} vatFils={vatFils} /></Field>

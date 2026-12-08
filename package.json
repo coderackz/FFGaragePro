@@ -36,7 +36,8 @@
     "e2e:requests": "playwright test -c playwright.requests.config.ts",
     "e2e:vehicles": "playwright test -c playwright.vehicles.config.ts",
     "e2e:estimates": "playwright test -c playwright.estimates.config.ts",
-    "e2e:jobsteps": "playwright test -c playwright.jobsteps.config.ts"
+    "e2e:jobsteps": "playwright test -c playwright.jobsteps.config.ts",
+    "e2e:dates": "playwright test -c playwright.dates.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

@@ -135,7 +135,10 @@ export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSour
     const input = receiptSchema.parse(req.body);
     if (!db.get("SELECT 1 FROM customers WHERE id = ?", [input.customerId])) throw notFound("Customer not found");
     // A payment dated back into a locked period of the books is refused (the owner locks finished months).
-    if (input.receivedAt) checkNotLocked(db, dubaiDate(input.receivedAt));
+    if (input.receivedAt) {
+      if (Date.parse(input.receivedAt) > Date.now() + 120_000) throw badRequest("The payment date can't be in the future");
+      checkNotLocked(db, dubaiDate(input.receivedAt));
+    }
     // Everything that can refuse it runs before a number is taken (on a linked PC, from the cloud's series).
     planAllocations(db, input);
     const reserved = await reserveNumber(numbers, "receipt");

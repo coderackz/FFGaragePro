@@ -1,4 +1,4 @@
-import { allocateOldestFirst, DEFAULT_SETTINGS, PAYMENT_METHODS } from "@ffgp/shared";
+import { allocateOldestFirst, DEFAULT_SETTINGS, dubaiDate, PAYMENT_METHODS, timeForDay } from "@ffgp/shared";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { get, post } from "../lib/api";
@@ -34,6 +34,8 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
   const [method, setMethod] = useState<string>("bank_transfer");
   const [reference, setReference] = useState("");
   const [chequeDate, setChequeDate] = useState("");
+  const today = dubaiDate(new Date().toISOString());
+  const [day, setDay] = useState(today);
   const [split, setSplit] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const credit = customer.creditFils ?? 0;
@@ -43,6 +45,7 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
     setInvoices(null);
     setReference("");
     setChequeDate("");
+    setDay(dubaiDate(new Date().toISOString()));
     setMethod(mode === "refund" ? "cash" : "bank_transfer");
     void openInvoices(customer.id).then((invoicesOnly) => {
       const openingDue = customer.openingDueFils ?? 0;
@@ -68,11 +71,14 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
       if (mode === "receive") {
         const { receipt } = await post<{ receipt: Receipt }>("/api/receipts", {
           customerId: customer.id, amountFils: amount, method, reference, chequeDate: method === "cheque" && chequeDate ? chequeDate : null, allocations,
+          receivedAt: timeForDay(day || today, new Date().toISOString()),
         });
         toast.success(`${receipt.number} saved`, { action: { label: "Print", onClick: () => void printReceipt(receipt, garage!, settings ?? DEFAULT_SETTINGS, "print") } });
         void afterAction(receiptRequest(receipt, garage!, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
       } else if (mode === "refund") {
-        const { receipt } = await post<{ receipt: Receipt }>("/api/receipts", { customerId: customer.id, amountFils: -amount, method, reference });
+        const { receipt } = await post<{ receipt: Receipt }>("/api/receipts", {
+          customerId: customer.id, amountFils: -amount, method, reference, receivedAt: timeForDay(day || today, new Date().toISOString()),
+        });
         toast.success(`Refund ${receipt.number} saved`, { action: { label: "Print", onClick: () => void printReceipt(receipt, garage!, settings ?? DEFAULT_SETTINGS, "print") } });
       } else {
         await allocateCredit(customer.id, allocations);
@@ -105,6 +111,9 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
                 <Select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Method">
                   {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
                 </Select>
+              </Field>
+              <Field label={mode === "refund" ? "Paid on" : "Received on"}>
+                <Input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} aria-label={mode === "refund" ? "Paid on" : "Received on"} />
               </Field>
               <Field label="Reference" hint="Transfer, card slip or cheque number">
                 <Input value={reference} onChange={(e) => setReference(e.target.value)} aria-label="Reference" />

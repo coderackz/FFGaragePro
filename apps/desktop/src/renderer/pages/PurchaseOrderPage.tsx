@@ -7,7 +7,7 @@ import { PartLink, PartPicker } from "../components/PartPicker";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { SendToVendorDialog } from "../components/SendToVendorDialog";
 import { PartsRequestView, VendorMessages } from "./PartsRequestView";
-import { Badge, Button, Card, Empty, Field, MoneyInput, NumberInput, PageHeader, Select, Spinner, StatusBadge, Table, Textarea } from "../components/ui";
+import { Badge, Button, Card, Empty, Field, Input, MoneyInput, NumberInput, PageHeader, Select, Spinner, StatusBadge, Table, Textarea } from "../components/ui";
 import { get, patch, post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatAED, formatDate, formatDateTime } from "../lib/format";
@@ -28,6 +28,9 @@ export function PurchaseOrderPage() {
   // Nobody is preselected: the supplier is chosen every time.
   const [supplierId, setSupplierId] = useState("");
   const [notes, setNotes] = useState("");
+  // YYYY-MM-DD or "": the order date (blank on a draft: the day it's sent) and when the parts are expected.
+  const [orderDate, setOrderDate] = useState("");
+  const [expectedDate, setExpectedDate] = useState("");
   const [lines, setLines] = useState<PoLine[]>([blankLine()]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,6 +45,8 @@ export function PurchaseOrderPage() {
   useEffect(() => {
     if (po) {
       setNotes(po.notes ?? "");
+      setOrderDate(po.orderDate ?? "");
+      setExpectedDate(po.expectedDate ?? "");
       setLines(po.lines.length ? po.lines : po.editable ? [blankLine()] : []);
       setDirty(false);
     }
@@ -62,6 +67,8 @@ export function PurchaseOrderPage() {
     const body = {
       version: po?.version,
       notes,
+      ...(orderDate ? { orderDate } : {}),
+      expectedDate: expectedDate || null,
       lines: clean().map((l) => ({
         id: l.id, partId: l.partId, description: l.description.trim(), qty: l.qty, unitCostFils: l.unitCostFils ?? 0, jobDocumentId: l.jobDocumentId,
         packName: l.partId ? l.packName ?? null : null, packSize: l.partId ? l.packSize ?? null : null,
@@ -70,7 +77,9 @@ export function PurchaseOrderPage() {
     };
     if (isNew) {
       if (!supplierId) throw new Error("Choose the supplier");
-      const res = await post<{ purchaseOrder: PurchaseOrder }>("/api/purchase-orders", { supplierId, notes, lines: body.lines.map(({ id: _, ...l }) => l) });
+      const res = await post<{ purchaseOrder: PurchaseOrder }>("/api/purchase-orders", {
+        supplierId, notes, ...(orderDate ? { orderDate } : {}), expectedDate: expectedDate || null, lines: body.lines.map(({ id: _, ...l }) => l),
+      });
       setDirty(false);
       navigate(`/purchase-orders/${res.purchaseOrder.id}`, { replace: true });
       return res.purchaseOrder;
@@ -88,6 +97,21 @@ export function PurchaseOrderPage() {
     poQuery.setData(await patch<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${saved.id}`, { status, version: saved.version }));
     toast.success(status === "sent" ? "Marked as sent" : "Purchase order cancelled");
   });
+
+  /**
+   * A date changed: on a new or draft order it's saved with the rest; on an order already sent (its lines fixed) it's
+   * saved straight away.
+   */
+  const changeDate = (p: { orderDate?: string; expectedDate?: string }) => {
+    if (p.orderDate !== undefined) setOrderDate(p.orderDate);
+    if (p.expectedDate !== undefined) setExpectedDate(p.expectedDate);
+    if (isNew || editable) return setDirty(true);
+    if (!po || !manage || p.orderDate === "") return;
+    void run("dates", async () => {
+      const body = { version: po.version, ...(p.orderDate ? { orderDate: p.orderDate } : {}), ...(p.expectedDate !== undefined ? { expectedDate: p.expectedDate || null } : {}) };
+      poQuery.setData(await patch<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po.id}`, body));
+    });
+  };
 
   const onPrint = (mode: "pdf" | "print") => run(mode, async () => {
     const poId = dirty ? (await save()).id : po?.id;
@@ -142,6 +166,17 @@ export function PurchaseOrderPage() {
             </Field>
           </Card>
         )}
+        <Card title="Dates">
+          <div className="grid max-w-xl grid-cols-2 gap-4">
+            <Field label="Order date" hint={po && po.status !== "draft" ? undefined : "Leave blank for the day it's sent"}>
+              <Input type="date" value={orderDate} disabled={!manage || po?.status === "cancelled"} onChange={(e) => changeDate({ orderDate: e.target.value })} aria-label="Order date" />
+            </Field>
+            <Field label="Expected" hint="When the parts should arrive">
+              <Input type="date" value={expectedDate} min={orderDate || undefined} disabled={!manage || po?.status === "cancelled" || po?.status === "received"}
+                onChange={(e) => changeDate({ expectedDate: e.target.value })} aria-label="Expected date" />
+            </Field>
+          </div>
+        </Card>
         <Card title="Items" padded={false} actions={editable && <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => { setLines((ls) => [...ls, blankLine()]); setDirty(true); }}>Line</Button>}>
           {lines.length === 0 ? <Empty title="No items" /> : (
             <table className="w-full table-fixed text-sm">
@@ -205,7 +240,7 @@ export function PurchaseOrderPage() {
           <Card title="Deliveries" padded={false}>
             <Table rows={po.receipts} rowKey={(r) => r.id}
               columns={[
-                { header: "Received", cell: (r) => formatDateTime(r.createdAt) },
+                { header: "Received", cell: (r) => (r.receivedDate ? formatDate(r.receivedDate) : formatDateTime(r.createdAt)) },
                 { header: "By", cell: (r) => r.createdBy ?? "—" },
                 { header: "Supplier invoice", cell: (r) => `${r.supplierInvoiceNo ?? "—"}${r.supplierInvoiceDate ? ` · ${formatDate(r.supplierInvoiceDate)}` : ""}` },
                 { header: "Net", cell: (r) => formatAED(r.netFils), align: "right" },

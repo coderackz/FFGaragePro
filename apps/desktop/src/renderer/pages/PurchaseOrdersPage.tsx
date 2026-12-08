@@ -48,7 +48,7 @@ export function PurchaseOrdersPage() {
           columns={[
             { header: "Number", cell: (p) => <span className="flex items-center gap-2"><span className="font-mono font-medium">{p.number}</span>{p.usedPart && <Badge>Used part</Badge>}</span> },
             { header: "Supplier", cell: (p) => p.supplierName ?? <span className="text-amber-700">Not chosen yet</span> },
-            { header: "Date", cell: (p) => formatDate(p.createdAt) },
+            { header: "Date", cell: (p) => formatDate(p.orderDate ? `${p.orderDate}T00:00:00Z` : p.createdAt) },
             { header: "Lines", cell: (p) => p.lineCount, align: "right" },
             { header: "Status", cell: (p) => <StatusBadge status={p.status} /> },
             ...(showCost ? [{ header: "Amount", align: "right" as const, cell: (p: PurchaseOrderSummary) => formatAED(p.netFils ?? 0) }] : []),
