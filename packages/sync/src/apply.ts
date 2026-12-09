@@ -214,7 +214,12 @@ function conversionClash(c: Ctx, id: string, data: Row, values: Row, current: Ro
   if (!source) return values;
   // Credit notes against an invoice aren't conversions: an invoice may have several.
   if ((data.type ?? current?.type) === "credit_note") return values;
-  const other = c.db.get<{ id: string }>("SELECT id FROM documents WHERE source_id = ? AND id <> ? AND type <> 'credit_note'", [source, id]);
+  // Nor is a cancelled document (a cancelled draft invoice freed its job card to be invoiced again): only live
+  // conversions clash, as the documents_one_conversion index says.
+  if ((values.cancelled_at !== undefined ? values.cancelled_at : current?.cancelled_at) != null) return values;
+  const other = c.db.get<{ id: string }>(
+    "SELECT id FROM documents WHERE source_id = ? AND id <> ? AND type <> 'credit_note' AND cancelled_at IS NULL", [source, id],
+  );
   if (!other) return values;
   const number = String(data.number ?? current?.number ?? "A document");
   const message = (kept: string, unlinked: string) =>
@@ -341,12 +346,41 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
   return false;
 }
 
-/** The cancel of a record finished elsewhere is undone, as the cloud's own change; the PC that cancelled it is told. */
+/**
+ * The cancel of a record finished elsewhere is undone, as the cloud's own change; the PC that cancelled it is told.
+ *
+ * Who cancelled it is read from the cloud's change_log (the latest entry that changed `cancelled_at`): any trim of
+ * change_log must keep those entries (or record who cancelled elsewhere first), or the issue goes to no PC.
+ *
+ * A cancelled draft invoice freed its job card, which the same PC may have invoiced again: once the first invoice is
+ * live again (issued elsewhere), the newer conversion is no longer linked, as when a document is converted in two
+ * places (conversionClash), so the documents_one_conversion index holds.
+ */
 function uncancel(c: Ctx, docId: string, how: string): void {
-  if (!c.db.get("SELECT 1 FROM documents WHERE id = ? AND cancelled_at IS NOT NULL", [docId])) return;
+  const d = c.db.get<{ source_id: string | null; type: string; number: string }>(
+    "SELECT source_id, type, number FROM documents WHERE id = ? AND cancelled_at IS NOT NULL", [docId],
+  );
+  if (!d) return;
   const by = c.db.get<{ origin: string }>(
     `SELECT origin FROM change_log WHERE table_name = 'documents' AND row_id = ? AND changed LIKE '%"cancelled_at"%' ORDER BY seq DESC LIMIT 1`, [docId],
   )?.origin;
+  const newer = d.source_id && d.type !== "credit_note"
+    ? c.db.get<{ id: string; number: string }>(
+      "SELECT id, number FROM documents WHERE source_id = ? AND id <> ? AND type <> 'credit_note' AND cancelled_at IS NULL", [d.source_id, docId],
+    )
+    : undefined;
+  if (newer) {
+    // Told to the PC that made the newer one (null: made at the cloud itself).
+    const madeBy = c.db.get<{ origin: string }>(
+      "SELECT origin FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'insert' ORDER BY seq LIMIT 1", [newer.id],
+    )?.origin;
+    as(c.db, c.own, null, () => c.db.run("UPDATE documents SET source_id = NULL WHERE id = ?", [newer.id]));
+    const source = docNumber(c.db, d.source_id);
+    addIssue(c, "unique_rename", "documents", newer.id,
+      `${source} was converted in two places, to ${d.number} and ${newer.number}. Both are kept; ${newer.number} is no longer linked to ${source}.`,
+      { kept: docId, source: d.source_id }, newId(), madeBy === undefined || madeBy === c.own ? null : madeBy);
+    c.touched.docs.add(newer.id);
+  }
   as(c.db, c.own, null, () => c.db.run(`UPDATE documents SET ${CANCEL_FIELDS.map((f) => `${q(f)} = NULL`).join(", ")} WHERE id = ?`, [docId]));
   // (Not known, or cancelled at the cloud itself: the issue is the cloud's alone.)
   addIssue(c, "cancel_dropped", "documents", docId, notCancelled(c, docId, how), null, newId(), by === undefined || by === c.own ? null : by);
@@ -383,6 +417,9 @@ function archiveInstead(c: Ctx, t: SyncTable, id: string, current: Row): void {
  * Work arriving for a customer or vehicle deleted here brings it back, archived, from the row its delete logged (with
  * its customer first, for a vehicle). At the cloud that's its own change, so every PC has it again; the delete is no
  * longer sent on, and the PC that deleted it is told. Without a logged delete the row fails as before.
+ *
+ * The cloud's change_log is the only copy of a deleted row: any trim of change_log must keep `delete` entries (or
+ * move the deleted rows somewhere this reads first), or work for a deleted customer or vehicle turns into apply_failed.
  */
 function revive(c: Ctx, table: "customers" | "vehicles", id: string): void {
   if (c.db.get(`SELECT 1 FROM ${q(table)} WHERE id = ?`, [id])) return;
@@ -497,6 +534,9 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
   }
   if (revived) fields = fields.filter((f) => f !== "archived_at");
   const values: Row = Object.fromEntries(fields.filter((f) => f in data).map((f) => [f, data[f]]));
+  // A new document whose link to what it was converted from was undone at the cloud since (that later change is on its
+  // way): a PC takes it unlinked until then, so the stale link can't clash with a conversion that stands here.
+  if (c.mode === "pc" && !current && t.name === "documents" && data.source_id != null && e.changed && !e.changed.includes("source_id")) values.source_id = null;
 
   if (c.mode === "cloud" && t.name === "documents" && refereeCancel(c, t, e.rowId, data, values, current)) return false;
   // Issued invoices are refereed by the cloud; a PC takes the cloud's version (its own unpushed fields aside).

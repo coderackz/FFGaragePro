@@ -229,6 +229,76 @@ describe("cancel conflicts refereed by the cloud", () => {
     for (const app of [A, B, C]) expect(customerBalance(app.db, customerId).balanceFils).toBe(-gross);
   });
 
+  it("a draft invoice cancelled and its job card invoiced again on one PC: the new invoice stays linked and stock is taken once", async () => {
+    let partId = "";
+    let jobId = "";
+    let inv1 = "";
+    const g = await garage(async (app, t) => {
+      expect((await call(app, "PUT", "/api/settings/books", t, { startDate: dubaiDate(new Date().toISOString()) })).status).toBe(200);
+      partId = (await createPart(app, t, {}, { qty: 10, unitCostFils: 2000 })).id;
+      const c = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1", creditAllowed: true })).body.customer;
+      jobId = (await call(app, "POST", "/api/documents", t, { type: "jobcard", customerId: c.id, lines: [LABOUR, part(partId)] })).body.document.id;
+      await approveJob(app, t, jobId);
+      inv1 = (await call(app, "POST", `/api/documents/${jobId}/convert`, t)).body.document.id;
+    });
+    const { A, B, C, token, syncA, syncB } = g;
+    expect((await call(A, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong lines" })).status).toBe(200);
+    const inv2 = (await call(A, "POST", `/api/documents/${jobId}/convert`, token)).body.document.id;
+    expect((await call(A, "POST", `/api/documents/${inv2}/issue`, token, {})).status).toBe(200);
+    const { pushed } = syncA();
+    syncB();
+    expect(pushed.issues).toEqual([]);
+    expect(issues(C)).toEqual([]);
+    for (const app of [A, B, C]) {
+      expect(app.db.get("SELECT source_id FROM documents WHERE id = ?", [inv2])).toEqual({ source_id: jobId });
+      expect(doc(app, jobId).status).toBe("converted");
+      expect(doc(app, inv1)).toMatchObject({ status: "draft", cancelled_from: "draft" });
+      expect(onHand(app, partId)).toBe(9);
+    }
+    // The job's work in progress became the new invoice's parts cost.
+    const sum = (sql: string, args: string[]) => C.db.get<{ n: number }>(sql, args)!.n;
+    expect(sum("SELECT COALESCE(SUM(debit_fils - credit_fils), 0) AS n FROM journal_lines WHERE account_id = ? AND document_id = ?", [ACC.wip.id, jobId])).toBe(0);
+    expect(sum(`SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+      WHERE e.source_type = 'cogs' AND e.source_id = ? AND l.account_id = ?`, [inv2, ACC.cogs_parts.id])).toBe(2000);
+  });
+
+  for (const aFirst of [true, false]) it(`P1 cancels a draft invoice and invoices the job card again while P2 issues the first one: the issued invoice stands (${aFirst ? "P1" : "P2"} first)`, async () => {
+    let partId = "";
+    let jobId = "";
+    let inv1 = "";
+    const g = await garage(async (app, t) => {
+      partId = (await createPart(app, t, {}, { qty: 10, unitCostFils: 2000 })).id;
+      const c = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1", creditAllowed: true })).body.customer;
+      jobId = (await call(app, "POST", "/api/documents", t, { type: "jobcard", customerId: c.id, lines: [LABOUR, part(partId)] })).body.document.id;
+      await approveJob(app, t, jobId);
+      inv1 = (await call(app, "POST", `/api/documents/${jobId}/convert`, t)).body.document.id;
+    });
+    const { A, B, C, token } = g;
+    expect((await call(A, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong lines" })).status).toBe(200);
+    const inv2 = (await call(A, "POST", `/api/documents/${jobId}/convert`, token)).body.document.id;
+    expect((await call(B, "POST", `/api/documents/${inv1}/issue`, token, {})).status).toBe(200);
+    g.settle(aFirst);
+
+    const number = (id: string) => C.db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [id])!.number;
+    expect(issues(C, "apply_failed")).toEqual([]);
+    const row = (app: App, id: string) => app.db.get("SELECT number, status, source_id, cancelled_at FROM documents WHERE id = ?", [id]);
+    for (const app of [A, B, C]) {
+      // The tax invoice P2 issued stands, linked to the job card; P1's second invoice is kept, unlinked.
+      expect(doc(app, inv1)).toEqual({ status: "issued", ...NOT_CANCELLED });
+      expect(app.db.get("SELECT source_id FROM documents WHERE id = ?", [inv1])).toEqual({ source_id: jobId });
+      expect(app.db.get("SELECT status, source_id FROM documents WHERE id = ?", [inv2])).toEqual({ status: "draft", source_id: null });
+      expect(doc(app, jobId).status).toBe("converted");
+      expect(onHand(app, partId)).toBe(9);
+      expect(row(app, inv1)).toEqual(row(C, inv1));
+      expect(row(app, inv2)).toEqual(row(C, inv2));
+    }
+    // Both explain themselves to P1 (in either order): its cancel didn't stand, and its new invoice is no longer the job card's.
+    expect(issues(C).map((i) => [i.kind, i.row_id, i.message, i.for_device]).sort()).toEqual([
+      ["cancel_dropped", inv1, `${number(inv1)} was issued on another PC, so it wasn't cancelled.`, "P1"],
+      ["unique_rename", inv2, `${number(jobId)} was converted in two places, to ${number(inv1)} and ${number(inv2)}. Both are kept; ${number(inv2)} is no longer linked to ${number(jobId)}.`, "P1"],
+    ]);
+  });
+
   it("issued invoice cancel syncs with its credit note", async () => {
     let partId = "";
     let invId = "";

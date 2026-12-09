@@ -114,6 +114,12 @@ on Fleetfix's Hostinger Cloud Enterprise plan. The PC app connects there by defa
   the website folder: `admin.db`, `garages/<id>/garage.db`, `licence-key.pem`.
 - **Backups:** every day the server writes a consistent copy of everything to `<data>/backups/<date>/` and keeps 30
   days; Hostinger's own daily backups take them off the server. Keep a copy of `licence-key.pem` somewhere safe too.
+- **Trimming `change_log`:** each garage's cloud `change_log` is also data the referee reads (`packages/sync/src/apply.ts`):
+  a customer or vehicle deleted on one PC and given work on another is brought back from its logged **delete**
+  entry (`revive`), and a cancel that didn't stand is reported to the PC that cancelled, found from the logged
+  **cancel** entry (the latest one changing `cancelled_at`, in `uncancel`). Any future trim must keep delete entries
+  and cancel entries (or first move that data somewhere the referee reads); otherwise a revived row fails as
+  `apply_failed` and the cancel issue reaches no PC.
 - **Licence key:** its public half is built into the PC app (`apps/desktop/src/main/trusted-keys.ts`). If the key
   file is ever replaced, update that file and ship a new installer.
 - **First staff account:** `FFGP_CLOUD_STAFF` = `username:Full Name:<password or scrypt hash>`, used only while that
