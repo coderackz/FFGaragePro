@@ -128,6 +128,34 @@ describe("every route has an access rule", () => {
     expect((await call(app, "POST", "/api/purchase-orders", look, {})).status).toBe(403);
   });
 
+  it("returns and claims belong to Purchases & suppliers, not to Bills", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    addRole(app, "pm", "Buyer and returns", { areas: { purchases: "edit", payables: "view" }, rights: [] });
+    addRole(app, "bills", "Bills clerk", { areas: { payables: "edit" }, rights: [] });
+    const pm = await addUser(app, owner, "pm", "purchasing");
+    const bills = await addUser(app, owner, "bills", "billsclerk");
+    const supplier = (await call(app, "POST", "/api/suppliers", owner, { name: "Al Futtaim Parts" })).body.supplier;
+    const part = (await call(app, "POST", "/api/parts", owner, { partNo: "OF-1", name: "Oil filter", stocked: true, sellPriceFils: 5000 })).body.part;
+    const po = (await call(app, "POST", "/api/purchase-orders", owner, { supplierId: supplier.id, lines: [{ partId: part.id, description: "x", qty: 5, unitCostFils: 2000 }] })).body.purchaseOrder;
+    await call(app, "PATCH", `/api/purchase-orders/${po.id}`, owner, { status: "sent" });
+    expect((await call(app, "POST", `/api/purchase-orders/${po.id}/receive`, owner, { supplierInvoiceNo: "AF-1", vatFils: 500, lines: [{ poLineId: po.lines[0].id, qty: 5, unitCostFils: 2000 }] })).status).toBe(200);
+
+    const ret = { supplierId: supplier.id, kind: "return", reason: "Wrong size", lines: [{ partId: part.id, qty: 1, unitCreditFils: 2000 }] };
+    const claim = { supplierId: supplier.id, partId: part.id, reason: "Leaking seal" };
+    const made = await call(app, "POST", "/api/supplier-returns", pm, ret);
+    expect([made.status, made.body.error]).toEqual([200, undefined]);
+    const claimed = await call(app, "POST", "/api/warranty-claims", pm, claim);
+    expect([claimed.status, claimed.body.error]).toEqual([200, undefined]);
+    for (const url of ["/api/supplier-returns", "/api/cores", "/api/warranty-claims"]) expect((await call(app, "GET", url, pm)).status).toBe(200);
+
+    expect((await call(app, "POST", "/api/supplier-returns", bills, ret)).status).toBe(403);
+    expect((await call(app, "POST", "/api/warranty-claims", bills, claim)).status).toBe(403);
+    expect((await call(app, "POST", `/api/warranty-claims/${claimed.body.warrantyClaim.id}/resolve`, bills, { outcome: "rejected" })).status).toBe(403);
+    expect((await call(app, "POST", "/api/cores/write-offs", bills, {})).status).toBe(403);
+    for (const url of ["/api/supplier-returns", "/api/cores", "/api/warranty-claims"]) expect((await call(app, "GET", url, bills)).status).toBe(403);
+  });
+
   it("GET /api/settings leaves payroll out for roles without HR or Settings", async () => {
     const app = await makeApp();
     const owner = await setUp(app);

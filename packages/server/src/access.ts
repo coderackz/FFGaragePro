@@ -16,7 +16,7 @@ export type Rule = "public" | "signed-in" | "self" | Action | readonly Action[];
 
 /** The documents a job card or an invoice is built on: their own area, or the screens that pick them. */
 const CUSTOMER_PICKER: readonly Action[] = ["customers.view", "jobs.edit", "invoices.edit", "books.post"];
-const PART_PICKER: readonly Action[] = ["inventory.view", "jobs.edit", "invoices.edit", "purchases.view", "payables.manage"];
+const PART_PICKER: readonly Action[] = ["inventory.view", "jobs.edit", "invoices.edit", "purchases.view"];
 const MESSAGE_LOG: readonly Action[] = ["messages.send", "customers.view", "jobs.view", "invoices.view", "payments.view", "purchases.view", "payroll.view", "settings.manage"];
 /** Connecting other PCs to this one: the Owner's alone, like users (a paired PC is a way in). */
 const OWNER_PCS: Action = "users.manage";
@@ -161,7 +161,7 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "GET /api/parts": PART_PICKER,
   "GET /api/parts/:id": PART_PICKER,
   "GET /api/parts/:id/units": PART_PICKER,
-  "GET /api/stock-units": ["inventory.view", "purchases.view", "payables.manage"],
+  "GET /api/stock-units": ["inventory.view", "purchases.view"],
   "POST /api/parts": "inventory.edit",
   "PATCH /api/parts/:id": "inventory.edit",
   "POST /api/parts/:id/adjustments": "inventory.edit",
@@ -198,8 +198,18 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "GET /api/parts-requests": "purchases.view",
   "GET /api/used-parts-to-buy": "purchases.view",
   "POST /api/used-purchases": "purchases.manage",
+  // Returns & claims: parts and cores sent back, cores written off, warranty claims.
+  "GET /api/supplier-returns": "purchases.view",
+  "GET /api/supplier-returns/:id": "purchases.view",
+  "POST /api/supplier-returns": "purchases.manage",
+  "GET /api/cores": "purchases.view",
+  "POST /api/cores/write-offs": "purchases.manage",
+  "GET /api/warranty-claims": "purchases.view",
+  "GET /api/warranty-claims/:id": "purchases.view",
+  "POST /api/warranty-claims": "purchases.manage",
+  "POST /api/warranty-claims/:id/resolve": "purchases.manage",
 
-  // ── Bills, expenses & bank (returns, cores and warranty claims are paid for here today) ───────────────────────────
+  // ── Bills, expenses & bank ───────────────────────────
   "GET /api/suppliers/:id/open-items": "payables.view",
   "GET /api/suppliers/:id/statement": "payables.view",
   "GET /api/reports/payables-aging": "payables.view",
@@ -207,15 +217,6 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "GET /api/bills/:id": "payables.view",
   "POST /api/bills": "payables.manage",
   "POST /api/bills/:id/cancel": "payables.manage",
-  "GET /api/supplier-returns": "payables.view",
-  "GET /api/supplier-returns/:id": "payables.view",
-  "POST /api/supplier-returns": "payables.manage",
-  "GET /api/cores": "payables.view",
-  "POST /api/cores/write-offs": "payables.manage",
-  "GET /api/warranty-claims": "payables.view",
-  "GET /api/warranty-claims/:id": "payables.view",
-  "POST /api/warranty-claims": "payables.manage",
-  "POST /api/warranty-claims/:id/resolve": "payables.manage",
   "GET /api/supplier-payments": "payables.view",
   "POST /api/supplier-payments": "payables.manage",
   "POST /api/supplier-payments/:id/allocations": "payables.manage",
