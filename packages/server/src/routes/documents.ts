@@ -809,6 +809,7 @@ export function documentRoutes(
       if (job.type !== "jobcard") throw badRequest("Estimates are made from a job card");
       refuseCancelled(job);
       if (job.status === "converted") throw conflict(`${job.number} has been invoiced`);
+      refuseArchived(db, job.customer_id, job.vehicle_id);
       return job;
     };
     const first = check();
@@ -1119,6 +1120,7 @@ export function documentRoutes(
     }
     // An estimate becoming a job card is where most jobs start: the credit limit applies here too, before a number.
     const { approval } = z.object({ approval: approvalSchema.optional() }).parse(req.body ?? {});
+    if (before) refuseArchived(db, before.customer_id, before.vehicle_id);
     const limit = before && convertsTo === "jobcard" ? checkCreditLimit(user, before.customer_id, before.gross_fils, approval) : {};
     const reserved = convertsTo ? await reserveNumber(numbers, convertsTo) : null;
     const id = db.tx(() => {
@@ -1127,6 +1129,7 @@ export function documentRoutes(
       refuseCancelled(d);
       const target = CONVERTS_TO[d.type];
       if (!target) throw badRequest("Invoices can't be converted");
+      refuseArchived(db, d.customer_id, d.vehicle_id);
       // Made into something already (one that was cancelled doesn't count: the job card is invoiced again).
       if (d.status === "converted" || db.get("SELECT 1 FROM documents WHERE source_id = ? AND cancelled_at IS NULL", [d.id])) {
         throw conflict(`${d.number} has already been converted`);

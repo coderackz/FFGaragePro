@@ -151,4 +151,22 @@ describe("archive, restore, delete and transfer", () => {
       expect((await call(w.app, m, u, cashier)).status, `${m} ${u}`).toBe(403);
     }
   });
+
+  it("a completed job card of an archived customer can't be converted or given an estimate; a credit note still works", async () => {
+    const w = await world();
+    const c = await w.mk("Closed Co");
+    const job = await w.doc("jobcard", c.id);
+    w.app.db.run("UPDATE documents SET status = 'completed' WHERE id = ?", [job.id]);
+    const inv = await w.doc("invoice", c.id);
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/issue`, w.owner)).status).toBe(200);
+    expect((await call(w.app, "POST", `/api/customers/${c.id}/archive`, w.owner)).status).toBe(200);
+    const msg = (r: any) => r.body.error ?? r.body.message;
+    const conv = await call(w.app, "POST", `/api/documents/${job.id}/convert`, w.owner, {});
+    expect([conv.status, msg(conv)]).toEqual([409, "Closed Co is archived — restore them first"]);
+    const est = await call(w.app, "POST", `/api/documents/${job.id}/estimate`, w.owner, {});
+    expect([est.status, msg(est)]).toEqual([409, "Closed Co is archived — restore them first"]);
+    const full = (await call(w.app, "GET", `/api/documents/${inv.id}`, w.owner)).body.document;
+    const cn = await call(w.app, "POST", `/api/documents/${inv.id}/credit-notes`, w.owner, { reason: "Refund", lines: [{ lineId: full.lines[0].id, qty: 1 }] });
+    expect(cn.status).toBe(200);
+  });
 });
