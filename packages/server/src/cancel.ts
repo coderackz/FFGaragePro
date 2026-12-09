@@ -41,11 +41,6 @@ function moneyOf(db: Db, id: string): { leftFils: number; paidFils: number; leav
   return { leftFils, paidFils: m.paid_fils, leavesCreditFils: Math.max(0, m.paid_fils - (m.gross_fils - m.credited_fils - leftFils)) };
 }
 
-/** What an issued invoice's cancel will credit: the amount still uncredited. 0 means no credit note is needed. */
-export function creditToIssue(db: Db, docId: string): number {
-  return moneyOf(db, docId).leftFils;
-}
-
 /** The checks of cancelling (exists, may, can be), for a caller that reserves a number before cancelling. */
 export function assertCancellable(db: Db, docId: string, user: SessionUser): void {
   const d = getDoc(db, docId);
@@ -207,7 +202,8 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
     if (!issueCredit) throw new Error("Cancelling an issued invoice needs its credit note");
     creditNoteId = issueCredit();
   }
-  const t = now();
+  // Cancelled at the very moment of its credit note (that is how the invoice names the credit note that cancelled it).
+  const t = creditNoteId ? db.get<{ created_at: string }>("SELECT created_at FROM documents WHERE id = ?", [creditNoteId])!.created_at : now();
   db.run("UPDATE documents SET cancelled_at = ?, cancelled_by = ?, cancel_remark = ?, cancelled_from = ?, updated_at = ? WHERE id = ?", [
     t, user.id, input.remark, d.status, t, d.id,
   ]);

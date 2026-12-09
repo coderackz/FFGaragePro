@@ -5,7 +5,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit";
-import { assertCancellable, cancelCheck, cancelDocument, creditToIssue, linkedCancelled, refuseCancelled } from "../cancel";
+import { assertCancellable, cancelCheck, cancelDocument, linkedCancelled, refuseCancelled } from "../cancel";
 import { phoneHas, phoneSearch } from "../phones";
 import { checkNotLocked } from "../books/journals";
 import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, type SessionUser } from "../auth";
@@ -416,12 +416,12 @@ export function documentRoutes(
       : null;
 
   /** How an estimate was approved, as recorded; null when it isn't. */
-  /** The credit note a cancelled invoice was credited by (named in its cancel's audit entry); null when none was needed. */
+  /** The credit note a cancelled invoice was credited by: the one made at the moment it was cancelled; null when none was needed. */
   const cancelledByOf = (d: DocRow) => {
     if (d.type !== "invoice" || !d.cancelled_at) return null;
-    const a = db.get<{ after: string }>("SELECT after FROM audit_log WHERE action = 'document.cancel' AND entity_id = ? ORDER BY rowid DESC LIMIT 1", [d.id]);
-    const id = a ? (JSON.parse(a.after) as { creditNoteId?: string }).creditNoteId : undefined;
-    const cn = id ? db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [id]) : null;
+    const cn = db.get<{ number: string }>(
+      "SELECT number FROM documents WHERE source_id = ? AND type = 'credit_note' AND created_at = ? ORDER BY seq LIMIT 1", [d.id, d.cancelled_at],
+    );
     return cn ? { creditNote: cn.number } : null;
   };
 
@@ -1219,7 +1219,7 @@ export function documentRoutes(
    * The lines a credit note would take: chosen invoice lines and quantities (or everything still uncredited), each
    * no more than what's left after earlier credit notes. Throws a plain 400 otherwise.
    */
-  function creditLines(inv: DocRow, chosen: { lineId: string; qty: number; unitIds?: string[] }[] | undefined): { line: SourceLine; qty: number; unitIds: string[] }[] {
+  function creditLeft(inv: DocRow): { line: SourceLine; qty: number; unitIds: string[] }[] {
     const lines = db.all<SourceLine>(
       "SELECT dl.*, p.stocked AS part_stocked, p.is_kit AS part_is_kit FROM document_lines dl LEFT JOIN parts p ON p.id = dl.part_id WHERE dl.document_id = ? ORDER BY dl.position",
       [inv.id],
@@ -1232,11 +1232,20 @@ export function documentRoutes(
       )!.q;
       return Math.round((l.qty - credited) * 1000) / 1000;
     };
+    return lines.map((line) => ({ line, qty: left(line), unitIds: [] as string[] })).filter((x) => x.qty > 0);
+  }
+
+  function creditLines(inv: DocRow, chosen: { lineId: string; qty: number; unitIds?: string[] }[] | undefined): { line: SourceLine; qty: number; unitIds: string[] }[] {
+    const open = creditLeft(inv);
     if (!chosen) {
-      const all = lines.map((line) => ({ line, qty: left(line), unitIds: [] as string[] })).filter((x) => x.qty > 0);
-      if (!all.length) throw badRequest(`Everything on ${inv.number} has already been credited`);
-      return all;
+      if (!open.length) throw badRequest(`Everything on ${inv.number} has already been credited`);
+      return open;
     }
+    const lines = db.all<SourceLine>(
+      "SELECT dl.*, p.stocked AS part_stocked, p.is_kit AS part_is_kit FROM document_lines dl LEFT JOIN parts p ON p.id = dl.part_id WHERE dl.document_id = ? ORDER BY dl.position",
+      [inv.id],
+    );
+    const left = (l: SourceLine) => open.find((o) => o.line.id === l.id)?.qty ?? 0;
     return chosen.map((c) => {
       const line = lines.find((l) => l.id === c.lineId);
       if (!line) throw badRequest("That line isn't on the invoice");
@@ -1513,7 +1522,9 @@ export function documentRoutes(
     // An issued invoice is cancelled with a credit note for what's left on it: its number is reserved first (and not at
     // all when everything is credited already).
     assertCancellable(db, req.params.id, user);
-    const credit = creditToIssue(db, req.params.id) > 0 && getDoc(req.params.id)!.status !== "draft";
+    // (by quantity left on its lines, so free parts still go back on the shelf)
+    const inv = getDoc(req.params.id)!;
+    const credit = inv.status !== "draft" && creditLeft(inv).length > 0;
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
     db.tx(() => cancelDocument(db, req.params.id, input, user, () =>
       credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true }, user, reserved) : null));

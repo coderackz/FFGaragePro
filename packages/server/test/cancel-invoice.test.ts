@@ -120,4 +120,28 @@ describe("cancelling an issued invoice", () => {
     expect((await w.cancel(inv.id)).status).toBe(409);
     expect((await call(w.app, "POST", `/api/documents/${inv.id}/credit-notes`, w.owner, { reason: "Again" })).status).toBe(409);
   });
+
+  it("a free stocked part goes back on the shelf too", async () => {
+    const w = await world();
+    const inv = await w.invoice([LABOUR, { ...part(w.filter.id, 2), unitPriceFils: 0 }]);
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(8);
+    const res = await w.cancel(inv.id);
+    expect(res.status).toBe(200);
+    expect(res.body.document.cancelledBy).toEqual({ creditNote: "CN-00001" });
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(10);
+  });
+
+  it("part-credited invoice whose remaining lines are all free: stock comes back with a 0.00 credit note", async () => {
+    const w = await world();
+    const inv = await w.invoice([LABOUR, { ...part(w.filter.id, 3), unitPriceFils: 0 }]);
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(7);
+    const first = await call(w.app, "POST", `/api/documents/${inv.id}/credit-notes`, w.owner, { reason: "Labour refunded", lines: [{ lineId: inv.lines[0].id, qty: 1 }] });
+    expect(first.status).toBe(200);
+    expect(await w.check(inv.id)).toMatchObject({ creditNote: { creditFils: 0 } });
+    const res = await w.cancel(inv.id);
+    expect(res.status).toBe(200);
+    expect(res.body.document.cancelledBy).toEqual({ creditNote: "CN-00002" });
+    expect(res.body.document.creditNotes.map((c: { grossFils: number }) => c.grossFils)).toEqual([inv.totals.grossFils, 0]);
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(10);
+  });
 });
