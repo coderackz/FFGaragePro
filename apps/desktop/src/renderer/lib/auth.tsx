@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { normalizeGarageCode, SETUP_CODE_HEADER, type Action, type LicenceStateName, type Settings } from "@ffgp/shared";
 import { allowed, visible } from "./permissions";
 import { get, getGarageCode, getToken, isCloud, post, setGarageCode, setToken } from "./api";
@@ -52,6 +52,8 @@ interface AuthContext {
   can(action: Action): boolean;
   /** May the user see the screen for this action (read-only garages still see everything). */
   canSee(action: Action): boolean;
+  /** The user's role was removed (deleted on another PC): nothing but the Dashboard's notice until the Owner gives one. */
+  roleless: boolean;
   signIn(username: string, password: string): Promise<void>;
   completeSetup(body: unknown, setupCode?: string): Promise<void>;
   signOut(): Promise<void>;
@@ -138,6 +140,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const garage = state.phase === "signed-in" ? state.garage : null;
   const settings = state.phase === "signed-in" ? state.settings : null;
   const readOnly = licence?.state === "read_only";
+  const perms = useMemo<ReadonlySet<Action>>(() => new Set(user?.permissions ?? []), [user]);
+  const roleless = !!user && !user.owner && user.roleName === null;
   const chooseGarage = (input: string): string | null => {
     const code = normalizeGarageCode(input);
     if (!code) return "A garage ID has 3–40 letters, numbers or dashes";
@@ -154,8 +158,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
   const value: AuthContext = {
     state, user, garage, settings, licence, readOnly, chooseGarage, changeGarage,
-    can: (action) => (user ? allowed(user, action, readOnly) : false),
-    canSee: (action) => (user ? visible(user, action) : false),
+    can: (action) => allowed(perms, action, readOnly),
+    canSee: (action) => visible(perms, action),
+    roleless,
     signIn, completeSetup, signOut, refreshGarage, retry: () => void load(),
     startConnect: () => setState({ phase: "connect" }),
   };

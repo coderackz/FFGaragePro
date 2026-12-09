@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { PageHeader, Spinner } from "../../components/ui";
+import { useAuth } from "../../lib/auth";
 import { GROUP_LABELS, gettingReady, READY_SECTION, TILES, type TileContext, type TileGroup, type Tone } from "./tiles";
 import { useTileContext } from "./useTileContext";
 
@@ -16,6 +17,7 @@ const DOT: Record<Tone, string> = { ok: "bg-emerald-500", todo: "bg-amber-500", 
 /** Settings home: a tile per section, each saying how it stands, grouped. */
 export function SettingsHome() {
   const ctx = useTileContext();
+  const { canSee } = useAuth();
   if (!ctx) return <Spinner />;
   const groups = Object.keys(GROUP_LABELS) as TileGroup[];
   return (
@@ -23,7 +25,7 @@ export function SettingsHome() {
       <PageHeader title="Settings" subtitle="Everything about your garage and how the app works" />
       <GettingReady ctx={ctx} />
       {groups.map((g) => {
-        const tiles = TILES.filter((t) => t.group === g && t.show(ctx));
+        const tiles = TILES.filter((t) => t.group === g && t.show(ctx) && canSee(t.action ?? "settings.manage"));
         if (!tiles.length) return null;
         return (
           <section key={g} className="mb-6">

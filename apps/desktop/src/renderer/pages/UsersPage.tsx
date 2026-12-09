@@ -8,7 +8,7 @@ import { PasswordField, passwordsMatch } from "../components/fields";
 import { patch, post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatDate } from "../lib/format";
-import type { User } from "../lib/types";
+import type { UserRow } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 /** The roles a user can be given: the Owner and the starter roles (the Roles tab comes later). */
@@ -23,8 +23,8 @@ const ROLE_HELP: Record<string, string> = {
 
 export function UsersPage({ back }: { back?: ReactNode } = {}) {
   const { user: me } = useAuth();
-  const { data, reload } = useApi<{ users: User[] }>("/api/users");
-  const [editing, setEditing] = useState<User | "new" | null>(null);
+  const { data, reload } = useApi<{ users: UserRow[] }>("/api/users");
+  const [editing, setEditing] = useState<UserRow | "new" | null>(null);
 
   return (
     <>
@@ -48,13 +48,13 @@ export function UsersPage({ back }: { back?: ReactNode } = {}) {
   );
 }
 
-function UserModal({ user, onClose, onSaved }: { user: User | "new" | null; onClose: () => void; onSaved: () => void }) {
+function UserModal({ user, onClose, onSaved }: { user: UserRow | "new" | null; onClose: () => void; onSaved: () => void }) {
   const isNew = user === "new";
   const existing = user && user !== "new" ? user : null;
   const [form, setForm] = useState({ name: "", username: "", role: "advisor" as string, password: "", confirm: "", active: true });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (user) setForm(existing ? { name: existing.name, username: existing.username, role: existing.role, password: "", confirm: "", active: existing.active ?? true } : { name: "", username: "", role: "advisor", password: "", confirm: "", active: true });
+    if (user) setForm(existing ? { name: existing.name, username: existing.username, role: existing.role, password: "", confirm: "", active: existing.active } : { name: "", username: "", role: "advisor", password: "", confirm: "", active: true });
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {

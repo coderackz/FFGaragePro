@@ -7,6 +7,7 @@ import { exportXlsx } from "../../books/export";
 import { SupplierFormModal } from "../../components/inventoryForms";
 import { Button, Card, Empty, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import { get, post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import type { Supplier } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
@@ -19,6 +20,7 @@ const today = () => dubaiDate(new Date().toISOString());
 /** One supplier's money: what we owe and what's due, bills and parts received, payments, statement, and Pay. */
 export function SupplierPage() {
   const { id } = useParams();
+  const { can } = useAuth();
   const supplier = useApi<{ supplier: Supplier }>(`/api/suppliers/${id}`);
   const items = useApi<{ items: OpenItem[] }>(`/api/suppliers/${id}/open-items`);
   const payments = useApi<{ payments: SupplierPayment[] }>(`/api/supplier-payments?supplierId=${id}`);
@@ -53,10 +55,11 @@ export function SupplierPage() {
         title={s.name}
         subtitle={`Pays in ${s.termsDays ?? 30} days${s.trn ? ` · TRN ${s.trn}` : ""}`}
         actions={<>
-          <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>
+          {/* The supplier's details are Purchases'; bills and payments are Bills, expenses & bank. */}
+          {can("purchases.manage") && <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>}
           <Button icon={<Sheet className="size-4" />} onClick={() => void statement()}>Statement</Button>
-          <Button icon={<Plus className="size-4" />} onClick={() => setBilling(true)}>New bill</Button>
-          <Button variant="primary" icon={<Banknote className="size-4" />} onClick={() => setPaying(true)}>Pay supplier</Button>
+          {can("payables.manage") && <Button icon={<Plus className="size-4" />} onClick={() => setBilling(true)}>New bill</Button>}
+          {can("payables.manage") && <Button variant="primary" icon={<Banknote className="size-4" />} onClick={() => setPaying(true)}>Pay supplier</Button>}
         </>}
       />
       <div className="mb-5 grid grid-cols-3 gap-4 max-md:grid-cols-1">

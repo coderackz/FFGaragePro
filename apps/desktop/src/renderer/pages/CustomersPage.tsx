@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { CustomerFormModal } from "../components/forms";
 import { ShowMore, usePageLimit } from "../components/ShowMore";
 import { Badge, Button, Card, Empty, PageHeader, SearchInput, Spinner, Table } from "../components/ui";
+import { useAuth } from "../lib/auth";
 import type { Customer } from "../lib/types";
 import { useApi, useDebounced } from "../lib/useApi";
 
@@ -13,11 +14,12 @@ export function CustomersPage() {
   const [limit, showMore] = usePageLimit(query);
   const { data, loading } = useApi<{ customers: Customer[]; more: boolean }>(`/api/customers?q=${encodeURIComponent(query)}&limit=${limit}`);
   const [creating, setCreating] = useState(false);
+  const { can } = useAuth();
   const navigate = useNavigate();
 
   return (
     <>
-      <PageHeader title="Customers" subtitle="People and companies you work for" actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New customer</Button>} />
+      <PageHeader title="Customers" subtitle="People and companies you work for" actions={can("customers.edit") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New customer</Button>} />
       <div className="mb-3 flex items-center gap-3">
         <SearchInput value={q} onChange={setQ} placeholder="Search name, phone or plate" />
         {loading && <Spinner className="size-4 text-zinc-400" />}

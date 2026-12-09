@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Button, Card, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import { post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import type { MoneyAccount } from "../../payables/types";
@@ -19,6 +20,7 @@ interface Issued { paymentId: string; number: string; supplierName: string; amou
 /** Bank and cash accounts with their balances; moving money; cheques waiting to be paid in or to clear. */
 export function MoneyPage() {
   const navigate = useNavigate();
+  const manage = useAuth().can("payables.manage");
   const accounts = useApi<{ accounts: MoneyAccount[] }>("/api/money-accounts");
   const inHand = useApi<{ cheques: InHand[] }>("/api/cheques/in-hand");
   const issued = useApi<{ cheques: Issued[] }>("/api/cheques/issued");
@@ -37,7 +39,7 @@ export function MoneyPage() {
   return (
     <>
       <PageHeader title="Bank & cash" subtitle="Balances from the books"
-        actions={<Button icon={<ArrowLeftRight className="size-4" />} onClick={() => setTransfer(true)}>Move money</Button>} />
+        actions={manage && <Button icon={<ArrowLeftRight className="size-4" />} onClick={() => setTransfer(true)}>Move money</Button>} />
       <Card padded={false} className="mb-5">
         {!accounts.data ? <Spinner /> : (
           <Table rows={accounts.data.accounts} rowKey={(a) => a.id}
@@ -51,14 +53,14 @@ export function MoneyPage() {
       </Card>
       <div className="grid grid-cols-2 gap-5 max-lg:grid-cols-1">
         <Card title="Customer cheques to pay in" padded={false}
-          actions={due.length > 1 && <Button size="sm" onClick={() => setPaying(due)}>Pay in all due</Button>}>
+          actions={manage && due.length > 1 && <Button size="sm" onClick={() => setPaying(due)}>Pay in all due</Button>}>
           <Table rows={inHand.data?.cheques ?? []} rowKey={(c) => c.receiptId} empty={<div className="px-4 py-3 text-sm text-zinc-600">None waiting</div>}
             columns={[
               { header: "Receipt", cell: (c) => <span className="font-mono text-[13px]">{c.number}</span> },
               { header: "From", cell: (c) => c.customerName },
               { header: "Dated", cell: (c) => (c.chequeDate ? <span className={c.chequeDate > today() ? "text-amber-700" : ""}>{day(c.chequeDate)}</span> : "—") },
               { header: "Amount", cell: (c) => formatAED(c.amountFils), align: "right" },
-              { header: "", cell: (c) => (!c.chequeDate || c.chequeDate <= today() ? <Button size="sm" variant="ghost" onClick={() => setPaying([c])}>Pay in</Button> : null) },
+              { header: "", cell: (c) => (manage && (!c.chequeDate || c.chequeDate <= today()) ? <Button size="sm" variant="ghost" onClick={() => setPaying([c])}>Pay in</Button> : null) },
             ]} />
         </Card>
         <Card title="Our cheques not yet cleared" padded={false}>
@@ -68,7 +70,7 @@ export function MoneyPage() {
               { header: "To", cell: (c) => c.supplierName },
               { header: "Cheque", cell: (c) => `${c.chequeNo ?? ""}${c.chequeDate ? ` · ${day(c.chequeDate)}` : ""}` },
               { header: "Amount", cell: (c) => formatAED(c.amountFils), align: "right" },
-              { header: "", cell: (c) => <Button size="sm" variant="ghost" onClick={() => setClearing(c)}>Cleared</Button> },
+              { header: "", cell: (c) => (manage ? <Button size="sm" variant="ghost" onClick={() => setClearing(c)}>Cleared</Button> : null) },
             ]} />
         </Card>
       </div>

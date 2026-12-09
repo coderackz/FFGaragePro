@@ -16,14 +16,14 @@ const day = (ymd: string) => formatDate(`${ymd}T00:00:00.000Z`);
 /** Posted journals (newest first) and drafts not posted yet. */
 export function JournalsPage() {
   const navigate = useNavigate();
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const [q, setQ] = useState("");
   const list = useApi<{ journals: EntrySummary[] }>(`/api/books/journals${q ? `?q=${encodeURIComponent(q)}` : ""}`);
   const drafts = useApi<{ drafts: Draft[] }>("/api/books/drafts");
   return (
     <>
       <PageHeader back={<BackToBooks />} title="Journals"
-        actions={canSee("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/books/journals/new")}>New journal</Button>} />
+        actions={can("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/books/journals/new")}>New journal</Button>} />
       {!!drafts.data?.drafts.length && (
         <Card title="Drafts" className="mb-5" padded={false}>
           <Table rows={drafts.data.drafts} rowKey={(d) => d.id} onRowClick={(d) => navigate(`/books/drafts/${d.id}`)}
@@ -57,7 +57,7 @@ export function JournalsPage() {
 export function JournalView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const { data, error } = useApi<{ entry: Entry }>(`/api/books/journals/${id}`);
   const [busy, setBusy] = useState(false);
   if (error) return <Empty title="Journal not found">{error}</Empty>;
@@ -91,7 +91,7 @@ export function JournalView() {
           {e.reversesId && <Link to={`/books/journals/${e.reversesId}`} className="text-brand-700 hover:underline">reverses a journal</Link>}
           {e.reversedBy && <Link to={`/books/journals/${e.reversedBy}`} className="text-brand-700 hover:underline">reversed</Link>}
         </span>}
-        actions={reversible && canSee("books.post") && <Button icon={<Undo2 className="size-4" />} busy={busy} onClick={() => void reverse()}>Reverse</Button>}
+        actions={reversible && can("books.post") && <Button icon={<Undo2 className="size-4" />} busy={busy} onClick={() => void reverse()}>Reverse</Button>}
       />
       <Card padded={false}>
         <Table rows={e.lines} rowKey={(l) => l.id}

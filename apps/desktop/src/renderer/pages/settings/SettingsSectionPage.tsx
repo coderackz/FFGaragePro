@@ -4,6 +4,8 @@ import { CloudCard } from "../../components/CloudCard";
 import { OtherPcsCard } from "../../components/OtherPcsCard";
 import { SyncIssues } from "../../components/SyncIssues";
 import { Card } from "../../components/ui";
+import { useAuth } from "../../lib/auth";
+import { NoAccessPage } from "../NoAccessPage";
 import { UsersPage } from "../UsersPage";
 import { BackToSettings, SectionShell } from "./SectionShell";
 import { AboutSection } from "./sections/AboutSection";
@@ -69,8 +71,10 @@ export const SECTIONS: Record<string, ComponentType> = {
 
 export function SettingsSectionPage() {
   const { section = "" } = useParams();
+  const { canSee } = useAuth();
   const tile = TILES.find((t) => t.id === section && !t.coming);
   if (!tile) return <Navigate to="/settings" replace />;
+  if (!canSee(tile.action ?? "settings.manage")) return <NoAccessPage />;
   const Section = SECTIONS[section];
   if (Section) return <Section />;
   return (

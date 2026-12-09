@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import { toFils, type Account } from "../../books/types";
 import { get, post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import type { Expense, MoneyAccount } from "../../payables/types";
@@ -22,6 +23,7 @@ const readPhoto = (file: File) =>
 
 /** Expenses paid there and then (fuel, petty cash), each with an optional photo of the receipt. */
 export function ExpensesPage() {
+  const manage = useAuth().can("payables.manage");
   const { data, reload } = useApi<{ expenses: Expense[] }>("/api/expenses");
   const [open, setOpen] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export function ExpensesPage() {
   return (
     <>
       <PageHeader title="Expenses" subtitle="Paid on the spot: fuel, petty cash, small purchases"
-        actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>New expense</Button>} />
+        actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>New expense</Button>} />
       <Card padded={false}>
         {!data ? <Spinner /> : (
           <Table rows={data.expenses} rowKey={(e) => e.id} empty={<Empty title="No expenses yet" />}

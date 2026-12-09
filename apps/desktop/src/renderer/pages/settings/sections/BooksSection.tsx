@@ -17,8 +17,9 @@ const METHODS = [["cash", "Cash"], ["card", "Card"], ["bank_transfer", "Bank tra
 export function BooksSection() {
   const form = useSectionForm("books");
   const b = form.value;
-  const { refreshGarage } = useAuth();
-  const accounts = useApi<{ accounts: Account[] }>("/api/books/accounts");
+  const { refreshGarage, can, canSee } = useAuth();
+  // The chart of accounts opens with the books (or Bills, expenses & bank), not with Settings alone.
+  const accounts = useApi<{ accounts: Account[] }>(canSee("books.view") || canSee("payables.view") ? "/api/books/accounts" : null);
   const [yearEnd, setYearEnd] = useState("");
   const [closing, setClosing] = useState(false);
   const assets = accounts.data?.accounts.filter((a) => a.type === "asset" && a.active) ?? [];
@@ -68,13 +69,13 @@ export function BooksSection() {
           ))}
         </div>
       </Card>
-      <Card title="Year end">
+      {can("books.lock") && <Card title="Year end">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Last day of the year"><Input type="date" value={yearEnd} onChange={(e) => setYearEnd(e.target.value)} aria-label="Last day of the year" /></Field>
           <Button busy={closing} disabled={!yearEnd || form.dirty} onClick={() => void closeYear()}>Close the year</Button>
         </div>
         <p className="mt-2 text-sm text-zinc-600">Moves the year's profit to retained earnings and locks the books up to that day.</p>
-      </Card>
+      </Card>}
     </SectionShell>
   );
 }

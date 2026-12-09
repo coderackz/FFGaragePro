@@ -8,7 +8,7 @@ import type { Supplier } from "../lib/types";
 import { useApi } from "../lib/useApi";
 
 export function SuppliersPage() {
-  const { can } = useAuth();
+  const { can, canSee } = useAuth();
   const { data, loading, reload } = useApi<{ suppliers: Supplier[] }>("/api/suppliers");
   const [editing, setEditing] = useState<{ supplier: Supplier | null } | null>(null);
   const canEdit = can("purchases.manage");
@@ -23,7 +23,7 @@ export function SuppliersPage() {
           rows={data?.suppliers ?? []}
           rowKey={(s) => s.id}
           // Those who pay suppliers open the supplier's page (balance, bills, payments); others edit the details.
-          onRowClick={can("payables.manage") ? (s) => navigate(`/suppliers/${s.id}`) : canEdit ? (s) => setEditing({ supplier: s }) : undefined}
+          onRowClick={canSee("payables.view") ? (s) => navigate(`/suppliers/${s.id}`) : canEdit ? (s) => setEditing({ supplier: s }) : undefined}
           empty={!loading && <Empty icon={<Truck className="size-10" />} title="No suppliers yet" />}
           columns={[
             { header: "Name", cell: (s) => <span className="flex items-center gap-2 font-medium">{s.name}{s.isFleetfix && <Badge tone="brand">Fleet Fix</Badge>}</span> },

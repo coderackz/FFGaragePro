@@ -27,6 +27,7 @@ const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 
 export function PayrollRunPage() {
   const { id } = useParams();
   const { garage, settings, can } = useAuth();
+  const manage = can("payroll.manage");
   const { data, reload } = useApi<{ run: Run }>(`/api/payroll/runs/${id}`);
   const [busy, setBusy] = useState<string | null>(null);
   const [paying, setPaying] = useState<"wps" | "bonus" | null>(null);
@@ -64,17 +65,17 @@ export function PayrollRunPage() {
         subtitle={<span data-testid="run-status" className="inline-flex gap-1">{runStatus(r).map((s) => <Badge key={s} tone={s === "Draft" ? "brand" : "zinc"}>{s}</Badge>)}</span>}
         actions={draft ? (
           <>
-            <Button icon={<RefreshCw className="size-4" />} busy={busy === "refresh"} onClick={() => void run("refresh", () => post(`/api/payroll/runs/${r.id}/refresh`, {}), "Updated from the employees")}>Refresh from employees</Button>
+            {manage && <Button icon={<RefreshCw className="size-4" />} busy={busy === "refresh"} onClick={() => void run("refresh", () => post(`/api/payroll/runs/${r.id}/refresh`, {}), "Updated from the employees")}>Refresh from employees</Button>}
             {can("payroll.approve") && <Button variant="primary" icon={<CheckCircle2 className="size-4" />} busy={busy === "approve"} onClick={approve}>Approve</Button>}
           </>
         ) : (
           <>
             <Button icon={<Download className="size-4" />} busy={busy === "wps"} onClick={() => void wps()}>Download WPS file</Button>
-            {!r.wpsPaidOn && <Button onClick={() => setPaying("wps")}>Mark WPS paid</Button>}
+            {manage && !r.wpsPaidOn && <Button onClick={() => setPaying("wps")}>Mark WPS paid</Button>}
             {cashBonus && <Button icon={<Printer className="size-4" />} busy={busy === "voucher"} onClick={() => void voucher()}>Print bonus voucher</Button>}
-            {cashBonus && !r.bonusPaidOn && <Button onClick={() => setPaying("bonus")}>Mark bonus paid</Button>}
+            {manage && cashBonus && !r.bonusPaidOn && <Button onClick={() => setPaying("bonus")}>Mark bonus paid</Button>}
             <Button icon={<Printer className="size-4" />} busy={busy === "slips"} onClick={() => void slips()}>Print payslips</Button>
-            <Button onClick={() => setSending(true)}>Send payslips</Button>
+            {can("messages.send") && <Button onClick={() => setSending(true)}>Send payslips</Button>}
           </>
         )} />
       <Card padded={false}>
@@ -96,11 +97,11 @@ export function PayrollRunPage() {
                   <td className={num} data-testid="advance">{l.advanceRepaymentFils ? formatAED(l.advanceRepaymentFils) : ""}</td>
                   <td className={num} title={l.extrasNote ?? ""}>{l.extrasFils ? formatAED(l.extrasFils) : ""}</td>
                   <td className="px-2 py-1 text-right">
-                    {draft ? <BonusInput line={l} busy={busy === `bonus:${l.employeeId}`} onSave={(f) => editBonus(l, f)} />
+                    {draft && manage ? <BonusInput line={l} busy={busy === `bonus:${l.employeeId}`} onSave={(f) => editBonus(l, f)} />
                       : <span className="tabular">{l.bonusFils ? `${formatAED(l.bonusFils)}${l.bonusInWps ? "" : " cash"}` : ""}</span>}
                   </td>
                   <td className="px-4 py-2 text-right font-medium tabular">{formatAED(l.netFils + (l.bonusInWps ? l.bonusFils : 0))}</td>
-                  <td className="pr-3">{draft && <Button size="sm" variant="ghost" onClick={() => setEditing(l)}>Edit</Button>}</td>
+                  <td className="pr-3">{draft && manage && <Button size="sm" variant="ghost" onClick={() => setEditing(l)}>Edit</Button>}</td>
                 </tr>
               ))}
               <tr className="font-semibold">

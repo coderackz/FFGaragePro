@@ -2,6 +2,7 @@ import { Plus, Users } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Badge, Button, Card, Empty, PageHeader, Table } from "../../components/ui";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import { EmployeeForm } from "./EmployeeForm";
@@ -12,6 +13,7 @@ const day = (ymd: string) => formatDate(`${ymd}T00:00:00.000Z`);
 /** The staff: who they are, what they're paid, and documents about to expire. */
 export function EmployeesPage() {
   const navigate = useNavigate();
+  const manage = useAuth().can("payroll.manage");
   const [all, setAll] = useState(false);
   const { data, loading } = useApi<{ employees: Employee[] }>(`/api/employees${all ? "?includeLeft=1" : ""}`);
   const expiring = useApi<{ documents: Expiring[] }>("/api/payroll/expiring");
@@ -22,7 +24,7 @@ export function EmployeesPage() {
       <PageHeader title="Employees" subtitle="Staff, pay and documents"
         actions={<>
           <Button variant="ghost" onClick={() => setAll((v) => !v)}>{all ? "Current staff only" : "Show leavers too"}</Button>
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>New employee</Button>
+          {manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>New employee</Button>}
         </>} />
       <Card padded={false}>
         <Table rows={data?.employees ?? []} rowKey={(e) => e.id} onRowClick={(e) => navigate(`/employees/${e.id}`)}

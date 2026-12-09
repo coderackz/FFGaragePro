@@ -30,12 +30,15 @@ function BackupWarning() {
 }
 
 export function DashboardPage() {
-  const { user, canSee } = useAuth();
+  const { user, can, canSee } = useAuth();
   const navigate = useNavigate();
-  const estimates = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=estimate");
-  const jobs = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=jobcard");
-  const invoices = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=invoice");
-  const lowStock = useApi<{ parts: Part[] }>("/api/parts?lowStock=1&active=1");
+  // Only what the user's role opens is asked for (the server refuses the rest).
+  const seesJobs = canSee("jobs.view");
+  const seesInvoices = canSee("invoices.view");
+  const estimates = useApi<{ documents: DocumentSummary[] }>(seesJobs ? "/api/documents?type=estimate" : null);
+  const jobs = useApi<{ documents: DocumentSummary[] }>(seesJobs ? "/api/documents?type=jobcard" : null);
+  const invoices = useApi<{ documents: DocumentSummary[] }>(seesInvoices ? "/api/documents?type=invoice" : null);
+  const lowStock = useApi<{ parts: Part[] }>(canSee("inventory.view") ? "/api/parts?lowStock=1&active=1" : null);
   const lowCount = lowStock.data?.parts.length ?? 0;
 
   const stats = useMemo(() => {
@@ -63,22 +66,26 @@ export function DashboardPage() {
       <PageHeader
         title={`${greeting}, ${user?.name.split(" ")[0]}`}
         subtitle={formatDate(new Date().toISOString())}
-        actions={
+        actions={can("jobs.edit") && (
           <>
             <Button icon={<FileText className="size-4" />} onClick={() => navigate("/documents/new/estimate")}>New estimate</Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/documents/new/jobcard")}>New job card</Button>
           </>
-        }
+        )}
       />
       <BackupWarning />
-      <FailedMessagesCard />
-      <StatementsDueCard />
-      <div className="mb-5 grid grid-cols-4 gap-4">
-        <Stat to="/estimates" label="Estimates awaiting reply" value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />
-        <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />
-        <Stat to="/invoices" label="Unpaid invoices" value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />
-        <Stat to="/invoices" label="Outstanding" value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />
-      </div>
+      {/* Failed messages offer Try again; statements due are there to be sent. */}
+      {canSee("messages.send") && <FailedMessagesCard />}
+      {canSee("payments.view") && canSee("messages.send") && <StatementsDueCard />}
+      {(seesJobs || seesInvoices) && (
+        <div className="mb-5 grid grid-cols-4 gap-4">
+          {seesJobs && <Stat to="/estimates" label="Estimates awaiting reply" value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />}
+          {seesJobs && <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />}
+          {seesInvoices && <Stat to="/invoices" label="Unpaid invoices" value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />}
+          {/* Money totals are the Reports area's. */}
+          {seesInvoices && canSee("reports.view") && <Stat to="/invoices" label="Outstanding" value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />}
+        </div>
+      )}
       {lowCount > 0 && (
         <Link to="/parts?lowStock=1" data-testid="low-stock" className="mb-5 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 hover:bg-amber-100">
           <Package className="size-4" />
@@ -86,9 +93,9 @@ export function DashboardPage() {
           <span className="ml-auto font-medium">View</span>
         </Link>
       )}
-      {canSee("purchases.manage") && <RequestsWaiting />}
-      {canSee("payroll.manage") && <ExpiringDocuments />}
-      <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
+      {canSee("purchases.view") && <RequestsWaiting />}
+      {canSee("payroll.view") && <ExpiringDocuments />}
+      {seesJobs && <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
         <Table
           rows={stats.openJobs.slice(0, 12)}
           rowKey={(d) => d.id}
@@ -103,7 +110,7 @@ export function DashboardPage() {
             { header: "Value", cell: (d) => formatAED(d.grossFils), align: "right" },
           ]}
         />
-      </Card>
+      </Card>}
       <div className="mt-5 text-xs text-zinc-400"><Receipt className="mr-1 inline size-3" />All amounts in AED including VAT.</div>
     </>
   );

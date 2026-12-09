@@ -21,20 +21,20 @@ const blank: ContactInput = {
 };
 
 /** A customer's contacts: who gets approvals, invoices, "vehicle ready" and statements. */
-export function ContactsPanel({ customerId }: { customerId: string }) {
+export function ContactsPanel({ customerId, canEdit }: { customerId: string; canEdit: boolean }) {
   const { data, reload } = useApi<{ contacts: Contact[] }>(`/api/customers/${customerId}/contacts`);
   const [editing, setEditing] = useState<Contact | "new" | null>(null);
   return (
     <div>
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <p className="text-sm text-zinc-600">Who gets which messages. Without a ticked contact, a company's own phone and email are used.</p>
-        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEditing("new")}>Add contact</Button>
+        {canEdit && <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEditing("new")}>Add contact</Button>}
       </div>
       <div data-testid="contacts">
         <Table
           rows={data?.contacts ?? []}
           rowKey={(c) => c.id}
-          onRowClick={(c) => setEditing(c)}
+          onRowClick={canEdit ? (c) => setEditing(c) : undefined}
           empty={<Empty icon={<Users className="size-9" />} title="No contacts yet" />}
           columns={[
             { header: "Name", cell: (c) => <span className="font-medium">{c.name}</span> },

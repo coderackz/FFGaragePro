@@ -7,6 +7,7 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Sp
 import type { Account } from "../../books/types";
 import { toFils } from "../../books/types";
 import { post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import type { Supplier } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
@@ -20,13 +21,14 @@ export const billAccounts = (accounts: Account[]) =>
 /** Supplier bills for anything that isn't parts on a purchase order (rent, utilities, outside work, tools). */
 export function BillsPage() {
   const navigate = useNavigate();
+  const manage = useAuth().can("payables.manage");
   const { data, reload } = useApi<{ bills: Bill[] }>("/api/bills");
   const [open, setOpen] = useState(false);
   const [cancelling, setCancelling] = useState<Bill | null>(null);
   return (
     <>
       <PageHeader title="Bills" subtitle="Suppliers' bills for rent, utilities, outside work and other costs (parts bills come from Purchases)"
-        actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>New bill</Button>} />
+        actions={manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>New bill</Button>} />
       <Card padded={false}>
         {!data ? <Spinner /> : (
           <Table rows={data.bills} rowKey={(b) => b.id} onRowClick={(b) => navigate(`/suppliers/${b.supplierId}`)}
@@ -40,7 +42,7 @@ export function BillsPage() {
               {
                 header: "",
                 // Only a bill nothing is paid against can be cancelled (the books get the mirror entry).
-                cell: (b) => (b.status !== "cancelled" && b.owedFils === b.grossFils
+                cell: (b) => (manage && b.status !== "cancelled" && b.owedFils === b.grossFils
                   ? <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setCancelling(b); }}>Cancel bill</Button> : null),
               },
             ]} />

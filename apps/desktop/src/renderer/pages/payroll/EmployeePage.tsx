@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { Badge, Button, Card, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import { get, post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import type { MoneyAccount } from "../../payables/types";
@@ -17,6 +18,7 @@ const KIND = { annual: "Annual", sick: "Sick", unpaid: "Unpaid" } as const;
 /** One employee: pay, WPS details, documents and their expiry, leave and advances. */
 export function EmployeePage() {
   const { id } = useParams();
+  const manage = useAuth().can("payroll.manage");
   const navigate = useNavigate();
   const { data, reload } = useApi<{ employee: EmployeeFull }>(`/api/employees/${id}`);
   const [editing, setEditing] = useState(false);
@@ -45,8 +47,8 @@ export function EmployeePage() {
       <PageHeader back={<Link to="/employees" className="mb-1 inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"><ArrowLeft className="size-3.5" /> Employees</Link>}
         title={e.name} subtitle={`${e.job}${e.nationality ? ` · ${e.nationality}` : ""} · joined ${day(e.joinDate)}${e.leftDate ? ` · left ${day(e.leftDate)}` : ""}`}
         actions={<>
-          {e.leftDate && <Button onClick={() => void settlement()}>Final settlement</Button>}
-          <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>
+          {manage && e.leftDate && <Button onClick={() => void settlement()}>Final settlement</Button>}
+          {manage && <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>}
         </>} />
       <div className="grid grid-cols-3 gap-5 max-lg:grid-cols-1">
         <Card title="Pay">
@@ -77,21 +79,21 @@ export function EmployeePage() {
         </Card>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-5 max-lg:grid-cols-1">
-        <Card title="Leave" padded={false} actions={<Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setLeave(true)}>Add leave</Button>}>
+        <Card title="Leave" padded={false} actions={manage && <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setLeave(true)}>Add leave</Button>}>
           <Table rows={e.leave} rowKey={(l) => l.id} empty={<div className="px-4 py-3 text-sm text-zinc-600">No leave recorded</div>}
             columns={[
               { header: "Kind", cell: (l) => <Badge tone={l.kind === "unpaid" ? "red" : "zinc"}>{KIND[l.kind]}</Badge> },
               { header: "From", cell: (l) => day(l.from) }, { header: "To", cell: (l) => day(l.to) }, { header: "Note", cell: (l) => l.note ?? "" },
-              { header: "", cell: (l) => <Button size="sm" variant="ghost" onClick={() => void cancel(`leave/${l.id}`, `Cancel this ${KIND[l.kind].toLowerCase()} leave (${day(l.from)} – ${day(l.to)})?`)}>Cancel</Button> },
+              { header: "", cell: (l) => (manage ? <Button size="sm" variant="ghost" onClick={() => void cancel(`leave/${l.id}`, `Cancel this ${KIND[l.kind].toLowerCase()} leave (${day(l.from)} – ${day(l.to)})?`)}>Cancel</Button> : null) },
             ]} />
         </Card>
-        <Card title="Advances" padded={false} actions={<Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdvance(true)}>Pay an advance</Button>}>
+        <Card title="Advances" padded={false} actions={manage && <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdvance(true)}>Pay an advance</Button>}>
           <Table rows={e.advances} rowKey={(a) => a.id} empty={<div className="px-4 py-3 text-sm text-zinc-600">No advances</div>}
             columns={[
               { header: "Paid", cell: (a) => day(a.paidOn) }, { header: "Amount", cell: (a) => formatAED(a.amountFils), align: "right" },
               { header: "Monthly", cell: (a) => formatAED(a.instalmentFils), align: "right" },
               { header: "Owed", cell: (a) => (a.cancelled ? <Badge>Cancelled</Badge> : formatAED(a.owedFils)), align: "right" },
-              { header: "", cell: (a) => (!a.cancelled && a.repaidFils === 0
+              { header: "", cell: (a) => (manage && !a.cancelled && a.repaidFils === 0
                 ? <Button size="sm" variant="ghost" onClick={() => void cancel(`advances/${a.id}`, `Cancel the advance of ${formatAED(a.amountFils)}? Its payment is reversed (the money came back).`)}>Cancel</Button> : null) },
             ]} />
         </Card>

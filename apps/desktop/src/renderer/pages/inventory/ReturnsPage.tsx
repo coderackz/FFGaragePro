@@ -53,12 +53,13 @@ const run = async (fn: () => Promise<void>, done: string, setBusy: (b: boolean) 
 };
 
 function Returns() {
+  const manage = useAuth().can("purchases.manage");
   const { data, reload } = useApi<{ supplierReturns: DebitNote[] }>("/api/supplier-returns");
   const [creating, setCreating] = useState(false);
   if (!data) return <Spinner />;
   return (
     <>
-      <div className="mb-3 flex justify-end"><Button variant="primary" icon={<Undo2 className="size-4" />} onClick={() => setCreating(true)}>Return parts</Button></div>
+      {manage && <div className="mb-3 flex justify-end"><Button variant="primary" icon={<Undo2 className="size-4" />} onClick={() => setCreating(true)}>Return parts</Button></div>}
       <Card padded={false}>
         <Table rows={data.supplierReturns} rowKey={(r) => r.id} empty={<Empty title="Nothing returned yet">A return takes parts off the shelf and lowers what you owe the supplier.</Empty>} columns={[
           { header: "Number", cell: (r) => <span className="font-mono">{r.number}</span> },
@@ -154,6 +155,7 @@ function ReturnDialog({ open, kind, onClose, onDone, preset }: {
 }
 
 function Cores() {
+  const manage = useAuth().can("purchases.manage");
   const { data, reload } = useApi<{ cores: CoreOwed[] }>("/api/cores");
   const [returning, setReturning] = useState<CoreOwed | null>(null);
   const [writing, setWriting] = useState<CoreOwed | null>(null);
@@ -166,12 +168,12 @@ function Cores() {
           { header: "Part", cell: (c) => <Link className="hover:underline" to={`/parts/${c.partId}`}><span className="font-mono">{c.partNo}</span> {c.name}</Link> },
           { header: "Cores owed", align: "right", cell: (c) => c.qty },
           { header: "Deposits", align: "right", cell: (c) => formatAED(c.valueFils) },
-          { header: "", cell: (c) => (
+          { header: "", cell: (c) => (manage ? (
             <span className="flex justify-end gap-2">
               <Button size="sm" onClick={() => setReturning(c)}>Return cores</Button>
               <Button size="sm" variant="ghost" onClick={() => setWriting(c)}>Write off</Button>
             </span>
-          ) },
+          ) : null) },
         ]} />
       </Card>
       {returning && (
@@ -205,6 +207,7 @@ function WriteOffDialog({ core, onClose, onDone }: { core: CoreOwed | null; onCl
 }
 
 function Claims() {
+  const manage = useAuth().can("purchases.manage");
   const [status, setStatus] = useState("open");
   const { data, reload } = useApi<{ warrantyClaims: Claim[] }>(`/api/warranty-claims${status ? `?status=${status}` : ""}`);
   const [creating, setCreating] = useState(false);
@@ -216,7 +219,7 @@ function Claims() {
           <option value="open">Open</option>
           <option value="">All</option>
         </Select></span>
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New claim</Button>
+        {manage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New claim</Button>}
       </div>
       {!data ? <Spinner /> : (
         <Card padded={false}>
@@ -230,7 +233,7 @@ function Claims() {
               <span><Badge tone={STATUS_TONE[c.status]}>{c.status[0]!.toUpperCase() + c.status.slice(1)}</Badge>
                 {c.debitNote && <span className="ml-1 text-xs text-zinc-500">{c.debitNote.number} · {formatAED(c.debitNote.grossFils)}</span>}</span>
             ) },
-            { header: "", cell: (c) => (c.status === "open" ? <Button size="sm" onClick={() => setResolving(c)}>Close claim</Button> : null) },
+            { header: "", cell: (c) => (manage && c.status === "open" ? <Button size="sm" onClick={() => setResolving(c)}>Close claim</Button> : null) },
           ]} />
         </Card>
       )}
@@ -298,7 +301,6 @@ function ClaimDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
 }
 
 function ResolveDialog({ claim, onClose, onDone }: { claim: Claim | null; onClose: () => void; onDone: () => void }) {
-  const { can } = useAuth();
   const [outcome, setOutcome] = useState<"replaced" | "credited" | "rejected">("replaced");
   const [codes, setCodes] = useState("");
   const [credit, setCredit] = useState(0);
@@ -319,7 +321,7 @@ function ResolveDialog({ claim, onClose, onDone }: { claim: Claim | null; onClos
         <Field label="Outcome">
           <Select value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)} aria-label="Outcome">
             <option value="replaced">Replaced by the supplier</option>
-            {can("payables.manage") && <option value="credited">Credited by the supplier</option>}
+            <option value="credited">Credited by the supplier</option>
             <option value="rejected">Rejected</option>
           </Select>
         </Field>

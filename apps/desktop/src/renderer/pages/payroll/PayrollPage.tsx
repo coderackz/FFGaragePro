@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Badge, Button, Card, Empty, Field, Input, PageHeader, Table } from "../../components/ui";
 import { post } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 
@@ -23,6 +24,7 @@ const lastMonth = () => {
 /** Payroll runs, month by month; start the next one. */
 export function PayrollPage() {
   const navigate = useNavigate();
+  const manage = useAuth().can("payroll.manage");
   const { data, loading } = useApi<{ runs: RunSummary[] }>("/api/payroll/runs");
   const [month, setMonth] = useState(lastMonth());
   const [busy, setBusy] = useState(false);
@@ -36,13 +38,13 @@ export function PayrollPage() {
   return (
     <>
       <PageHeader title="Payroll" subtitle="Salaries by WPS, the cash bonus, payslips" />
-      <Card className="mb-5">
+      {manage && <Card className="mb-5">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Month"><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month" /></Field>
           <Button variant="primary" icon={<Banknote className="size-4" />} busy={busy} disabled={!month} onClick={() => void start()}>Run payroll</Button>
           <span className="text-sm text-zinc-600">The accountant prepares the month; the owner approves it.</span>
         </div>
-      </Card>
+      </Card>}
       <Card padded={false}>
         <Table rows={data?.runs ?? []} rowKey={(r) => r.id} onRowClick={(r) => navigate(`/payroll/${r.id}`)}
           empty={!loading && <Empty icon={<Banknote className="size-10" />} title="No payroll yet" />}

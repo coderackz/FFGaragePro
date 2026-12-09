@@ -1,14 +1,20 @@
 import type { Action, AddressParts, DocType, LineCondition, LineKind } from "@ffgp/shared";
 export type { Contact } from "@ffgp/shared";
 
-/** A user. `/api/me` also gives the signed-in user's role name (null when the role is missing) and permissions. */
+/** The signed-in user, as `/api/me` gives them. */
 export interface User {
   id: string; name: string; username: string;
   /** The role id. */
   role: string;
-  roleName?: string | null; owner?: boolean; permissions?: Action[]; maxDiscountPct?: number;
-  active?: boolean; createdAt?: string;
+  /** The role's name; null when the role was removed (deleted on another PC). */
+  roleName: string | null;
+  owner: boolean;
+  /** What the role allows. */
+  permissions: Action[];
+  maxDiscountPct: number;
 }
+/** A user as Settings → Users & roles lists them (`/api/users`). */
+export interface UserRow { id: string; name: string; username: string; role: string; active: boolean; createdAt: string }
 /** A PC's backup folder and newest backup (filled by the main process). */
 export interface BackupStatus { folder: string; folderOk: boolean; last: string | null; keepDays: number }
 

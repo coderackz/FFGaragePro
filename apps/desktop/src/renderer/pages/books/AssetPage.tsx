@@ -17,18 +17,18 @@ const monthName = (m: string) => new Intl.DateTimeFormat("en-GB", { month: "shor
 /** One asset: details, its depreciation month by month, and selling or writing it off. */
 export function AssetPage() {
   const { id } = useParams();
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const { data, reload } = useApi<{ asset: AssetFull }>(`/api/assets/${id}`);
   const [editing, setEditing] = useState(false);
   const [selling, setSelling] = useState(false);
   if (!data) return <Spinner />;
   const a = data.asset;
-  const can = canSee("books.post") && !a.disposedOn;
+  const changeable = can("books.post") && !a.disposedOn;
   return (
     <>
       <PageHeader back={<Link to="/books/assets" className="mb-1 inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"><ArrowLeft className="size-3.5" /> Fixed assets</Link>}
         title={a.name} subtitle={`${ASSET_CATEGORY_LABELS[a.category]} · in use from ${day(a.inUseFrom)} · ${a.lifeMonths} months${a.serial ? ` · ${a.serial}` : ""}`}
-        actions={can && <>
+        actions={changeable && <>
           <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>
           <Button onClick={() => setSelling(true)}>Sell or write off</Button>
         </>} />

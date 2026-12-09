@@ -21,6 +21,7 @@ const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 
 export function SettlementPage() {
   const { id } = useParams();
   const { garage, settings, can } = useAuth();
+  const manage = can("payroll.manage");
   const { data, reload } = useApi<{ settlement: Settlement }>(`/api/employees/${id}/settlement`);
   const [changing, setChanging] = useState<Item | null>(null);
   const [paying, setPaying] = useState(false);
@@ -49,7 +50,7 @@ export function SettlementPage() {
         actions={<>
           <Button icon={<Printer className="size-4" />} onClick={() => void print()}>Print letter</Button>
           {draft && can("payroll.approve") && <Button variant="primary" icon={<CheckCircle2 className="size-4" />} busy={busy} onClick={() => void approve()}>Approve</Button>}
-          {!draft && !s.paidOn && <Button onClick={() => setPaying(true)}>Mark paid</Button>}
+          {manage && !draft && !s.paidOn && <Button onClick={() => setPaying(true)}>Mark paid</Button>}
         </>} />
       <Card padded={false}>
         <table className="w-full text-sm">
@@ -62,7 +63,7 @@ export function SettlementPage() {
                   {i.reason && <div className="text-xs text-amber-700">Changed from {formatAED(i.proposedFils)}: {i.reason}</div>}
                 </td>
                 <td className="px-4 py-3 text-right font-medium tabular">{formatAED(i.amountFils)}</td>
-                <td className="w-24 pr-4 text-right">{draft && <Button size="sm" variant="ghost" onClick={() => setChanging(i)}>Change</Button>}</td>
+                <td className="w-24 pr-4 text-right">{draft && manage && <Button size="sm" variant="ghost" onClick={() => setChanging(i)}>Change</Button>}</td>
               </tr>
             ))}
             <tr className="font-semibold"><td className="px-4 py-3">{s.totalFils < 0 ? "Owed by the employee" : "Total due"}</td><td className="px-4 py-3 text-right tabular" data-testid="settlement-total">{formatAED(Math.abs(s.totalFils))}</td><td /></tr>

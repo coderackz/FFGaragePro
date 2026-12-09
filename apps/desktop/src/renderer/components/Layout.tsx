@@ -19,9 +19,9 @@ export function Layout({ children }: { children: ReactNode }) {
 
 function Frame({ children }: { children: ReactNode }) {
   const { confirmLeave } = useUnsaved();
-  const { user, garage, settings, canSee: can, signOut, licence } = useAuth();
+  const { user, garage, settings, canSee: can, roleless, signOut, licence } = useAuth();
   // Headings, then their items: the same flat list the menu has always drawn.
-  const nav = navGroups(can).flatMap((g) => [...(g.section ? [{ section: g.section }] : []), ...g.items]);
+  const nav = navGroups(can, roleless).flatMap((g) => [...(g.section ? [{ section: g.section }] : []), ...g.items]);
 
   return (
     <div className="flex h-full">

@@ -30,6 +30,7 @@ import { DocumentDates } from "../components/document/DocumentDates";
 import { useOwnerApproval } from "../components/OwnerApproval";
 import { printDocument } from "../print/print";
 import { MessageLog } from "../components/MessageLog";
+import { NoAccessPage } from "./NoAccessPage";
 import { afterAction, askToSend, documentRequest, receiptRequest } from "../messages/triggers";
 import type { MessageEvent } from "@ffgp/shared";
 import type { Message, Receipt } from "../lib/types";
@@ -88,7 +89,7 @@ function DocumentScreen() {
   const params = useParams();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const { garage, settings, can, readOnly } = useAuth();
+  const { garage, settings, can, canSee } = useAuth();
   const isNew = !params.id;
   const docQuery = useApi<{ document: DocumentFull }>(isNew ? null : `/api/documents/${params.id}`);
   const doc = docQuery.data?.document ?? null;
@@ -158,7 +159,7 @@ function DocumentScreen() {
     const first = doc.id !== loadedId.current;
     loadedId.current = doc.id;
     if (first) driverPhoneBefore.current = doc.driverPhone ?? "";
-    const local = first && doc.editable && !readOnly ? readLocalDraft<LocalCopy>(keyFor(doc.id)) : null;
+    const local = first && doc.editable && can(docAction(doc.type, "edit")) ? readLocalDraft<LocalCopy>(keyFor(doc.id)) : null;
     if (local && local.draft.base === doc.updatedAt) {
       setDraft(local.draft.draft);
       markDirty(true);
@@ -178,7 +179,7 @@ function DocumentScreen() {
   }, [doc]);
   // A new document: this PC's unsaved one of this type, if any.
   useEffect(() => {
-    if (!isNew || readOnly) return;
+    if (!isNew || !can(docAction(type, "edit"))) return;
     const local = readLocalDraft<LocalCopy>(keyFor(null));
     if (local) {
       setDraft(local.draft.draft);
@@ -209,7 +210,8 @@ function DocumentScreen() {
     if (v && !draftRef.current.vehicleId) update({ vehicleId: v.id, odometer: draftRef.current.odometer ?? v.odometer });
   }, [customerDetail.data]);
 
-  const editable = !readOnly && (isNew || (doc?.editable ?? false));
+  // The user's role may change this kind of document, now (a read-only garage changes nothing).
+  const editable = can(docAction(type, "edit")) && (isNew || (doc?.editable ?? false));
   const vatRate = garage?.vatRateBp ?? 500;
   // A saved document keeps the VAT choice it was created with; a new one follows Settings → Tax.
   const includeVat = doc ? doc.pricesIncludeVat : (settings?.tax.pricesIncludeVat ?? false);
@@ -614,10 +616,12 @@ function DocumentScreen() {
     await printDocument(document, garage, settings ?? DEFAULT_SETTINGS, mode);
   });
 
+  if (!isNew && docQuery.status === 403) return <NoAccessPage />;
   if (!isNew && docQuery.error) return <Empty title="Document not found">{docQuery.error}</Empty>;
   if (!isNew && !doc) return <Spinner />;
   if (!DOC_LABELS[type]) return <Empty title="Unknown document type" />;
   if (isNew && type === "credit_note") return <Empty title="Credit notes are made from an invoice">Open the issued invoice and choose “Credit note”.</Empty>;
+  if (isNew && !canSee(docAction(type, "edit"))) return <NoAccessPage />;
 
   const next = CONVERTS_TO[type];
   const isInvoice = type === "invoice";
@@ -655,12 +659,12 @@ function DocumentScreen() {
               <>
                 <Button icon={<Printer className="size-4" />} busy={busy === "print"} onClick={() => onPrint("print")}>Print</Button>
                 <Button icon={<FileDown className="size-4" />} busy={busy === "pdf"} onClick={() => onPrint("pdf")}>PDF</Button>
-                {type !== "credit_note" && !(isInvoice && doc.status === "draft") && (
+                {type !== "credit_note" && !(isInvoice && doc.status === "draft") && can("messages.send") && (
                   <Button icon={<Send className="size-4" />} busy={busy === "send"} onClick={onSend}>Send</Button>
                 )}
               </>
             )}
-            {doc && MANUAL[type].includes(doc.status) && (
+            {doc && MANUAL[type].includes(doc.status) && can(docAction(type, "edit")) && (
               <Select value={doc.status} onChange={(e) => onStatus(e.target.value)} className="w-40" disabled={busy !== null} aria-label="Status">
                 {MANUAL[type].map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
               </Select>
@@ -695,7 +699,7 @@ function DocumentScreen() {
             {doc && type === "estimate" && doc.status !== "draft" && can(docAction(type, "edit")) && (doc.status !== "converted" || doc.derived) && (
               <Button icon={<FilePen className="size-4" />} busy={busy === "revise"} onClick={onRevise}>Re-estimate</Button>
             )}
-            {doc && next && doc.status !== "converted" && !doc.forJob && !(type === "estimate" && doc.derived) && (
+            {doc && next && doc.status !== "converted" && !doc.forJob && !(type === "estimate" && doc.derived) && can(docAction(next, "edit")) && (
               <Button variant="primary" icon={<ArrowRight className="size-4" />} busy={busy === "convert"} onClick={onConvert}>
                 {next === "jobcard" ? "Convert to job card" : "Create invoice"}
               </Button>

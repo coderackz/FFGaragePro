@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { post } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { formatDate } from "../lib/format";
 import type { BuyerList } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -13,6 +14,7 @@ import { Badge, Button, Card, Table } from "./ui";
  */
 export function PartsRequests() {
   const navigate = useNavigate();
+  const manage = useAuth().can("purchases.manage");
   const { data, reload } = useApi<BuyerList>("/api/parts-requests");
   const [busy, setBusy] = useState<string | null>(null);
   const requests = data?.requests ?? [];
@@ -43,7 +45,7 @@ export function PartsRequests() {
                 { header: "Job card", cell: (l) => <span className="font-mono text-[13px]">{l.jobDocumentNumber ?? "—"}</span> },
                 { header: "On", cell: (l) => <Link className="font-mono text-[13px] text-brand-700 hover:underline" to={`/purchase-orders/${l.purchaseOrderId}`}>{l.purchaseOrderNumber}</Link> },
                 { header: "Vendor", cell: (l) => l.supplierName },
-                { header: "", align: "right", cell: (l) => <Button size="sm" busy={busy === l.poLineId} onClick={() => void requestAgain(l.purchaseOrderId, l.poLineId)}>Request again</Button> },
+                { header: "", align: "right", cell: (l) => (manage ? <Button size="sm" busy={busy === l.poLineId} onClick={() => void requestAgain(l.purchaseOrderId, l.poLineId)}>Request again</Button> : null) },
               ]} />
           </Card>
         </div>
