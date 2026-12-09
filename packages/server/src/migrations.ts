@@ -1041,7 +1041,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1199,7 +1201,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1411,7 +1415,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1838,7 +1844,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);

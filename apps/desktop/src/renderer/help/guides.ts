@@ -157,7 +157,7 @@ Settings → Payroll: your MOHRE establishment ID, the employer's bank routing c
 
 ## Each month
 - Payroll → Run payroll for the month. The app proposes each person's pay: part months, unpaid leave and advance instalments.
-- Type cash bonuses and extras, then the owner approves. Approval posts the salaries and the gratuity put aside.
+- Type cash bonuses and extras, then someone allowed to approve payroll approves. Approval posts the salaries and the gratuity put aside.
 - Download the WPS file for your bank, mark WPS paid, print the bonus voucher and payslips, or send payslips by email or WhatsApp.
 
 ## Leavers
@@ -179,7 +179,7 @@ Enter the last day on the employee, then Final settlement: salary to the last da
 ## Roles
 - A role decides what a person can open: for each area (customers, invoices, parts, books and so on) choose No access, View or Edit.
 - Tick the extra rights a role needs, such as Issue invoices or See costs & margins. Ticking a right gives the role at least View on the area it belongs to.
-- Maximum discount is the biggest discount the role can give without asking the Owner.
+- Maximum discount is the biggest discount the role can give without someone else's approval. Anyone whose own limit covers a bigger discount can approve it.
 - New role starts from nothing; Copy starts from an existing role.
 - The Owner role always has everything and can't be changed. Only the Owner sees Users & roles.
 - A role can't be deleted while people have it: give them another role first.`,

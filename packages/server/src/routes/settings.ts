@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { garageEmirate, recomposeAddress, resolveAddress, saveAddress, sentAddress } from "../address";
-import { can, garageSchema, SETTINGS_SECTIONS, type SettingsSection } from "@ffgp/shared";
+import { can, garageSchema, SETTINGS_SECTIONS, settingsSchemas, type SettingsSection } from "@ffgp/shared";
 import { z } from "zod";
 import { audit } from "../audit";
 import { requireAction, sessionUser } from "../auth";
 import { now, type Db } from "../db";
-import { notFound } from "../errors";
+import { forbidden, notFound } from "../errors";
 import { diff, emailReady, getSecret, getSettings, nextNumbers, saveSection, setSecret } from "../settings";
 import { garage, garageOut } from "./setup";
 
@@ -66,6 +66,18 @@ export function settingsRoutes(app: FastifyInstance, db: Db): void {
     requireAction(user, "settings.manage");
     const section = req.params.section as SettingsSection;
     if (!SETTINGS_SECTIONS.includes(section)) throw notFound("Unknown settings section");
+    if (section === "books") {
+      // The screen sends the whole section: only a value that actually changes needs its special right.
+      const next = settingsSchemas.books.safeParse(req.body ?? {});
+      if (next.success) {
+        const cur = getSettings(db).books;
+        const accounts = (m: Record<string, string>) => JSON.stringify(Object.entries(m).sort());
+        if (next.data.lockDate !== cur.lockDate && !can(user, "books.lock")) throw forbidden("Your role can't change the books lock date");
+        if ((next.data.startDate !== cur.startDate || accounts(next.data.methodAccounts) !== accounts(cur.methodAccounts)) && !can(user, "books.post")) {
+          throw forbidden("Your role can't change when the books start or where payments are banked");
+        }
+      }
+    }
     return db.tx(() => {
       const settings = saveSection(db, user.id, section, req.body ?? {});
       if (section === "garage") recomposeAddress(db, "garage", 1);

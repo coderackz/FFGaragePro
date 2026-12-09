@@ -1,8 +1,9 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { installAccess, ROUTE_ACCESS } from "../src/access";
-import { addUser, call, createPart, makeApp, setUp, tempDir, type App } from "./helpers";
+import { addUser, call, createPart, EMPLOYEE, makeApp, setUp, tempDir, type App } from "./helpers";
 import { Db } from "../src/db";
+import { queueMessage } from "../src/messages/outbox";
 
 /** An Owner-made role, straight into the table (the roles API comes later). */
 function addRole(app: App, id: string, name: string, permissions: object) {
@@ -113,6 +114,26 @@ describe("every route has an access rule", () => {
     expect(costKeysIn(all.body, COSTS.po)).toEqual([]);
     expect(costKeysIn((await call(app, "GET", `/api/parts/${part.id}`, buyer)).body, COSTS.part)).toEqual([]);
     expect(costKeysIn((await call(app, "GET", "/api/parts", buyer)).body, COSTS.part)).toEqual([]);
+
+    // Returns, cores and warranty claims carry cost prices too.
+    const core = (await call(app, "POST", "/api/parts", owner, { partNo: "ALT-1", name: "Alternator", stocked: true, sellPriceFils: 9000, coreFils: 1500 })).body.part;
+    const po2 = (await call(app, "POST", "/api/purchase-orders", owner, { supplierId: supplier.id, lines: [{ partId: core.id, description: "Alternator", qty: 2, unitCostFils: 4000 }] })).body.purchaseOrder;
+    await call(app, "PATCH", `/api/purchase-orders/${po2.id}`, owner, { status: "sent" });
+    expect((await call(app, "POST", `/api/purchase-orders/${po2.id}/receive`, owner, { supplierInvoiceNo: "S-2", lines: [{ poLineId: po2.lines[0].id, qty: 2, unitCostFils: 4000, coreFils: 1500 }] })).status).toBe(200);
+    const ret = await call(app, "POST", "/api/supplier-returns", owner, { supplierId: supplier.id, kind: "return", reason: "Wrong one", lines: [{ partId: core.id, qty: 1, unitCreditFils: 4000 }] });
+    expect(ret.status).toBe(200);
+    const claim = await call(app, "POST", "/api/warranty-claims", owner, { supplierId: supplier.id, partId: core.id, reason: "Noisy" });
+    expect(claim.status).toBe(200);
+    expect((await call(app, "POST", `/api/warranty-claims/${claim.body.warrantyClaim.id}/resolve`, owner, { outcome: "credited", creditFils: 1000 })).status).toBe(200);
+    const MONEY = ["netFils", "vatFils", "grossFils", "unitCostFils", "unitCreditFils", "valueFils", "depositFils"];
+    const urls = ["/api/supplier-returns", `/api/supplier-returns/${ret.body.supplierReturn.id}`, "/api/cores", "/api/warranty-claims", `/api/warranty-claims/${claim.body.warrantyClaim.id}`];
+    for (const url of urls) {
+      const seen = costKeysIn((await call(app, "GET", url, owner)).body, MONEY);
+      expect([url, seen.length > 0]).toEqual([url, true]);
+      const res = await call(app, "GET", url, buyer);
+      expect([url, res.status]).toEqual([url, 200]);
+      expect([url, costKeysIn(res.body, MONEY)]).toEqual([url, []]);
+    }
   });
 
   it("View reaches the lists, not the writes", async () => {
@@ -154,6 +175,78 @@ describe("every route has an access rule", () => {
     expect((await call(app, "POST", `/api/warranty-claims/${claimed.body.warrantyClaim.id}/resolve`, bills, { outcome: "rejected" })).status).toBe(403);
     expect((await call(app, "POST", "/api/cores/write-offs", bills, {})).status).toBe(403);
     for (const url of ["/api/supplier-returns", "/api/cores", "/api/warranty-claims"]) expect((await call(app, "GET", url, bills)).status).toBe(403);
+  });
+
+  it("Settings Edit alone can't move the books lock date or banking; unchanged values pass", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    const admin = await addUser(app, owner, "admin");
+    const current = (await call(app, "GET", "/api/settings", owner)).body.settings.books;
+    // The screen sends the whole section: nothing changed, so it's accepted.
+    expect((await call(app, "PUT", "/api/settings/books", admin, current)).status).toBe(200);
+    const lock = await call(app, "PUT", "/api/settings/books", admin, { ...current, lockDate: "2026-01-31" });
+    expect(lock.status).toBe(403);
+    expect(lock.body.error).toMatch(/lock date/);
+    expect((await call(app, "PUT", "/api/settings/books", admin, { ...current, startDate: "2026-01-01" })).status).toBe(403);
+    expect((await call(app, "PUT", "/api/settings/books", admin, { ...current, methodAccounts: { ...current.methodAccounts, cash: "other" } })).status).toBe(403);
+    expect((await call(app, "GET", "/api/settings", owner)).body.settings.books.lockDate).toBe(current.lockDate);
+    // The Owner can.
+    expect((await call(app, "PUT", "/api/settings/books", owner, { ...current, lockDate: "2026-01-31" })).status).toBe(200);
+    // A role with the lock right can move the lock but not the start date.
+    addRole(app, "locker", "Locker", { areas: { settings: "edit", books: "view" }, rights: ["books.lock"] });
+    const locker = await addUser(app, owner, "locker", "locker");
+    const now = (await call(app, "GET", "/api/settings", owner)).body.settings.books;
+    expect((await call(app, "PUT", "/api/settings/books", locker, { ...now, lockDate: "2026-02-28" })).status).toBe(200);
+    expect((await call(app, "PUT", "/api/settings/books", locker, { ...now, lockDate: "2026-02-28", startDate: "2026-01-01" })).status).toBe(403);
+  });
+
+  it("the message log shows each role only its own area's messages", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    const customer = (await call(app, "POST", "/api/customers", owner, { name: "Ahmed Khan", phone: "050 111 2222" })).body.customer;
+    const supplier = (await call(app, "POST", "/api/suppliers", owner, { name: "Parts LLC" })).body.supplier;
+    const emp = (await call(app, "POST", "/api/employees", owner, { ...EMPLOYEE, email: "ravi@example.com" })).body.employee;
+    const base = { channel: "email", contactId: null, documentId: null, receiptId: null, attachment: null, body: "Hello" } as const;
+    const cust = queueMessage(app.db, { ...base, event: "statement", customerId: customer.id, employeeId: null, recipient: "a@example.com", subject: "Statement", dedupeKey: "c" }, null);
+    const slip = queueMessage(app.db, { ...base, event: "payslip", customerId: null, employeeId: emp.id, recipient: "ravi@example.com", subject: "Payslip", dedupeKey: "p" }, null);
+    const vendor = queueMessage(app.db, { ...base, event: "purchase_order", customerId: null, employeeId: null, supplierId: supplier.id, recipient: "v@example.com", subject: "PO", dedupeKey: "v" }, null);
+    const ids = async (token: string) => (await call(app, "GET", "/api/messages", token)).body.messages.map((m: { id: string }) => m.id).sort();
+    const all = [cust.id, slip.id, vendor.id].sort();
+
+    // Owner, Accountant and Advisor see what they saw before.
+    expect(await ids(owner)).toEqual(all);
+    expect(await ids(await addUser(app, owner, "accountant"))).toEqual(all);
+    expect(await ids(await addUser(app, owner, "advisor"))).toEqual([cust.id]);
+
+    // HR sees payslips only; purchases sees vendors only (a role with no customer-facing area).
+    const hr = await addUser(app, owner, "hr_manager");
+    expect(await ids(hr)).toEqual([slip.id]);
+    expect((await call(app, "GET", `/api/messages/${slip.id}`, hr)).status).toBe(200);
+    expect((await call(app, "GET", `/api/messages/${cust.id}`, hr)).status).toBe(404);
+    expect((await call(app, "GET", `/api/messages/${vendor.id}`, hr)).status).toBe(404);
+    addRole(app, "buyer_only", "Buyer only", { areas: { purchases: "view", inventory: "view" }, rights: [] });
+    const buyer = await addUser(app, owner, "buyer_only", "buyeronly");
+    expect(await ids(buyer)).toEqual([vendor.id]);
+    expect((await call(app, "GET", `/api/messages/${vendor.id}`, buyer)).status).toBe(200);
+    expect((await call(app, "GET", `/api/messages/${cust.id}`, buyer)).status).toBe(404);
+    expect((await call(app, "GET", `/api/messages/${slip.id}`, buyer)).status).toBe(404);
+    // The starter Purchase Manager sees vendors, and not payslips.
+    const pm = await addUser(app, owner, "purchase_manager");
+    expect(await ids(pm)).toContain(vendor.id);
+    expect(await ids(pm)).not.toContain(slip.id);
+  });
+
+  it("money accounts show balances only to roles that see bills or the books", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    const hr = await addUser(app, owner, "hr_manager");
+    const accountant = await addUser(app, owner, "accountant");
+    const hrList = await call(app, "GET", "/api/money-accounts", hr);
+    expect(hrList.status).toBe(200);
+    expect(hrList.body.accounts.length).toBeGreaterThan(0);
+    expect(hrList.body.accounts[0]).toMatchObject({ id: expect.any(String), name: expect.any(String) });
+    expect(hrList.body.accounts.some((a: object) => "balanceFils" in a)).toBe(false);
+    expect((await call(app, "GET", "/api/money-accounts", accountant)).body.accounts.every((a: object) => "balanceFils" in a)).toBe(true);
   });
 
   it("GET /api/settings leaves payroll out for roles without HR or Settings", async () => {

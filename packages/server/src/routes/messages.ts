@@ -17,16 +17,18 @@ const testInput = z.object({ to: z.string().trim().regex(/^[^\s@]+@[^\s@]+\.[^\s
 
 /** Messages: queue an email or log a WhatsApp message, the log, retry, test email, and statements to send. */
 export function messageRoutes(app: FastifyInstance, db: Db, onQueued: () => void = () => {}): void {
-  // Payslips carry salaries: only people who run payroll see or send them.
+  // What each caller may see in the log: payslips and employee messages carry salaries (payroll); vendor messages
+  // are for people who see purchases; customer and document messages for people in a customer-facing area.
   type Subject = { perms: ReadonlySet<Action> };
-  const seesPayslips = (user: Subject) => can(user, "payroll.manage");
-  // Messages to vendors: only people who buy.
-  const seesVendors = (user: Subject) => can(user, "purchases.manage");
-  const hidden = (user: Subject, m: { event: string; purchaseOrderId: string | null; supplierId: string | null }) =>
-    (m.event === "payslip" && !seesPayslips(user)) || ((m.purchaseOrderId || m.supplierId) && !seesVendors(user));
+  const sees = (user: Subject) => ({
+    payslips: can(user, "payroll.view"),
+    vendors: can(user, "purchases.view"),
+    customers: (["messages.send", "customers.view", "jobs.view", "invoices.view", "payments.view"] as const).some((a) => can(user, a)),
+    general: can(user, "messages.send") || can(user, "settings.manage"),
+  });
   app.get("/api/messages", async (req) => {
     const user = sessionUser(db, req);
-    return { messages: listMessages(db, listQuery.parse(req.query), { payslips: seesPayslips(user), vendors: seesVendors(user) }) };
+    return { messages: listMessages(db, listQuery.parse(req.query), sees(user)) };
   });
 
   app.get("/api/messages/statements-due", async (req) => {
@@ -36,8 +38,8 @@ export function messageRoutes(app: FastifyInstance, db: Db, onQueued: () => void
 
   app.get<{ Params: { id: string } }>("/api/messages/:id", async (req) => {
     const user = sessionUser(db, req);
-    const m = getMessage(db, req.params.id);
-    if (!m || hidden(user, m)) throw notFound("Message not found");
+    const m = listMessages(db, { id: req.params.id }, sees(user))[0];
+    if (!m) throw notFound("Message not found");
     return { message: m };
   });
 

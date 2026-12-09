@@ -51,4 +51,18 @@ describe("migration 34: roles", () => {
     expect(max).toMatchObject({ owner: 100, accountant: 100, admin: 100, advisor: 100, cashier: 0 });
     db.close();
   });
+
+  it("migration 35 keeps each sync issue's rowid (the cloud's cursor) and allows role_missing", () => {
+    const file = join(tempDir(), "garage.db");
+    const old = new Db(file, { migrateTo: 34 });
+    for (const [rowid, id] of [[5, "i5"], [9, "i9"], [40, "i40"]] as const) {
+      old.run("INSERT INTO sync_issues (rowid, id, at, kind, table_name, row_id, message) VALUES (?, ?, ?, 'apply_failed', 'users', ?, 'x')", [rowid, id, T, id]);
+    }
+    old.close();
+    const db = new Db(file);
+    expect(db.all("SELECT rowid AS r, id FROM sync_issues ORDER BY rowid")).toEqual([{ r: 5, id: "i5" }, { r: 9, id: "i9" }, { r: 40, id: "i40" }]);
+    db.run("INSERT INTO sync_issues (id, at, kind, table_name, row_id, message) VALUES ('i41', ?, 'role_missing', 'users', 'u1', 'x')", [T]);
+    expect(db.get("SELECT rowid AS r FROM sync_issues WHERE id = 'i41'")).toEqual({ r: 41 });
+    db.close();
+  });
 });

@@ -63,7 +63,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  * A role's stored permissions, or null when they can't be read (treated like a missing role): not JSON, not an object,
  * or `areas` / `rights` present in the wrong shape.
  */
-function readPermissions(json: string | null): RolePermissions | null {
+export function readPermissions(json: string | null): RolePermissions | null {
   if (json === null) return null;
   let p: unknown;
   try {

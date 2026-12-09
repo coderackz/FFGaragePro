@@ -18,7 +18,7 @@ interface ClaimRow {
   claim_date: string | null;
 }
 
-export function claimOut(db: Db, id: string) {
+export function claimOut(db: Db, id: string, showCost = true) {
   const c = db.get<ClaimRow & { supplier_name: string; part_no: string; part_name: string; doc_number: string | null; unit_code: string | null; created_by_name: string | null }>(
     `SELECT c.*, s.name AS supplier_name, p.part_no, p.name AS part_name, d.number AS doc_number, u.code AS unit_code, us.name AS created_by_name
      FROM warranty_claims c JOIN suppliers s ON s.id = c.supplier_id JOIN parts p ON p.id = c.part_id
@@ -26,20 +26,20 @@ export function claimOut(db: Db, id: string) {
     [id],
   );
   if (!c) throw notFound("Warranty claim not found");
-  const note = c.return_id ? returnOut(db, c.return_id) : null;
+  const note = c.return_id ? returnOut(db, c.return_id, showCost) : null;
   return {
     id: c.id, number: c.number, status: c.status, reason: c.reason, qty: c.qty, outcomeNote: c.outcome_note, createdAt: c.created_at, closedAt: c.closed_at, claimDate: c.claim_date,
     createdBy: c.created_by_name, supplier: { id: c.supplier_id, name: c.supplier_name }, part: { id: c.part_id, partNo: c.part_no, name: c.part_name },
     unit: c.unit_id ? { id: c.unit_id, code: c.unit_code } : null, documentId: c.document_id, documentNumber: c.doc_number,
-    debitNote: note ? { id: note.id, number: note.number, grossFils: note.grossFils } : null,
+    debitNote: note ? { id: note.id, number: note.number, ...(showCost ? { grossFils: note.grossFils } : {}) } : null,
   };
 }
 
-export function listClaims(db: Db, f: { status?: string | null; supplierId?: string | null }) {
+export function listClaims(db: Db, f: { status?: string | null; supplierId?: string | null }, showCost = true) {
   return db.all<{ id: string }>(
     "SELECT id FROM warranty_claims WHERE (? IS NULL OR status = ?) AND (? IS NULL OR supplier_id = ?) ORDER BY created_at DESC, seq DESC LIMIT 500",
     [f.status ?? null, f.status ?? null, f.supplierId ?? null, f.supplierId ?? null],
-  ).map((r) => claimOut(db, r.id));
+  ).map((r) => claimOut(db, r.id, showCost));
 }
 
 /** Opens a claim (numbered WC). A tyre or battery is claimed by its unit, which must have been fitted. Call inside db.tx. */

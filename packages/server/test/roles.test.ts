@@ -34,6 +34,16 @@ describe("roles API", () => {
     expect((await call(app, "DELETE", `/api/roles/${role.id}`, owner)).status).toBe(404);
   });
 
+  it("lists roles even when one has unreadable permissions", async () => {
+    const app = await makeApp();
+    const owner = await setUp(app);
+    const t = new Date().toISOString();
+    app.db.run("INSERT INTO roles (id, name, permissions, max_discount_pct, built_in, created_at, updated_at) VALUES ('bad', 'Broken', 'not json', 0, NULL, ?, ?)", [t, t]);
+    const res = await call(app, "GET", "/api/roles", owner);
+    expect(res.status).toBe(200);
+    expect(res.body.roles.find((r: { id: string }) => r.id === "bad").permissions).toEqual({ areas: {}, rights: [] });
+  });
+
   it("won't change or delete the Owner role", async () => {
     const app = await makeApp();
     const owner = await setUp(app);

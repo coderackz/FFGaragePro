@@ -15,17 +15,17 @@ import { ALL } from "../../components/ShowMore";
 
 interface DebitNote {
   id: string; number: string; kind: "return" | "core" | "warranty"; date: string; reason: string; supplierRef: string | null;
-  supplier: { id: string; name: string }; netFils: number; vatFils: number; grossFils: number;
-  lines: { partNo: string; description: string; qty: number; unitCreditFils: number; units: string[] }[];
+  supplier: { id: string; name: string }; netFils?: number; vatFils?: number; grossFils?: number;
+  lines: { partNo: string; description: string; qty: number; unitCreditFils?: number; units: string[] }[];
 }
-interface CoreOwed { supplierId: string; supplierName: string; partId: string; partNo: string; name: string; qty: number; valueFils: number; depositFils: number }
+interface CoreOwed { supplierId: string; supplierName: string; partId: string; partNo: string; name: string; qty: number; valueFils?: number; depositFils?: number }
 /** Today in Dubai (the default for every date on this page). */
 const today = () => dubaiDate(new Date().toISOString());
 
 interface Claim {
   id: string; number: string; status: "open" | "replaced" | "credited" | "rejected"; reason: string; qty: number; outcomeNote: string | null; createdAt: string; claimDate?: string | null;
   supplier: { id: string; name: string }; part: { id: string; partNo: string; name: string }; unit: { id: string; code: string } | null;
-  documentId: string | null; documentNumber: string | null; debitNote: { id: string; number: string; grossFils: number } | null;
+  documentId: string | null; documentNumber: string | null; debitNote: { id: string; number: string; grossFils?: number } | null;
 }
 const KIND = { return: "Parts returned", core: "Cores returned", warranty: "Warranty credit" } as const;
 const STATUS_TONE = { open: "red", replaced: "brand", credited: "brand", rejected: "zinc" } as const;
@@ -67,7 +67,7 @@ function Returns() {
           { header: "Supplier", cell: (r) => <Link className="hover:underline" to={`/suppliers/${r.supplier.id}`}>{r.supplier.name}</Link> },
           { header: "What", cell: (r) => <span>{KIND[r.kind]}<span className="block text-xs text-zinc-500">{r.lines.map((l) => `${l.qty} × ${l.partNo}${l.units.length ? ` (${l.units.join(", ")})` : ""}`).join(", ")}</span></span> },
           { header: "Reason", cell: (r) => <span className="text-zinc-600">{r.reason}{r.supplierRef ? ` · their ref ${r.supplierRef}` : ""}</span> },
-          { header: "Credit", align: "right", cell: (r) => formatAED(r.grossFils) },
+          { header: "Credit", align: "right", cell: (r) => (r.grossFils === undefined ? "" : formatAED(r.grossFils)) },
         ]} />
       </Card>
       <ReturnDialog open={creating} kind="return" onClose={() => setCreating(false)} onDone={() => void reload()} />
@@ -167,7 +167,7 @@ function Cores() {
           { header: "Supplier", cell: (c) => c.supplierName },
           { header: "Part", cell: (c) => <Link className="hover:underline" to={`/parts/${c.partId}`}><span className="font-mono">{c.partNo}</span> {c.name}</Link> },
           { header: "Cores owed", align: "right", cell: (c) => c.qty },
-          { header: "Deposits", align: "right", cell: (c) => formatAED(c.valueFils) },
+          { header: "Deposits", align: "right", cell: (c) => (c.valueFils === undefined ? "" : formatAED(c.valueFils)) },
           { header: "", cell: (c) => (manage ? (
             <span className="flex justify-end gap-2">
               <Button size="sm" onClick={() => setReturning(c)}>Return cores</Button>
@@ -178,7 +178,7 @@ function Cores() {
       </Card>
       {returning && (
         <ReturnDialog open kind="core" onClose={() => setReturning(null)} onDone={() => void reload()}
-          preset={{ supplierId: returning.supplierId, line: { partId: returning.partId, partNo: returning.partNo, qty: returning.qty, unitCreditFils: returning.depositFils, unitIds: [] } }} />
+          preset={{ supplierId: returning.supplierId, line: { partId: returning.partId, partNo: returning.partNo, qty: returning.qty, unitCreditFils: returning.depositFils ?? 0, unitIds: [] } }} />
       )}
       <WriteOffDialog core={writing} onClose={() => setWriting(null)} onDone={() => void reload()} />
     </>
@@ -231,7 +231,7 @@ function Claims() {
             { header: "What failed", cell: (c) => <span className="text-zinc-600">{c.reason}{c.documentNumber ? <span className="block text-xs">on {c.documentNumber}</span> : null}</span> },
             { header: "Status", cell: (c) => (
               <span><Badge tone={STATUS_TONE[c.status]}>{c.status[0]!.toUpperCase() + c.status.slice(1)}</Badge>
-                {c.debitNote && <span className="ml-1 text-xs text-zinc-500">{c.debitNote.number} · {formatAED(c.debitNote.grossFils)}</span>}</span>
+                {c.debitNote && <span className="ml-1 text-xs text-zinc-500">{c.debitNote.number}{c.debitNote.grossFils === undefined ? "" : ` · ${formatAED(c.debitNote.grossFils)}`}</span>}</span>
             ) },
             { header: "", cell: (c) => (manage && c.status === "open" ? <Button size="sm" onClick={() => setResolving(c)}>Close claim</Button> : null) },
           ]} />

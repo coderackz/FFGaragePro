@@ -43,7 +43,7 @@ export function BooksSection() {
       <Card title="Start">
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           <Field label="Books start date" hint="Everything from this day posts to the books by itself. It can't change once anything is posted.">
-            <Input type="date" value={b.startDate ?? ""} onChange={(e) => form.set({ startDate: e.target.value || null })} aria-label="Books start date" />
+            <Input type="date" disabled={!can("books.post")} value={b.startDate ?? ""} onChange={(e) => form.set({ startDate: e.target.value || null })} aria-label="Books start date" />
           </Field>
           <Field label="Fiscal year starts in">
             <Select value={b.fiscalYearStartMonth} onChange={(e) => form.set({ fiscalYearStartMonth: Number(e.target.value) })} aria-label="Fiscal year starts in">
@@ -54,15 +54,15 @@ export function BooksSection() {
         {b.startDate && can("books.post") && <p className="mt-3 text-sm text-zinc-600">Next: enter the <Link to="/books/opening" className="font-medium text-brand-700 underline">opening balances</Link> as at the day before.</p>}
       </Card>
       <Card title="Lock">
-        <Field label="Books locked up to" hint="Nothing can be posted on or before this date (usually a finished month or VAT period). Late items post on the next open day." className="max-w-xs">
-          <Input type="date" value={b.lockDate ?? ""} onChange={(e) => form.set({ lockDate: e.target.value || null })} aria-label="Books locked up to" />
+        <Field label="Books locked up to" hint={`Nothing can be posted on or before this date (usually a finished month or VAT period). Late items post on the next open day.${can("books.lock") ? "" : " Your role can't change it."}`} className="max-w-xs">
+          <Input type="date" disabled={!can("books.lock")} value={b.lockDate ?? ""} onChange={(e) => form.set({ lockDate: e.target.value || null })} aria-label="Books locked up to" />
         </Field>
       </Card>
       <Card title="Where payments go">
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           {METHODS.map(([key, label]) => (
             <Field key={key} label={label}>
-              <Select value={b.methodAccounts[key]} onChange={(e) => form.set({ methodAccounts: { ...b.methodAccounts, [key]: e.target.value } })} aria-label={`${label} goes to`}>
+              <Select disabled={!can("books.post")} value={b.methodAccounts[key]} onChange={(e) => form.set({ methodAccounts: { ...b.methodAccounts, [key]: e.target.value } })} aria-label={`${label} goes to`}>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </Select>
             </Field>

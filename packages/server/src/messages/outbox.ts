@@ -38,19 +38,28 @@ export function getMessage(db: Db, id: string): MessageOut | null {
 }
 
 /**
- * Messages, newest first. Payslips (salary details) only when `payslips` is true: for people who run payroll. Messages
- * to vendors only when `vendors` is true: for people who buy.
+ * Messages, newest first, only those the caller may see (`o`): payslips and other employee messages for people who see
+ * payroll, vendor messages for people who see purchases, customer and document messages for people who see a
+ * customer-facing area, and unlinked ones (test emails) for `general`. Each flag defaults to true.
  */
-export function listMessages(db: Db, q: { customerId?: string; documentId?: string; receiptId?: string; status?: string; purchaseOrderId?: string }, o: { payslips: boolean; vendors?: boolean }): MessageOut[] {
+export function listMessages(
+  db: Db,
+  q: { id?: string; customerId?: string; documentId?: string; receiptId?: string; status?: string; purchaseOrderId?: string },
+  o: { payslips: boolean; vendors?: boolean; customers?: boolean; general?: boolean },
+): MessageOut[] {
   return db
     .all<MessageRow>(
-      `${SELECT} WHERE (:customer IS NULL OR m.customer_id = :customer) AND (:document IS NULL OR m.document_id = :document)
-         AND (:receipt IS NULL OR m.receipt_id = :receipt) AND (:status IS NULL OR m.status = :status) AND (:payslips = 1 OR m.event <> 'payslip')
+      `${SELECT} WHERE (:id IS NULL OR m.id = :id) AND (:customer IS NULL OR m.customer_id = :customer) AND (:document IS NULL OR m.document_id = :document)
+         AND (:receipt IS NULL OR m.receipt_id = :receipt) AND (:status IS NULL OR m.status = :status)
+         AND (:payslips = 1 OR (m.event <> 'payslip' AND m.employee_id IS NULL))
          AND (:po IS NULL OR m.po_id = :po) AND (:vendors = 1 OR (m.po_id IS NULL AND m.supplier_id IS NULL))
+         AND (:customers = 1 OR m.event = 'payslip' OR m.employee_id IS NOT NULL OR m.po_id IS NOT NULL OR m.supplier_id IS NOT NULL
+              OR (:general = 1 AND m.customer_id IS NULL AND m.document_id IS NULL AND m.receipt_id IS NULL AND m.contact_id IS NULL))
        ORDER BY m.created_at DESC, m.rowid DESC LIMIT 200`,
       {
-        customer: q.customerId ?? null, document: q.documentId ?? null, receipt: q.receiptId ?? null, status: q.status ?? null, payslips: o.payslips ? 1 : 0,
-        po: q.purchaseOrderId ?? null, vendors: o.vendors ? 1 : 0,
+        id: q.id ?? null, customer: q.customerId ?? null, document: q.documentId ?? null, receipt: q.receiptId ?? null, status: q.status ?? null,
+        payslips: o.payslips ? 1 : 0, po: q.purchaseOrderId ?? null, vendors: (o.vendors ?? true) ? 1 : 0,
+        customers: (o.customers ?? true) ? 1 : 0, general: (o.general ?? true) ? 1 : 0,
       },
     )
     .map(messageOut);

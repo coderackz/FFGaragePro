@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { normalizePermissions, OWNER_ROLE_ID, roleInputSchema, type RolePermissions } from "@ffgp/shared";
 import { audit } from "../audit";
-import { requireAction, sessionUser } from "../auth";
+import { readPermissions, requireAction, sessionUser } from "../auth";
 import { now, type Db } from "../db";
 import { HttpError, conflict, notFound } from "../errors";
 
@@ -13,7 +13,7 @@ const SELECT = "SELECT r.id, r.name, r.permissions, r.max_discount_pct, r.built_
 const out = (r: RoleRow) => ({
   id: r.id,
   name: r.name,
-  permissions: normalizePermissions(JSON.parse(r.permissions) as RolePermissions),
+  permissions: normalizePermissions(readPermissions(r.permissions) ?? ({ areas: {}, rights: [] } as RolePermissions)),
   maxDiscountPct: r.max_discount_pct,
   builtIn: r.built_in,
   owner: r.id === OWNER_ROLE_ID,

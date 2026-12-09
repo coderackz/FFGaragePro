@@ -82,12 +82,14 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   // ── Returns & claims (Purchases & suppliers) ──
   // Debit notes: parts and cores returned, cores written off (warranty credits come from claims).
   app.get<{ Querystring: { supplierId?: string } }>("/api/supplier-returns", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.view");
-    return { supplierReturns: listReturns(db, req.query.supplierId || null) };
+    const user = sessionUser(db, req);
+    requireAction(user, "purchases.view");
+    return { supplierReturns: listReturns(db, req.query.supplierId || null, can(user, "costs.view")) };
   });
   app.get<{ Params: { id: string } }>("/api/supplier-returns/:id", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.view");
-    return { supplierReturn: returnOut(db, req.params.id) };
+    const user = sessionUser(db, req);
+    requireAction(user, "purchases.view");
+    return { supplierReturn: returnOut(db, req.params.id, can(user, "costs.view")) };
   });
   app.post("/api/supplier-returns", async (req) => {
     const user = sessionUser(db, req);
@@ -97,28 +99,31 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     bookDay(db, input.date);
     const reserved = await reserveNumber(o.numbers, "supplier_return");
     const id = db.tx(() => createSupplierReturn(db, input, user, o.numbers, reserved));
-    return { supplierReturn: returnOut(db, id) };
+    return { supplierReturn: returnOut(db, id, can(user, "costs.view")) };
   });
   app.get<{ Querystring: { supplierId?: string } }>("/api/cores", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.view");
-    return { cores: coresOwed(db, req.query.supplierId || null) };
+    const user = sessionUser(db, req);
+    requireAction(user, "purchases.view");
+    return { cores: coresOwed(db, req.query.supplierId || null, can(user, "costs.view")) };
   });
   app.post("/api/cores/write-offs", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, "purchases.manage");
     const input = coreWriteoffSchema.parse(req.body);
     db.tx(() => writeOffCores(db, input, user));
-    return { cores: coresOwed(db, input.supplierId) };
+    return { cores: coresOwed(db, input.supplierId, can(user, "costs.view")) };
   });
 
   // ── Warranty claims ──
   app.get<{ Querystring: { status?: string; supplierId?: string } }>("/api/warranty-claims", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.view");
-    return { warrantyClaims: listClaims(db, { status: req.query.status || null, supplierId: req.query.supplierId || null }) };
+    const user = sessionUser(db, req);
+    requireAction(user, "purchases.view");
+    return { warrantyClaims: listClaims(db, { status: req.query.status || null, supplierId: req.query.supplierId || null }, can(user, "costs.view")) };
   });
   app.get<{ Params: { id: string } }>("/api/warranty-claims/:id", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.view");
-    return { warrantyClaim: claimOut(db, req.params.id) };
+    const user = sessionUser(db, req);
+    requireAction(user, "purchases.view");
+    return { warrantyClaim: claimOut(db, req.params.id, can(user, "costs.view")) };
   });
   app.post("/api/warranty-claims", async (req) => {
     const user = sessionUser(db, req);
@@ -127,7 +132,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     if (input.date && input.date > dubaiDate(new Date().toISOString())) throw badRequest("The claim date can't be in the future");
     const reserved = await reserveNumber(o.numbers, "warranty_claim");
     const id = db.tx(() => createClaim(db, input, user, o.numbers, reserved));
-    return { warrantyClaim: claimOut(db, id) };
+    return { warrantyClaim: claimOut(db, id, can(user, "costs.view")) };
   });
   app.post<{ Params: { id: string } }>("/api/warranty-claims/:id/resolve", async (req) => {
     const user = sessionUser(db, req);
@@ -135,7 +140,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     const input = warrantyResolveSchema.parse(req.body);
     const reserved = input.outcome === "credited" ? await reserveNumber(o.numbers, "supplier_return") : null;
     db.tx(() => resolveClaim(db, req.params.id, input, user, o.numbers, reserved));
-    return { warrantyClaim: claimOut(db, req.params.id) };
+    return { warrantyClaim: claimOut(db, req.params.id, can(user, "costs.view")) };
   });
 
   // ── Paying suppliers ──
@@ -193,9 +198,12 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
   // Also where salaries, advances, settlements and fixed assets are paid from.
   app.get("/api/money-accounts", async (req) => {
-    requireAnyAction(sessionUser(db, req), ["payables.view", "books.view", "payroll.manage"]);
+    const user = sessionUser(db, req);
+    requireAnyAction(user, ["payables.view", "books.view", "payroll.manage"]);
     if (o.posts) postPending(db);
-    return { accounts: moneyAccounts(db) };
+    // A role that only picks an account to pay from (payroll) gets names, not the bank balances.
+    const accounts = moneyAccounts(db);
+    return { accounts: can(user, "payables.view") || can(user, "books.view") ? accounts : accounts.map(({ balanceFils: _b, ...rest }) => rest) };
   });
 
   // ── Bank reconciliation ──

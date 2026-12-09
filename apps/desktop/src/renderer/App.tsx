@@ -91,6 +91,14 @@ export function App() {
   if (state.phase === "setup") return <SetupPage />;
   if (state.phase === "signed-out") return <LoginPage />;
 
+  // An old main computer doesn't send what the user's role allows: nothing would open, so say what to do.
+  if (!Array.isArray(state.user.permissions)) {
+    return (
+      <Notice title="Update the main computer to the latest version" actions={<Button onClick={() => void auth.signOut()}>Sign out</Button>}>
+        {main ? <>This PC is newer than <b>{main.garageName || "the garage"}</b>'s main computer. Update the app on the main computer, then sign in again.</> : <>The garage server is older than this app. Update it, then sign in again.</>}
+      </Notice>
+    );
+  }
   // A user whose role was removed: the Dashboard's notice, and nothing else, until the Owner gives them a role.
   if (roleless) {
     return (

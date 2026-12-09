@@ -33,7 +33,7 @@ export function bookDay(db: Db, day: string | undefined): string {
 const vatOn = (db: Db, net: number) => roundFils((net * (garage(db)?.vat_rate_bp ?? 500)) / 10000);
 
 /** A debit note as the screens show it. */
-export function returnOut(db: Db, id: string) {
+export function returnOut(db: Db, id: string, showCost = true) {
   const r = db.get<ReturnRow & { supplier_name: string; created_by_name: string | null }>(
     `SELECT r.*, s.name AS supplier_name, u.name AS created_by_name FROM supplier_returns r JOIN suppliers s ON s.id = r.supplier_id
      LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?`, [id],
@@ -45,23 +45,24 @@ export function returnOut(db: Db, id: string) {
   const code = (u: string) => db.get<{ code: string }>("SELECT code FROM stock_units WHERE id = ?", [u])?.code ?? "?";
   return {
     id: r.id, number: r.number, kind: r.kind, date: r.return_date, reason: r.reason, supplierRef: r.supplier_ref,
-    supplier: { id: r.supplier_id, name: r.supplier_name }, netFils: r.net_fils, vatFils: r.vat_fils, grossFils: r.gross_fils,
+    supplier: { id: r.supplier_id, name: r.supplier_name },
+    ...(showCost ? { netFils: r.net_fils, vatFils: r.vat_fils, grossFils: r.gross_fils } : {}),
     createdAt: r.created_at, createdBy: r.created_by_name,
     lines: lines.map((l) => ({
-      id: l.id, partId: l.part_id, partNo: l.part_no, description: l.description, qty: l.qty, unitCreditFils: l.unit_credit_fils, unitCostFils: l.unit_cost_fils,
-      netFils: l.net_fils, units: (JSON.parse(l.unit_ids_json || "[]") as string[]).map(code),
+      id: l.id, partId: l.part_id, partNo: l.part_no, description: l.description, qty: l.qty,
+      ...(showCost ? { unitCreditFils: l.unit_credit_fils, unitCostFils: l.unit_cost_fils, netFils: l.net_fils } : {}), units: (JSON.parse(l.unit_ids_json || "[]") as string[]).map(code),
     })),
   };
 }
 
-export function listReturns(db: Db, supplierId?: string | null) {
+export function listReturns(db: Db, supplierId?: string | null, showCost = true) {
   return db.all<{ id: string }>(
     "SELECT id FROM supplier_returns WHERE (? IS NULL OR supplier_id = ?) ORDER BY return_date DESC, seq DESC LIMIT 500", [supplierId ?? null, supplierId ?? null],
-  ).map((r) => returnOut(db, r.id));
+  ).map((r) => returnOut(db, r.id, showCost));
 }
 
 /** Cores the garage paid deposits on and hasn't had back, by supplier and part: how many and their deposits. */
-export function coresOwed(db: Db, supplierId?: string | null) {
+function coresOwedFull(db: Db, supplierId?: string | null) {
   const rows = db.all<{ supplier_id: string; supplier_name: string; part_id: string; part_no: string; name: string; qty: number; value: number }>(
     `SELECT x.supplier_id, s.name AS supplier_name, x.part_id, p.part_no, p.name, SUM(x.qty) AS qty, SUM(x.value) AS value FROM (
        SELECT po.supplier_id, pl.part_id, gl.qty AS qty, ROUND(gl.qty * gl.core_fils) AS value
@@ -81,7 +82,12 @@ export function coresOwed(db: Db, supplierId?: string | null) {
     qty: round3(r.qty), valueFils: Math.round(r.value), depositFils: Math.round(r.value / r.qty),
   }));
 }
-const coresOf = (db: Db, supplierId: string, partId: string) => coresOwed(db, supplierId).find((c) => c.partId === partId) ?? { qty: 0, valueFils: 0, depositFils: 0 };
+/** Cores owed, for the screens: without the deposit values for a caller who can't see costs. */
+export function coresOwed(db: Db, supplierId?: string | null, showCost = true) {
+  const rows = coresOwedFull(db, supplierId);
+  return showCost ? rows : rows.map(({ valueFils: _v, depositFils: _d, ...rest }) => rest);
+}
+const coresOf = (db: Db, supplierId: string, partId: string) => coresOwedFull(db, supplierId).find((c) => c.partId === partId) ?? { qty: 0, valueFils: 0, depositFils: 0 };
 
 /** Writes the debit note itself (numbered RTS) and its lines. Call inside db.tx; returns its id. */
 export function writeDebitNote(

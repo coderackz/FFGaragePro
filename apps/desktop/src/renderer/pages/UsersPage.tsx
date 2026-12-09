@@ -20,7 +20,7 @@ export function UsersPage({ back }: { back?: ReactNode } = {}) {
   const [editing, setEditing] = useState<UserRow | "new" | null>(null);
   const [tab, setTab] = useState<"users" | "roles">("users");
   const roles = roleData?.roles ?? [];
-  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? id;
+  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? (roleData ? "Role removed" : "");
 
   return (
     <>
@@ -63,7 +63,7 @@ function UserModal({ user, roles, onClose, onSaved }: { user: UserRow | "new" | 
     setBusy(true);
     try {
       if (isNew) await post("/api/users", { name: form.name, username: form.username, role: form.role, password: form.password });
-      else await patch(`/api/users/${existing!.id}`, { name: form.name, role: form.role, active: form.active, ...(form.password ? { password: form.password } : {}) });
+      else await patch(`/api/users/${existing!.id}`, { name: form.name, ...(form.role !== existing!.role ? { role: form.role } : {}), active: form.active, ...(form.password ? { password: form.password } : {}) });
       toast.success(isNew ? "User added" : "User updated");
       onSaved();
       onClose();
@@ -86,6 +86,7 @@ function UserModal({ user, roles, onClose, onSaved }: { user: UserRow | "new" | 
         <Field label="Username"><Input value={form.username} disabled={!isNew} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
         <Field label="Role" hint={roleSummary(roles.find((r) => r.id === form.role))} className="col-span-2">
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+            {!roles.some((r) => r.id === form.role) && <option value={form.role}>Role removed — choose one</option>}
             {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </Select>
         </Field>
