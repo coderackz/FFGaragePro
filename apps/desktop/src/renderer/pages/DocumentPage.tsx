@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import {
-  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, docAction, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
+  type ApprovalInput, CANCELLABLE_FROM, cancelAction, CONVERTS_TO, DEFAULT_SETTINGS, docAction, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
 } from "@ffgp/shared";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
@@ -19,6 +19,7 @@ import { useApi } from "../lib/useApi";
 import { keepTyped, lineCounts, mergeSavedLines, sentLines } from "../lib/documentDraft";
 import { clearLocalDraft, draftKey, readLocalDraft, readyToCreate, useAutosave, writeLocalDraft } from "../lib/autosave";
 import { CreditNoteDialog } from "../components/CreditNoteDialog";
+import { CancelDialog } from "../components/document/CancelDialog";
 import { LinesTable } from "../components/document/LinesTable";
 import { DiscountRow, type DiscountRequest } from "../components/document/DiscountRow";
 import { ProgressCard } from "../components/document/ProgressCard";
@@ -99,6 +100,7 @@ function DocumentScreen() {
   const [draft, setDraft] = useState<Draft>({ customer: null, vehicleId: null, odometer: null, notes: "", lines: [blankLine("labour", settings?.pricing.labourRateFils)], lpoNumber: "", driverName: "", driverPhone: "",
     docDate: params.type === "invoice" ? "" : dubaiDate(new Date().toISOString()), promisedDate: "", validUntil: "" });
   const [crediting, setCrediting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const approval = useOwnerApproval();
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -634,7 +636,7 @@ function DocumentScreen() {
         title={
           <span className="flex items-center gap-3">
             {doc ? <span className="font-mono">{doc.number}</span> : `New ${label.toLowerCase()}`}
-            {doc && <StatusBadge status={doc.status} />}
+            {doc && <StatusBadge status={doc.status} cancelled={!!doc.cancelled} />}
             {editable && saveState}
           </span>
         }
@@ -664,6 +666,7 @@ function DocumentScreen() {
                 )}
               </>
             )}
+            {doc && !doc.cancelled && (<>
             {doc && MANUAL[type].includes(doc.status) && can(docAction(type, "edit")) && (
               <Select value={doc.status} onChange={(e) => onStatus(e.target.value)} className="w-40" disabled={busy !== null} aria-label="Status">
                 {MANUAL[type].map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
@@ -713,10 +716,23 @@ function DocumentScreen() {
             {doc && isInvoice && ["issued", "part_paid"].includes(doc.status) && can("payments.record") && (
               <Button variant="primary" icon={<Banknote className="size-4" />} onClick={() => setPaying(true)}>Record payment</Button>
             )}
+            {doc && CANCELLABLE_FROM[type].includes(doc.status) && can(cancelAction(type, doc.status)) && (
+              <Button onClick={() => setCancelling(true)}>Cancel</Button>
+            )}
+            </>)}
           </>
         }
       />
 
+      {doc?.cancelled && (
+        <div className="mb-4 rounded-md border border-zinc-300 bg-zinc-100 px-3 py-2 text-sm text-zinc-800" data-testid="cancelled-banner">
+          <div className="font-medium">
+            Cancelled by {doc.cancelled.byName ?? "someone"} on {formatDateTime(doc.cancelled.at)} — {doc.cancelled.remark}
+            {doc.cancelledBy && <> · credited by {doc.cancelledBy.creditNote}</>}
+          </div>
+          {doc.linkedCancelled && <div className="mt-0.5 text-xs text-zinc-500">{doc.linkedCancelled}</div>}
+        </div>
+      )}
       {restored && editable && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="restored">
           <span>Unsaved changes restored — they were kept on this computer.</span>
@@ -1004,6 +1020,7 @@ function DocumentScreen() {
       {doc && (type === "estimate" || type === "jobcard") && <RecordApprovalDialog doc={doc} open={approving} onClose={() => setApproving(false)} onDone={(d) => docQuery.setData({ document: d })} />}
       {doc && type === "estimate" && <SigningLinkDialog doc={doc} garage={garage} settings={settings ?? DEFAULT_SETTINGS} open={linking} onClose={() => setLinking(false)} onDone={(d) => docQuery.setData({ document: d })} />}
       {doc && type === "jobcard" && <QcDialog number={doc.number} result={qc} busy={busy === "step:qc_passed" || busy === "step:qc_failed"} onClose={() => setQc(null)} onSave={(note) => onStep(qc === "failed" ? "qc_failed" : "qc_passed", note)} />}
+      {doc && <CancelDialog doc={doc} open={cancelling} onClose={() => setCancelling(false)} onDone={() => void docQuery.reload()} />}
       {doc && isInvoice && <CreditNoteDialog invoice={doc} open={crediting} onClose={() => setCrediting(false)} onDone={(cn) => navigate(`/documents/${cn.id}`)} />}
     </>
   );

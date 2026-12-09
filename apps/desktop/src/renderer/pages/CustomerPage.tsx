@@ -19,7 +19,7 @@ export function CustomerPage() {
   const { data, reload, error } = useApi<{ customer: Customer; vehicles: Vehicle[] }>(`/api/customers/${id}`);
   // The customer's estimates, job cards and invoices: the kinds the user's role opens (the server lists only those).
   const seesDocs = canSee("jobs.view") || canSee("invoices.view") || canSee("payments.view");
-  const docs = useApi<{ documents: DocumentSummary[] }>(seesDocs ? `/api/documents?customerId=${id}` : null);
+  const docs = useApi<{ documents: DocumentSummary[] }>(seesDocs ? `/api/documents?customerId=${id}&cancelled=show` : null);
   const editsCustomer = can("customers.edit");
   const [editing, setEditing] = useState(false);
   const [vehicleModal, setVehicleModal] = useState<{ vehicle: Vehicle | null } | null>(null);
@@ -87,7 +87,7 @@ export function CustomerPage() {
               { header: "Type", cell: (d) => DOC_LABELS[d.type] },
               { header: "Date", cell: (d) => formatDate(d.createdAt) },
               { header: "Vehicle", cell: (d) => <span className="font-mono text-[13px]">{d.plate ?? "—"}</span> },
-              { header: "Status", cell: (d) => <StatusBadge status={d.status} /> },
+              { header: "Status", cell: (d) => <StatusBadge status={d.status} cancelled={!!d.cancelled} /> },
               { header: "Total", cell: (d) => formatAED(d.grossFils), align: "right" },
             ]}
           />}

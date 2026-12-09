@@ -38,6 +38,7 @@
     "e2e:vehicles": "playwright test -c playwright.vehicles.config.ts",
     "e2e:estimates": "playwright test -c playwright.estimates.config.ts",
     "e2e:jobsteps": "playwright test -c playwright.jobsteps.config.ts",
+    "e2e:cancel": "playwright test -c playwright.cancel.config.ts",
     "e2e:dates": "playwright test -c playwright.dates.config.ts"
   },
   "devDependencies": {
