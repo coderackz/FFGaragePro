@@ -89,7 +89,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
       // Open jobs still hold (or would take) this part's stock; switching now would strand it.
       const open = db.all<{ number: string }>(
         `SELECT DISTINCT d.number FROM document_lines dl JOIN documents d ON d.id = dl.document_id
-         WHERE dl.part_id = ? AND ((d.type = 'jobcard' AND d.status <> 'converted') OR (d.type = 'invoice' AND d.status = 'draft'))
+         WHERE dl.part_id = ? AND d.cancelled_at IS NULL AND ((d.type = 'jobcard' AND d.status <> 'converted') OR (d.type = 'invoice' AND d.status = 'draft'))
          ORDER BY d.number LIMIT 5`,
         [existing.id],
       );

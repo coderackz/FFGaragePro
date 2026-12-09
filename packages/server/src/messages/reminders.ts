@@ -33,7 +33,7 @@ export function queueReminders(db: Db, today: string): number {
     const invoices = db.all<{ id: string; number: string; customer_id: string; due_date: string; owed: number; plate: string | null; make: string | null; model: string | null }>(
       `SELECT d.id, d.number, d.customer_id, d.due_date, d.gross_fils - d.credited_fils - d.paid_fils AS owed, v.plate, v.make, v.model
        FROM documents d LEFT JOIN vehicles v ON v.id = d.vehicle_id
-       WHERE d.type = 'invoice' AND d.status IN ('issued', 'part_paid') AND d.due_date BETWEEN ? AND ?
+       WHERE d.type = 'invoice' AND d.cancelled_at IS NULL AND d.status IN ('issued', 'part_paid') AND d.due_date BETWEEN ? AND ?
          AND d.gross_fils - d.credited_fils - d.paid_fils > 0`,
       [from, to],
     );

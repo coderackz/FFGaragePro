@@ -41,8 +41,8 @@ const poLineNet = (l: Pick<PoLineRow, "qty" | "unit_cost_fils" | "pack_size" | "
 const withPackCost = (line: PoLineInput): PoLineInput =>
   line.packCostFils !== null && line.packSize ? { ...line, unitCostFils: Math.round(line.packCostFils / line.packSize) } : { ...line, packCostFils: null };
 
-/** Documents that may still change. Issued invoices and converted job cards are never touched. */
-const EDITABLE_DOCS = `SELECT id FROM documents WHERE NOT ((type = 'jobcard' AND status = 'converted') OR (type = 'invoice' AND status <> 'draft'))`;
+/** Documents that may still change. Issued invoices, converted job cards and cancelled documents are never touched. */
+const EDITABLE_DOCS = `SELECT id FROM documents WHERE cancelled_at IS NULL AND NOT ((type = 'jobcard' AND status = 'converted') OR (type = 'invoice' AND status <> 'draft'))`;
 
 export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: DocumentOut }, numbers?: NumberSource, onQueued: () => void = () => {}): void {
   const getPo = (id: string) => db.get<PoRow>("SELECT * FROM purchase_orders WHERE id = ?", [id]);

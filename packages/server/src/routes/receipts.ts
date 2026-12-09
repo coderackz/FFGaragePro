@@ -66,7 +66,7 @@ function planAllocations(db: Db, input: ReceiptInput): Allocation[] {
   if (!input.allocations) {
     const open = db.all<{ id: string; due_date: string | null; issued_at: string; owed: number }>(
       `SELECT id, due_date, issued_at, gross_fils - credited_fils - paid_fils AS owed FROM documents
-       WHERE customer_id = ? AND type = 'invoice' AND status IN ('issued', 'part_paid')`,
+       WHERE customer_id = ? AND type = 'invoice' AND cancelled_at IS NULL AND status IN ('issued', 'part_paid')`,
       [input.customerId],
     );
     // An opening balance still owed is the oldest debt: what goes to it stays off the invoices (it has no invoice).

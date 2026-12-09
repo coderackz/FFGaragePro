@@ -554,10 +554,13 @@ export function documentRoutes(
     };
   }
 
-  app.get<{ Querystring: { type?: string; status?: string; q?: string; customerId?: string; vehicleId?: string } }>("/api/documents", async (req) => {
+  app.get<{ Querystring: { type?: string; status?: string; q?: string; customerId?: string; vehicleId?: string; cancelled?: string } }>("/api/documents", async (req) => {
     const user = sessionUser(db, req);
     const { type, status, customerId, vehicleId } = req.query;
     if (type && !DOC_TYPES.includes(type as DocType)) throw badRequest("Unknown document type");
+    // Cancelled records are out of open work unless a screen (a customer's file, a search) asks for them.
+    const cancelled = req.query.cancelled ?? "hide";
+    if (cancelled !== "hide" && cancelled !== "show") throw badRequest("cancelled is hide or show");
     // Only the types the user may open: asking for another is refused, and so is a role that opens none.
     const seen = DOC_TYPES.filter((t) => seesDocType(user, t));
     if (type ? !seen.includes(type as DocType) : !seen.length) throw forbidden();
@@ -567,10 +570,10 @@ export function documentRoutes(
        JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id LEFT JOIN users cu ON cu.id = d.cancelled_by
        WHERE (:type IS NULL OR d.type = :type) AND (:status IS NULL OR d.status = :status)
          AND (:customer IS NULL OR d.customer_id = :customer) AND (:vehicle IS NULL OR d.vehicle_id = :vehicle)
-         AND d.type IN (SELECT value FROM json_each(:seen))
+         AND d.type IN (SELECT value FROM json_each(:seen)) AND (:showCancelled = 1 OR d.cancelled_at IS NULL)
          AND (:q IS NULL OR d.number LIKE :like OR c.name LIKE :like OR v.plate LIKE :like OR c.phone LIKE :like OR ${phoneHas("c.phone")})
        ORDER BY d.created_at DESC, d.seq DESC LIMIT 500`,
-      { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, seen: JSON.stringify(seen), q, like: `%${q ?? ""}%`, digits: phoneSearch(q) },
+      { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, seen: JSON.stringify(seen), showCancelled: cancelled === "show" ? 1 : 0, q, like: `%${q ?? ""}%`, digits: phoneSearch(q) },
     );
     return {
       documents: rows.map((d) => ({
