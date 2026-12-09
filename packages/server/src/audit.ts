@@ -1,7 +1,7 @@
 import { newId, now, type Db } from "./db";
 
 export type AuditAction =
-  | "settings.change" | "discount.approve" | "user.create" | "user.update" | "backup.restore"
+  | "settings.change" | "discount.approve" | "user.create" | "user.update" | "role.create" | "role.update" | "role.delete" | "backup.restore"
   | "credit.override" | "receipt.create" | "receipt.allocate" | "credit_note.issue"
   | "payroll.approve" | "payroll.paid" | "settlement.approve" | "settlement.paid" | "promo.override" | "discount.confirm"
   | "job.start" | "job.ready_for_qc" | "job.qc_passed" | "job.qc_failed" | "job.reopen" | "estimate.link" | "estimate.signed"

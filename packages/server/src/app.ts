@@ -33,6 +33,7 @@ import { reportRoutes } from "./routes/reports";
 import { settingsRoutes } from "./routes/settings";
 import { setupRoutes } from "./routes/setup";
 import { syncIssueRoutes } from "./routes/sync-issues";
+import { roleRoutes } from "./routes/roles";
 import { userRoutes } from "./routes/users";
 
 export interface AppOptions {
@@ -129,6 +130,7 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   if (!options.cloud) networkRoutes(app, db, { now, port: options.networkPort ?? NETWORK_PORT, status: options.networkStatus ?? { listening: false, error: null } });
   settingsRoutes(app, db);
   userRoutes(app, db);
+  roleRoutes(app, db);
   customerRoutes(app, db);
   contactRoutes(app, db);
   const documents = documentRoutes(app, db, options.numbers, { throttle, clock: now });

@@ -80,6 +80,18 @@ export function describeAudit(e: AuditEntry): string {
       const { username, ...rest } = e.before ?? {};
       return `Changed user ${username ?? ""} — ${changes(rest, e.after)}`;
     }
+    case "role.create":
+      return `Added role ${after.name}`;
+    case "role.update": {
+      const was = e.before ?? {};
+      const bits: string[] = [];
+      if (after.name !== was.name) bits.push(`renamed from ${was.name}`);
+      if (JSON.stringify(after.permissions) !== JSON.stringify(was.permissions)) bits.push("changed what it can do");
+      if (after.maxDiscountPct !== was.maxDiscountPct) bits.push(`discount limit ${was.maxDiscountPct}% → ${after.maxDiscountPct}%`);
+      return `Changed role ${after.name}${bits.length ? ` — ${bits.join("; ")}` : ""}`;
+    }
+    case "role.delete":
+      return `Removed role ${(e.before ?? {}).name}`;
     case "discount.confirm":
       return `Gave a ${after.pct}% discount on ${after.document ?? "a document"}: ${after.remark ?? ""}`;
     case "document.dated":

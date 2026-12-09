@@ -19,6 +19,10 @@
     "accountant": true,
     "advisor": true
   },
+  "DELETE /api/roles/:id": {
+    "accountant": true,
+    "advisor": true
+  },
   "DELETE /api/vehicles/:id/files/:kind": {
     "accountant": false,
     "advisor": false
@@ -299,6 +303,10 @@
     "accountant": false,
     "advisor": true
   },
+  "GET /api/roles": {
+    "accountant": true,
+    "advisor": true
+  },
   "GET /api/settings": {
     "accountant": false,
     "advisor": false
@@ -437,6 +445,10 @@
   },
   "PATCH /api/purchase-orders/:id": {
     "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/roles/:id": {
+    "accountant": true,
     "advisor": true
   },
   "PATCH /api/settings": {
@@ -749,6 +761,10 @@
   },
   "POST /api/receipts/:id/allocations": {
     "accountant": false,
+    "advisor": true
+  },
+  "POST /api/roles": {
+    "accountant": true,
     "advisor": true
   },
   "POST /api/settlements/:id/approve": {
