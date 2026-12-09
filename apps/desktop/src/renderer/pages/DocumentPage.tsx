@@ -717,7 +717,7 @@ function DocumentScreen() {
               <Button variant="primary" icon={<Banknote className="size-4" />} onClick={() => setPaying(true)}>Record payment</Button>
             )}
             {doc && CANCELLABLE_FROM[type].includes(doc.status) && can(cancelAction(type, doc.status)) && (
-              <Button onClick={() => setCancelling(true)}>Cancel</Button>
+              <Button onClick={() => setCancelling(true)}>Cancel {label.toLowerCase()}</Button>
             )}
             </>)}
           </>
@@ -897,7 +897,7 @@ function DocumentScreen() {
               </div>
             )}
           </Card>
-          {doc && <ProgressCard type={doc.type} status={doc.status} />}
+          {doc && !doc.cancelled && <ProgressCard type={doc.type} status={doc.status} />}
           {doc?.approval && (
             <Card title="Approval">
               <div className="space-y-1 text-sm" data-testid="approval">

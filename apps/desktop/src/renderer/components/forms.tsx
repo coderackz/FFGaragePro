@@ -147,8 +147,10 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
 
 const emptyVehicle = { plate: "", make: "", model: "", year: "", vin: "", engine: "", colour: "", odometer: "" };
 
-export function VehicleFormModal({ open, vehicle, customerId, title, skip, onClose, onSaved }: {
+export function VehicleFormModal({ open, vehicle, customerId, ownerName, title, skip, onClose, onSaved }: {
   open: boolean; vehicle?: Vehicle | null; customerId?: string; title?: string;
+  /** Editing: the current owner's name (the vehicle row may not carry it). */
+  ownerName?: string;
   /** Opened by itself (straight after a new customer): closing it is "Skip". */
   skip?: boolean;
   onClose: () => void; onSaved: (v: Vehicle) => void;
@@ -163,10 +165,11 @@ export function VehicleFormModal({ open, vehicle, customerId, title, skip, onClo
     if (!open) return;
     setMulkiya({});
     setForm(vehicle ? { plate: vehicle.plate, make: vehicle.make ?? "", model: vehicle.model ?? "", year: vehicle.year?.toString() ?? "", vin: vehicle.vin ?? "", engine: vehicle.engine ?? "", colour: vehicle.colour ?? "", odometer: vehicle.odometer?.toString() ?? "" } : emptyVehicle);
-    setOwner(null);
-  }, [open, vehicle]);
+    setOwner(vehicle ? { id: vehicle.customerId, name: ownerName ?? vehicle.customerName ?? "" } : null);
+  }, [open, vehicle, ownerName]);
 
-  const ownerId = vehicle?.customerId ?? customerId ?? owner?.id;
+  const ownerId = vehicle ? owner?.id ?? vehicle.customerId : customerId ?? owner?.id;
+  const moved = !!vehicle && !!owner && owner.id !== vehicle.customerId;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ownerId) return toast.error("Choose the customer this vehicle belongs to");
@@ -187,7 +190,7 @@ export function VehicleFormModal({ open, vehicle, customerId, title, skip, onClo
       if (!res) return;
       for (const [kind, photo] of Object.entries(mulkiya)) if (photo) await put(`/api/vehicles/${res.vehicle.id}/files/${kind}`, photo);
       forgetGarageNames();
-      toast.success(vehicle ? "Vehicle updated" : "Vehicle added");
+      toast.success(moved ? `${form.plate.trim() || vehicle!.plate} moved to ${owner!.name}` : vehicle ? "Vehicle updated" : "Vehicle added");
       onSaved(res.vehicle);
       onClose();
     } catch (err) {
@@ -215,6 +218,12 @@ export function VehicleFormModal({ open, vehicle, customerId, title, skip, onClo
         {!vehicle && !customerId && (
           <Field label="Customer" className="col-span-2">
             <CustomerPicker value={owner} onChange={setOwner} />
+          </Field>
+        )}
+        {vehicle && (
+          <Field label="Owner (customer)" className="col-span-2"
+            hint={moved && vehicle.openWork?.length ? `${vehicle.openWork.length} open estimate/job card(s) stay with ${ownerName ?? vehicle.customerName}: ${vehicle.openWork.join(", ")}` : undefined}>
+            <CustomerPicker value={owner} onChange={(c) => c && setOwner({ id: c.id, name: c.name })} />
           </Field>
         )}
         <PlateField label="Plate number" className="col-span-2" before={vehicle?.plate} {...box("plate")} required autoFocus defaultEmirate={settings?.garage.emirate} />

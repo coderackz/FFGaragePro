@@ -18,7 +18,7 @@ export function CustomerPicker({ value, onChange, onCreate, disabled }: { value:
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    get<{ customers: Customer[] }>(`/api/customers?q=${encodeURIComponent(query)}`)
+    get<{ customers: Customer[] }>(`/api/customers?q=${encodeURIComponent(query)}&archived=hide`)
       .then((r) => alive && (setResults(r.customers.slice(0, 30)), setActive(0)))
       .catch(() => undefined);
     return () => {

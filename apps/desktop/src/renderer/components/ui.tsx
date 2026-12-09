@@ -178,7 +178,7 @@ const statusTone: Record<string, string> = {
   paid: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   part_received: "bg-amber-50 text-amber-800 ring-amber-200",
   received: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  cancelled: "bg-zinc-100 text-zinc-500 ring-zinc-200 line-through",
+  cancelled: "bg-zinc-100 text-zinc-500 ring-zinc-200",
 };
 
 export function StatusBadge({ status, cancelled }: { status: string; cancelled?: boolean }) {

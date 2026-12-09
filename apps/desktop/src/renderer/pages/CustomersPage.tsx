@@ -12,7 +12,8 @@ export function CustomersPage() {
   const [q, setQ] = useState("");
   const query = useDebounced(q);
   const [limit, showMore] = usePageLimit(query);
-  const { data, loading } = useApi<{ customers: Customer[]; more: boolean }>(`/api/customers?q=${encodeURIComponent(query)}&limit=${limit}`);
+  const [showArchived, setShowArchived] = useState(false);
+  const { data, loading } = useApi<{ customers: Customer[]; more: boolean }>(`/api/customers?q=${encodeURIComponent(query)}&limit=${limit}&archived=${showArchived ? "show" : "hide"}`);
   const [creating, setCreating] = useState(false);
   const { can } = useAuth();
   const navigate = useNavigate();
@@ -23,6 +24,7 @@ export function CustomersPage() {
       <div className="mb-3 flex items-center gap-3">
         <SearchInput value={q} onChange={setQ} placeholder="Search name, phone or plate" />
         {loading && <Spinner className="size-4 text-zinc-400" />}
+        <label className="flex items-center gap-2 text-[13px] text-zinc-600"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="size-4 accent-zinc-900" /> Show archived</label>
       </div>
       <Card padded={false}>
         <Table
@@ -31,7 +33,7 @@ export function CustomersPage() {
           onRowClick={(c) => navigate(`/customers/${c.id}`)}
           empty={!loading && <Empty icon={<Users className="size-10" />} title={q ? "No matching customers" : "No customers yet"}>{q ? "Try a phone number or plate." : "Add your first customer to start an estimate or job card."}</Empty>}
           columns={[
-            { header: "Name", cell: (c) => <span className="font-medium">{c.name}</span> },
+            { header: "Name", cell: (c) => <span className="inline-flex items-center gap-2"><span className="font-medium">{c.name}</span>{c.archivedAt && <Badge>Archived</Badge>}</span> },
             { header: "Type", cell: (c) => <Badge>{c.kind === "company" ? "Company" : "Individual"}</Badge> },
             { header: "Phone", cell: (c) => c.phone ?? "—" },
             { header: "Vehicles", cell: (c) => <span className="font-mono text-[13px]">{c.plates?.join(", ") || "—"}</span> },

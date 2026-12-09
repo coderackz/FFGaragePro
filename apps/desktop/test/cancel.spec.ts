@@ -38,7 +38,7 @@ test("cancel a job card (one part fitted, one back on the shelf) and an issued i
   await expect(page.getByTestId("progress").locator("[aria-current=step]")).toHaveText("In progress");
   expect([await onHand(filter), await onHand(plug)]).toEqual([3, 4]);
 
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel job card", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Cancel JC-00001" })).toBeVisible();
   await expect(dialog.getByText("Parts on this job")).toBeVisible();
@@ -53,7 +53,8 @@ test("cancel a job card (one part fitted, one back on the shelf) and an issued i
   const banner = page.getByTestId("cancelled-banner");
   await expect(banner).toContainText("Cancelled by Rashid Khan on");
   await expect(banner).toContainText("Customer took the car away");
-  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel job card", exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("progress")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Start work" })).toHaveCount(0);
   expect([await onHand(filter), await onHand(plug)]).toEqual([5, 4]); // the filter is back; the plug stays used
   await shot("02-banner");
@@ -70,7 +71,7 @@ test("cancel a job card (one part fitted, one back on the shelf) and an issued i
   const inv = (await api("post", "/api/documents", { type: "invoice", customerId: customer.id, lines: [{ kind: "labour", description: "Diagnosis", qty: 1, unitPriceFils: 10000, discountPct: 0 }] })).document;
   await api("post", `/api/documents/${inv.id}/issue`, {});
   await page.goto(`/#/documents/${inv.id}`);
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel invoice", exact: true }).click();
   await expect(page.getByRole("dialog").getByText(/This issues credit note for AED 105.00\./)).toBeVisible();
   await page.getByRole("dialog").getByLabel("Remark").fill("Billed to the wrong customer");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel invoice" }).click();

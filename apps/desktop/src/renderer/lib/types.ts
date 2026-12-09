@@ -25,12 +25,15 @@ export interface Customer {
   address: string | null; addressParts?: AddressParts; notes: string | null; createdAt: string; plates?: string[];
   creditAllowed?: boolean; creditLimitFils?: number; termsDays?: number | null; discountPct?: number; lpoRequired?: boolean;
   openingBalanceFils?: number; openingBalanceDate?: string | null;
+  /** Archived (hidden from lists and pickers, history kept); on the customer's own page: whether it has history, and the open estimates and job cards. */
+  archivedAt?: string | null; hasHistory?: boolean; openWork?: string[];
   /** Where the account stands: owed (negative = in credit), past due, unallocated payments, over the credit limit. */
   balanceFils?: number; overdueFils?: number; creditFils?: number; openingDueFils?: number; overLimit?: boolean;
 }
 export interface Vehicle {
   id: string; customerId: string; plate: string; make: string | null; model: string | null; year: number | null; vin: string | null;
   engine?: string | null; colour: string | null; odometer: number | null; createdAt: string; customerName?: string;
+  archivedAt?: string | null; hasHistory?: boolean; openWork?: string[];
   /** Which Mulkiya photos are saved. */
   mulkiya?: { front: boolean; back: boolean };
 }
