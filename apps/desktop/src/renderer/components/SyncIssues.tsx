@@ -7,7 +7,7 @@ import { Button, Card } from "./ui";
 interface Issue {
   id: string;
   at: string;
-  kind: "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken";
+  kind: "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing";
   message: string;
 }
 
@@ -17,6 +17,7 @@ const KIND: Record<Issue["kind"], string> = {
   frozen_payroll: "Approved payroll kept",
   frozen_asset: "Sold asset kept",
   unit_taken: "Tyre or battery fitted elsewhere",
+  role_missing: "User left without a role",
   apply_failed: "Change not applied",
 };
 

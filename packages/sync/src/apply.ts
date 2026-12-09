@@ -1,10 +1,11 @@
+import { OWNER_ROLE_ID } from "@ffgp/shared";
 import { adoptAddressText, legacyPaymentReceipt, newId, recomposeAddress, reconcileDocumentStock, releaseOverpayment, type Db } from "@ffgp/server";
 import { changesSince, columns, ownOrigin, syncedColumns, type ChangeEntry, type Row } from "./capture";
 import { recomputeDocument, recomputePart, recomputePurchaseOrder } from "./recompute";
 import { numState, setState } from "./state";
 import { tableInfo, type SyncTable } from "./tables";
 
-export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken";
+export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing";
 
 export interface SyncIssue {
   id: string;
@@ -21,13 +22,22 @@ export interface ApplyResult {
   issues: SyncIssue[];
 }
 
-/** Values that must stay unique in a garage, and how the owner knows them. */
-const UNIQUE: Record<string, { col: string; label: string; activeOnly?: boolean }> = {
+/**
+ * Values that must stay unique in a garage, and how the owner knows them. All ignore case; `trim` ones also ignore
+ * surrounding spaces (as the table's own unique index does).
+ */
+interface Unique { col: string; label: string; activeOnly?: boolean; trim?: boolean }
+const UNIQUE: Record<string, Unique> = {
   vehicles: { col: "plate", label: "Vehicle plate" },
   users: { col: "username", label: "Username" },
   parts: { col: "part_no", label: "Part number", activeOnly: true },
   promo_codes: { col: "code", label: "Promo code" },
+  roles: { col: "name", label: "Role name", trim: true },
 };
+
+/** SQL matching a row whose unique value is the same as the `?` that follows. */
+const sameValue = (u: Unique) => (u.trim ? `lower(trim(${q(u.col)})) = lower(trim(?))` : `${q(u.col)} = ? COLLATE NOCASE`) + (u.activeOnly ? " AND active = 1" : "");
+const shown = (u: Unique, value: unknown) => (u.trim ? String(value).trim() : String(value));
 
 /** What may still change on an issued invoice when it arrives from elsewhere (the issue itself, payments' status). */
 const ISSUED_INVOICE_FIELDS = new Set(["status", "issued_at", "updated_at"]);
@@ -56,8 +66,8 @@ interface Ctx {
   afterWrite: (() => void)[];
 }
 
-function addIssue(c: Ctx, kind: IssueKind, table: string, rowId: string, message: string, detail: unknown = null): void {
-  const issue: SyncIssue = { id: newId(), at: new Date().toISOString(), kind, table, rowId, message, detail };
+function addIssue(c: Ctx, kind: IssueKind, table: string, rowId: string, message: string, detail: unknown = null, id = newId()): void {
+  const issue: SyncIssue = { id, at: new Date().toISOString(), kind, table, rowId, message, detail };
   storeIssue(c.db, issue, c.mode === "cloud" ? c.from : null);
   c.issues.push(issue);
 }
@@ -142,10 +152,10 @@ function hasUnpushedSet(db: Db, own: string, docId: string): boolean {
   return !!db.get("SELECT 1 FROM change_log WHERE origin = ? AND op = 'set' AND row_id = ? AND seq > ?", [own, docId, numState(db, "last_pushed_seq")]);
 }
 
-function freeValue(db: Db, table: string, col: string, base: string, activeOnly?: boolean): string {
+function freeValue(db: Db, table: string, u: Unique, base: string): string {
   for (let n = 2; ; n++) {
     const candidate = `${base} (${n})`;
-    if (!db.get(`SELECT 1 FROM ${q(table)} WHERE ${q(col)} = ? COLLATE NOCASE${activeOnly ? " AND active = 1" : ""}`, [candidate])) return candidate;
+    if (!db.get(`SELECT 1 FROM ${q(table)} WHERE ${sameValue(u)}`, [candidate])) return candidate;
   }
 }
 
@@ -156,10 +166,7 @@ function clash(db: Db, table: string, id: string, values: Row, current: Row | un
   const value = (values[u.col] ?? current?.[u.col]) as string | undefined;
   const active = values.active ?? current?.active ?? 1;
   if (value == null || (u.activeOnly && !active)) return null;
-  const other = db.get<{ id: string }>(
-    `SELECT id FROM ${q(table)} WHERE ${q(u.col)} = ? COLLATE NOCASE AND id <> ?${u.activeOnly ? " AND active = 1" : ""}`,
-    [value, id],
-  );
+  const other = db.get<{ id: string }>(`SELECT id FROM ${q(table)} WHERE ${sameValue(u)} AND id <> ?`, [value, id]);
   return other?.id ?? null;
 }
 
@@ -221,10 +228,10 @@ function upsert(c: Ctx, t: SyncTable, id: string, data: Row, values: Row, curren
   const u = UNIQUE[t.name];
   const other = u && u.col in values ? clash(c.db, t.name, id, values, current) : null;
   if (!other || !u) return writeRow(c, t, id, data, values, current);
-  const taken = String(values[u.col]);
+  const taken = shown(u, values[u.col]);
   if (c.mode === "cloud") {
     // Keep the one that arrived first; the incoming one gets " (2)" and the rename goes back to where it came from.
-    const renamed = freeValue(c.db, t.name, u.col, taken, u.activeOnly);
+    const renamed = freeValue(c.db, t.name, u, taken);
     writeRow(c, t, id, data, { ...values, [u.col]: renamed }, current);
     logOwn(c, t, id, [u.col]);
     addIssue(c, "unique_rename", t.name, id, `${u.label} "${taken}" was added in two places. The one from ${c.from} is now "${renamed}".`, {
@@ -236,7 +243,8 @@ function upsert(c: Ctx, t: SyncTable, id: string, data: Row, values: Row, curren
   }
   // On a PC the cloud's copy is the agreed one, so this PC's own row moves aside.
   const otherRow = getRow(c.db, t, other)!;
-  const renamed = freeValue(c.db, t.name, u.col, String(otherRow[u.col]), u.activeOnly);
+  const mine = shown(u, otherRow[u.col]);
+  const renamed = freeValue(c.db, t.name, u, mine);
   const unpushed = unpushedColumns(c.db, c.own, t.name, other);
   const pushed = unpushed !== "all" && unpushed.size === 0;
   const rename = () => c.db.run(`UPDATE ${q(t.name)} SET ${q(u.col)} = ? WHERE id = ?`, [renamed, other]);
@@ -245,9 +253,9 @@ function upsert(c: Ctx, t: SyncTable, id: string, data: Row, values: Row, curren
     rename();
   } else {
     as(c.db, c.own, null, rename);
-    addIssue(c, "unique_rename", t.name, other, `${u.label} "${otherRow[u.col]}" was also added in ${c.from}. The one on this PC is now "${renamed}".`, {
+    addIssue(c, "unique_rename", t.name, other, `${u.label} "${mine}" was also added in ${c.from}. The one on this PC is now "${renamed}".`, {
       kept: id,
-      value: otherRow[u.col],
+      value: mine,
       renamed,
     });
   }
@@ -332,6 +340,8 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     return true;
   }
   if (t.insertOnly && current) return false;
+  // A deleted role (a built-in one too) isn't brought back by an edit made elsewhere before the delete was known.
+  if (t.name === "roles" && e.op === "update" && !current) return false;
   if (c.mode === "cloud" && !current && refusedPayAgain(c, t.name, data)) return false;
 
   // Which fields to take: at the cloud, what the change changed (or everything for a new row); at a PC, the
@@ -415,7 +425,7 @@ const TABLE_LABELS: Record<string, string> = {
   garage: "the garage details", settings: "a setting", users: "a user", customers: "a customer", vehicles: "a vehicle",
   parts: "a part", suppliers: "a supplier", documents: "a document", purchase_orders: "a purchase order", po_lines: "a purchase order line",
   document_lines: "a document's lines", payments: "a payment", receipts: "a receipt", receipt_allocations: "a payment allocation", document_prints: "a print record", audit_log: "an activity log entry", goods_receipts: "a delivery", goods_receipt_lines: "a delivery line",
-  stock_movements: "a stock movement", promo_codes: "a promo code", message_templates: "a message template",
+  stock_movements: "a stock movement", promo_codes: "a promo code", message_templates: "a message template", roles: "a role",
 };
 
 /** Why a change didn't fit, in words an owner can act on (the database's own message stays in the issue's detail). */
@@ -430,11 +440,15 @@ function plainReason(error: unknown): string {
 
 function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) => [string, number]): number {
   let applied = 0;
+  let rolesOrUsers = false;
   for (const e of entries) {
     const [origin, originSeq] = attribution(e);
     c.db.raw.exec("SAVEPOINT sync_entry");
     try {
-      if (as(c.db, origin, originSeq, () => applyEntry(c, e))) applied++;
+      if (as(c.db, origin, originSeq, () => applyEntry(c, e))) {
+        applied++;
+        if (e.table === "roles" || e.table === "users") rolesOrUsers = true;
+      }
       c.db.raw.exec("RELEASE sync_entry");
     } catch (error) {
       c.db.raw.exec("ROLLBACK TO sync_entry");
@@ -446,6 +460,7 @@ function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) 
     }
   }
   if (c.mode === "cloud") reconcileStock(c);
+  if (rolesOrUsers) flagRoleless(c);
   // Derived figures, from everything this side now has. At the cloud they're its own changes (every PC hears of a
   // status that changed); on a PC they follow from the cloud's changes, so they aren't sent back.
   const recompute = () => {
@@ -486,6 +501,23 @@ function reconcileStock(c: Ctx): void {
     }
     if (c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM stock_movements")!.n === before) continue;
     for (const { part_id } of c.db.all<{ part_id: string }>("SELECT DISTINCT part_id FROM stock_movements WHERE document_id = ?", [docId])) c.touched.parts.add(part_id);
+  }
+}
+
+/**
+ * A role deleted on one PC while another gave it to someone (neither knew): that user has no access until the Owner
+ * gives them a role. Each place that sees it says so, with the same id (per user and role), so it is stored once.
+ */
+function flagRoleless(c: Ctx): void {
+  const users = c.db.all<{ id: string; name: string; role: string }>(
+    "SELECT id, name, role FROM users u WHERE active = 1 AND role <> ? AND NOT EXISTS (SELECT 1 FROM roles r WHERE r.id = u.role)",
+    [OWNER_ROLE_ID],
+  );
+  for (const u of users) {
+    const id = `role_missing-${u.id}-${u.role}`;
+    if (c.db.get("SELECT 1 FROM sync_issues WHERE id = ?", [id])) continue;
+    addIssue(c, "role_missing", "users", u.id,
+      `${u.name} has no role (it was deleted on another PC). They can't use the app until the Owner gives them a role.`, { role: u.role }, id);
   }
 }
 

@@ -1823,6 +1823,27 @@ ALTER TABLE users_new RENAME TO users;
       for (const r of BUILT_IN_ROLES) add(r.id, r.name, r.permissions, r.discountFrom ? limits[r.discountFrom] : 0);
     },
   },
+  {
+    id: 35,
+    // Sync issues gain "a user's role was deleted on another PC".
+    sql: `
+CREATE TABLE sync_issues_new (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing')),
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail TEXT,
+  dismissed_at TEXT,
+  for_device TEXT
+);
+INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+DROP TABLE sync_issues;
+ALTER TABLE sync_issues_new RENAME TO sync_issues;
+CREATE INDEX sync_issues_device ON sync_issues(for_device);
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */
