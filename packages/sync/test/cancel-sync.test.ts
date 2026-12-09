@@ -201,9 +201,10 @@ describe("cancel conflicts refereed by the cloud", () => {
       expect((await call(app, "POST", `/api/documents/${invId}/issue`, t, {})).status).toBe(200);
     });
     const { A, B, C, token } = g;
-    expect((await call(A, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P1" })).status).toBe(200);
+    const atA = await call(A, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P1" });
     await new Promise((r) => setTimeout(r, 5));
-    expect((await call(B, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P2" })).status).toBe(200);
+    const atB = await call(B, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P2" });
+    expect([atA.status, atB.status]).toEqual([200, 200]);
     g.settle(aFirst);
 
     const [winner, loser, loserCode] = aFirst ? [A, B, "P2"] : [B, A, "P1"];
@@ -211,8 +212,10 @@ describe("cancel conflicts refereed by the cloud", () => {
     expect(stood.cancel_remark).toBe(aFirst ? "From P1" : "From P2");
     for (const app of [A, B, C]) expect(doc(app, invId)).toEqual(stood);
     const number = C.db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [invId])!.number;
+    // The losing PC's own credit note, from its cancel.
+    const loserCn = (aFirst ? atB : atA).body.document.cancelledBy.creditNote as string;
     expect(issues(C).map((i) => [i.kind, i.message, i.for_device])).toEqual([
-      ["cancel_dropped", `${number} was already cancelled on another PC, so it wasn't cancelled again.`, loserCode],
+      ["cancel_dropped", `${number} was already cancelled on another PC, so it wasn't cancelled again. ${loserCn} still stands, so Ahmed has been credited twice — check their balance.`, loserCode],
     ]);
     // The invoice names the credit note of the cancel that stood, everywhere.
     const cancelledBy = async (app: App) => (await call(app, "GET", `/api/documents/${invId}`, token)).body.document.cancelledBy;

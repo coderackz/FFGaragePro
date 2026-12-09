@@ -313,7 +313,13 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
     && current.type === "invoice" && current.cancelled_from !== "draft") {
     const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
     logOwn(c, t, id, differs);
-    addIssue(c, "cancel_dropped", "documents", id, `${docNumber(c.db, id)} was already cancelled on another PC, so it wasn't cancelled again.`, {
+    // That place's credit note (made at the very moment of its cancel, as the invoice names it) still stands.
+    const cn = c.db.get<{ number: string }>(
+      "SELECT number FROM documents WHERE source_id = ? AND type = 'credit_note' AND created_at = ? ORDER BY seq LIMIT 1", [id, values.cancelled_at as string],
+    )?.number ?? "Its credit note";
+    const customer = c.db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [current.customer_id as string])?.name ?? "the customer";
+    addIssue(c, "cancel_dropped", "documents", id,
+      `${docNumber(c.db, id)} was already cancelled on another PC, so it wasn't cancelled again. ${cn} still stands, so ${customer} has been credited twice — check their balance.`, {
       fields: Object.fromEntries(differs.map((k) => [k, values[k]])),
     });
     return true;
