@@ -2,8 +2,9 @@ import clsx from "clsx";
 import { FileText, Plus } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { DOC_LABELS, DOC_STATUSES, STATUS_LABELS, type DocType } from "@ffgp/shared";
+import { DOC_LABELS, DOC_STATUSES, docAction, STATUS_LABELS, type DocType } from "@ffgp/shared";
 import { Button, Card, Empty, PageHeader, SearchInput, Spinner, StatusBadge, Table } from "../components/ui";
+import { useAuth } from "../lib/auth";
 import { formatAED, formatDate } from "../lib/format";
 import type { DocumentSummary } from "../lib/types";
 import { useApi, useDebounced } from "../lib/useApi";
@@ -16,6 +17,7 @@ const SUBTITLES: Record<DocType, string> = {
 };
 
 export function DocumentsPage({ type }: { type: DocType }) {
+  const { can } = useAuth();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<string>("");
   const query = useDebounced(q);
@@ -28,7 +30,7 @@ export function DocumentsPage({ type }: { type: DocType }) {
       <PageHeader
         title={`${label}s`}
         subtitle={SUBTITLES[type]}
-        actions={type === "credit_note" ? undefined : <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate(`/documents/new/${type}`)}>New {label.toLowerCase()}</Button>}
+        actions={type === "credit_note" || !can(docAction(type, "edit")) ? undefined : <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate(`/documents/new/${type}`)}>New {label.toLowerCase()}</Button>}
       />
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">

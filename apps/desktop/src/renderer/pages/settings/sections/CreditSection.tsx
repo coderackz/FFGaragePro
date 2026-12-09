@@ -20,7 +20,7 @@ export function CreditSection() {
           options={[
             { value: "warn", label: "Warn", hint: "Issue the invoice and show a warning" },
             { value: "block", label: "Block", hint: "Don't issue invoices or open job cards over the limit" },
-            { value: "approve", label: "Owner approves", hint: "The Owner types their password to allow it" },
+            { value: "approve", label: "Someone allowed approves", hint: "Someone whose role allows going over the credit limit types their username and password to allow it" },
           ]}
         />
         <p className="mt-3 text-sm text-zinc-600">Checked when an invoice is issued and when a job card is opened. Set each customer's limit on their page.</p>

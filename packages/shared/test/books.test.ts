@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleOf } from "./role-of";
 import { can, DEFAULT_CHART, DEFAULT_SETTINGS, journalDraftSchema, SYSTEM_ACCOUNTS } from "../src";
 
 const TYPE_BY_DIGIT = { "1": "asset", "2": "liability", "3": "equity", "4": "income", "5": "cost_of_sales", "6": "expense" } as const;
@@ -40,10 +41,10 @@ describe("books settings and permissions", () => {
   });
 
   it("permissions", () => {
-    expect(can("accountant", "books.view")).toBe(true);
-    expect(can("accountant", "books.post")).toBe(true);
-    expect(can("accountant", "books.lock")).toBe(false);
-    expect(can("owner", "books.lock")).toBe(true);
-    for (const a of ["books.view", "books.post", "books.lock"] as const) expect(can("advisor", a)).toBe(false);
+    expect(can(roleOf("accountant"), "books.view")).toBe(true);
+    expect(can(roleOf("accountant"), "books.post")).toBe(true);
+    expect(can(roleOf("accountant"), "books.lock")).toBe(false);
+    expect(can(roleOf("owner"), "books.lock")).toBe(true);
+    for (const a of ["books.view", "books.post", "books.lock"] as const) expect(can(roleOf("advisor"), a)).toBe(false);
   });
 });

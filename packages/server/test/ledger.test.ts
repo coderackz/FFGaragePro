@@ -94,7 +94,7 @@ describe("customer ledger", () => {
     expect((await call(app, "PATCH", `/api/customers/${customer.id}`, advisor, { phone: "050 5" })).status).toBe(200);
     const refused = await call(app, "PATCH", `/api/customers/${customer.id}`, advisor, { creditLimitFils: 9_000_000 });
     expect(refused.status).toBe(403);
-    expect(refused.body.error).toBe("Only the Owner or an Accountant can change a customer's credit terms");
+    expect(refused.body.error).toBe("Your role can't change a customer's credit terms. Ask someone who can record customer payments.");
     expect((await call(app, "POST", "/api/customers", advisor, { name: "New Co", creditAllowed: true })).status).toBe(403);
   });
 

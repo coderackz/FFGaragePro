@@ -9,15 +9,21 @@ import { approveSettlement, editSettlement, getSettlement, markSettlementPaid, o
 
 export interface PayrollRouteOptions { posts: boolean }
 
-/** Payroll: employees, leave, advances (Owner and Accountant only: advisors never see salaries). */
+/** Payroll: employees, leave, advances (HR & payroll only: nobody else sees salaries). */
 export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRouteOptions): void {
   const manager = (req: Parameters<typeof sessionUser>[1]) => {
     const user = sessionUser(db, req);
     requireAction(user, "payroll.manage");
     return user;
   };
+  /** Reading: HR & payroll View. */
+  const viewer = (req: Parameters<typeof sessionUser>[1]) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payroll.view");
+    return user;
+  };
   app.get<{ Querystring: { includeLeft?: string } }>("/api/employees", async (req) => {
-    manager(req);
+    viewer(req);
     return { employees: listEmployees(db, { includeLeft: req.query.includeLeft === "1" }) };
   });
   app.post("/api/employees", async (req) => {
@@ -25,7 +31,7 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { employee: createEmployee(db, req.body) };
   });
   app.get<{ Params: { id: string } }>("/api/employees/:id", async (req) => {
-    manager(req);
+    viewer(req);
     return { employee: getEmployee(db, req.params.id) };
   });
   app.patch<{ Params: { id: string } }>("/api/employees/:id", async (req) => {
@@ -49,7 +55,7 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { advance: cancelAdvance(db, req.params.id, req.params.advanceId) };
   });
   app.get("/api/payroll/runs", async (req) => {
-    manager(req);
+    viewer(req);
     return { runs: listRuns(db) };
   });
   app.post<{ Body: { month?: string } }>("/api/payroll/runs", async (req) => {
@@ -57,7 +63,7 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { run: openRun(db, req.body?.month, user.id) };
   });
   app.get<{ Params: { id: string } }>("/api/payroll/runs/:id", async (req) => {
-    manager(req);
+    viewer(req);
     return { run: getRun(db, req.params.id) };
   });
   app.patch<{ Params: { id: string; employeeId: string } }>("/api/payroll/runs/:id/lines/:employeeId", async (req) => {
@@ -74,7 +80,7 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { run: approveRun(db, req.params.id, user.id, { netWpsFils: (req.body as { netWpsFils?: unknown } | undefined)?.netWpsFils, posts: options.posts }) };
   });
   app.get<{ Params: { id: string } }>("/api/payroll/runs/:id/wps", async (req) => {
-    manager(req);
+    viewer(req);
     return wpsFile(db, req.params.id);
   });
   app.post<{ Params: { id: string }; Body: { date?: string; bankAccountId?: string } }>("/api/payroll/runs/:id/wps-paid", async (req) => {
@@ -84,11 +90,11 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { run: markBonusPaid(db, req.params.id, req.body ?? {}, manager(req).id) };
   });
   app.get<{ Params: { id: string } }>("/api/payroll/runs/:id/bonus-voucher", async (req) => {
-    manager(req);
+    viewer(req);
     return bonusVoucher(db, req.params.id);
   });
   app.get<{ Params: { id: string } }>("/api/payroll/runs/:id/payslips", async (req) => {
-    manager(req);
+    viewer(req);
     return { payslips: payslips(db, req.params.id) };
   });
   app.post<{ Params: { id: string } }>("/api/employees/:id/settlement", async (req) => {
@@ -96,7 +102,7 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { settlement: openSettlement(db, req.params.id, user.id) };
   });
   app.get<{ Params: { id: string } }>("/api/employees/:id/settlement", async (req) => {
-    manager(req);
+    viewer(req);
     return { settlement: getSettlement(db, req.params.id) };
   });
   app.patch<{ Params: { id: string } }>("/api/settlements/:id", async (req) => {
@@ -113,11 +119,11 @@ export function payrollRoutes(app: FastifyInstance, db: Db, options: PayrollRout
     return { settlement: markSettlementPaid(db, req.params.id, req.body ?? {}, user.id) };
   });
   app.get<{ Params: { id: string } }>("/api/payroll/runs/:id/messages", async (req) => {
-    manager(req);
+    viewer(req);
     return { messages: payslipMessages(db, req.params.id) };
   });
   app.get("/api/payroll/expiring", async (req) => {
-    manager(req);
+    viewer(req);
     return { documents: expiringDocuments(db) };
   });
 }

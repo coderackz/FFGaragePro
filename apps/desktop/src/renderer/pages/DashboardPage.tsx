@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth";
 import { formatAED, formatDate } from "../lib/format";
 import type { BackupStatus, DocumentSummary, Part, BuyerList } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { dashboardParts } from "./dashboardParts";
 
 /** PC holding the garage: a red notice when backups have stopped (folder gone, or nothing for over 3 days). */
 function BackupWarning() {
@@ -30,12 +31,15 @@ function BackupWarning() {
 }
 
 export function DashboardPage() {
-  const { user, canSee } = useAuth();
+  const auth = useAuth();
+  const { user } = auth;
   const navigate = useNavigate();
-  const estimates = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=estimate");
-  const jobs = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=jobcard");
-  const invoices = useApi<{ documents: DocumentSummary[] }>("/api/documents?type=invoice");
-  const lowStock = useApi<{ parts: Part[] }>("/api/parts?lowStock=1&active=1");
+  // Only what the user's role opens is asked for (the server refuses the rest).
+  const show = dashboardParts(auth);
+  const estimates = useApi<{ documents: DocumentSummary[] }>(show.jobs ? "/api/documents?type=estimate" : null);
+  const jobs = useApi<{ documents: DocumentSummary[] }>(show.jobs ? "/api/documents?type=jobcard" : null);
+  const invoices = useApi<{ documents: DocumentSummary[] }>(show.invoices ? "/api/documents?type=invoice" : null);
+  const lowStock = useApi<{ parts: Part[] }>(show.lowStock ? "/api/parts?lowStock=1&active=1" : null);
   const lowCount = lowStock.data?.parts.length ?? 0;
 
   const stats = useMemo(() => {
@@ -63,22 +67,28 @@ export function DashboardPage() {
       <PageHeader
         title={`${greeting}, ${user?.name.split(" ")[0]}`}
         subtitle={formatDate(new Date().toISOString())}
-        actions={
+        actions={show.newDocuments && (
           <>
             <Button icon={<FileText className="size-4" />} onClick={() => navigate("/documents/new/estimate")}>New estimate</Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/documents/new/jobcard")}>New job card</Button>
           </>
-        }
+        )}
       />
       <BackupWarning />
-      <FailedMessagesCard />
-      <StatementsDueCard />
-      <div className="mb-5 grid grid-cols-4 gap-4">
-        <Stat to="/estimates" label="Estimates awaiting reply" value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />
-        <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />
-        <Stat to="/invoices" label="Unpaid invoices" value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />
-        <Stat to="/invoices" label="Outstanding" value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />
-      </div>
+      {show.failedMessages && <FailedMessagesCard />}
+      {show.statementsDue && <StatementsDueCard />}
+      {show.tiles.length > 0 && (
+        <div className="mb-5 grid grid-cols-4 gap-4">
+          {show.tiles.map((tile) => {
+            switch (tile) {
+              case "Estimates awaiting reply": return <Stat key={tile} to="/estimates" label={tile} value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />;
+              case "Jobs in the workshop": return <Stat key={tile} to="/jobcards" label={tile} value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />;
+              case "Unpaid invoices": return <Stat key={tile} to="/invoices" label={tile} value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />;
+              case "Outstanding": return <Stat key={tile} to="/invoices" label={tile} value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />;
+            }
+          })}
+        </div>
+      )}
       {lowCount > 0 && (
         <Link to="/parts?lowStock=1" data-testid="low-stock" className="mb-5 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 hover:bg-amber-100">
           <Package className="size-4" />
@@ -86,9 +96,9 @@ export function DashboardPage() {
           <span className="ml-auto font-medium">View</span>
         </Link>
       )}
-      {canSee("purchases.manage") && <RequestsWaiting />}
-      {canSee("payroll.manage") && <ExpiringDocuments />}
-      <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
+      {show.partsRequests && <RequestsWaiting />}
+      {show.expiringDocuments && <ExpiringDocuments />}
+      {show.jobs && <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
         <Table
           rows={stats.openJobs.slice(0, 12)}
           rowKey={(d) => d.id}
@@ -103,7 +113,7 @@ export function DashboardPage() {
             { header: "Value", cell: (d) => formatAED(d.grossFils), align: "right" },
           ]}
         />
-      </Card>
+      </Card>}
       <div className="mt-5 text-xs text-zinc-400"><Receipt className="mr-1 inline size-3" />All amounts in AED including VAT.</div>
     </>
   );

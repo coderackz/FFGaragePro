@@ -20,7 +20,7 @@ const day = (ymd: string) => formatDate(`${ymd}T00:00:00.000Z`);
 
 /** Whether the books agree with the workshop, entries posted after a lock, and parts still in work in progress. */
 export function HealthPage() {
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const { data, reload } = useApi<Health>("/api/books/health");
   const [busy, setBusy] = useState(false);
   if (!data) return <Spinner />;
@@ -52,7 +52,7 @@ export function HealthPage() {
                 </span>
               </span>
               <span className="flex items-center gap-3">
-                {!c.ok && c.key === "inventory" && canSee("books.post") && data.posts && <Button size="sm" busy={busy} onClick={() => void revalue()}>Revalue stock</Button>}
+                {!c.ok && c.key === "inventory" && can("books.post") && data.posts && <Button size="sm" busy={busy} onClick={() => void revalue()}>Revalue stock</Button>}
                 <span className={c.ok ? "text-sm font-medium text-emerald-700" : "text-sm font-medium text-red-700"}>{c.ok ? "OK" : "Check"}</span>
               </span>
             </li>

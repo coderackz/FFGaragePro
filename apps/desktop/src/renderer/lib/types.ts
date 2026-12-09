@@ -1,7 +1,20 @@
-import type { AddressParts, DocType, LineCondition, LineKind, Role } from "@ffgp/shared";
+import type { Action, AddressParts, DocType, LineCondition, LineKind, RolePermissions } from "@ffgp/shared";
 export type { Contact } from "@ffgp/shared";
 
-export interface User { id: string; name: string; username: string; role: Role; active?: boolean; createdAt?: string }
+/** The signed-in user, as `/api/me` gives them. */
+export interface User {
+  id: string; name: string; username: string;
+  /** The role id. */
+  role: string;
+  /** The role's name; null when the role was removed (deleted on another PC). */
+  roleName: string | null;
+  owner: boolean;
+  /** What the role allows. */
+  permissions: Action[];
+  maxDiscountPct: number;
+}
+/** A user as Settings → Users & roles lists them (`/api/users`). */
+export interface UserRow { id: string; name: string; username: string; role: string; active: boolean; createdAt: string }
 /** A PC's backup folder and newest backup (filled by the main process). */
 export interface BackupStatus { folder: string; folderOk: boolean; last: string | null; keepDays: number }
 
@@ -238,3 +251,6 @@ export interface Message {
   /** To a vendor, about this order or request. */
   purchaseOrderId?: string | null; supplierId?: string | null;
 }
+
+/** A role as Users & roles lists it (`/api/roles`). */
+export interface RoleRow { id: string; name: string; permissions: RolePermissions; maxDiscountPct: number; builtIn: string | null; owner: boolean; userCount: number }

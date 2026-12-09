@@ -20,7 +20,7 @@ const REASONS: Record<StockMovement["reason"], string> = {
 
 export function PartPage() {
   const { id } = useParams();
-  const { can } = useAuth();
+  const { can, canSee } = useAuth();
   const { data, error, reload } = useApi<{ part: Part; movements: StockMovement[] }>(`/api/parts/${id}`);
   const [editing, setEditing] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
@@ -88,7 +88,7 @@ export function PartPage() {
                 header: "Ref",
                 cell: (m) =>
                   m.documentId ? <Link className="font-mono text-brand-700 hover:underline" to={`/documents/${m.documentId}`}>{m.documentNumber}</Link>
-                  : m.purchaseOrderId && can("purchases.manage") ? <Link className="font-mono text-brand-700 hover:underline" to={`/purchase-orders/${m.purchaseOrderId}`}>{m.purchaseOrderNumber}</Link>
+                  : m.purchaseOrderId && canSee("purchases.view") ? <Link className="font-mono text-brand-700 hover:underline" to={`/purchase-orders/${m.purchaseOrderId}`}>{m.purchaseOrderNumber}</Link>
                   : m.purchaseOrderId ? <span className="font-mono">{m.purchaseOrderNumber}</span>
                   : <span className="text-zinc-500">{m.note ?? "—"}</span>,
               },

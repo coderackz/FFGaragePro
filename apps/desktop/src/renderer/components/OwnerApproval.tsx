@@ -5,8 +5,8 @@ import { Button, Field, Input, Modal } from "./ui";
 import { PasswordField } from "./fields";
 
 /**
- * "Owner approval": when a save is refused because a discount is over the user's limit, asks for the Owner's
- * username and password on the spot and retries with them. `withApproval(send)` runs `send()` and, on a
+ * Approval box: when a save is refused because a discount or credit is over what the user may do, asks for an
+ * approver's username and password on the spot and retries with them. `withApproval(send)` runs `send()` and, on a
  * discount_approval refusal, asks and calls `send(approval)` until it works or the person cancels.
  */
 export function useOwnerApproval() {
@@ -36,9 +36,9 @@ export function useOwnerApproval() {
       } catch (err) {
         // Any "…_approval" refusal: a discount over the limit, going over a credit limit.
         if (!(err instanceof ApiError) || !err.code?.endsWith("_approval")) throw err;
-        message = approval ? "That username or password isn't right. Ask the Owner to try again." : err.message;
+        message = !approval || err.code === "not_allowed_approval" ? err.message : "That username or password isn't right. Ask the person approving to try again.";
         const given = await request(message);
-        if (!given) throw new Error("Not done: it needs the Owner's approval.");
+        if (!given) throw new Error("Not done: it needs approval.");
         approval = given;
       }
     }
@@ -52,14 +52,14 @@ export function useOwnerApproval() {
   const dialog = (
     <Modal
       open={!!ask}
-      title="Owner approval"
+      title="Approval"
       onClose={() => finish(null)}
-      footer={<><Button onClick={() => finish(null)}>Cancel</Button><Button variant="primary" type="submit" form="owner-approval">Approve</Button></>}
+      footer={<><Button onClick={() => finish(null)}>Cancel</Button><Button variant="primary" type="submit" form="approval">Approve</Button></>}
     >
-      <form id="owner-approval" onSubmit={submit} className="space-y-3">
-        <p className="text-sm text-zinc-700">{ask?.message.replace(/\.?$/, ".")} The Owner types their username and password to approve it.</p>
-        <Field label="Owner's username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" autoFocus required /></Field>
-        <PasswordField label="Owner's password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" required />
+      <form id="approval" onSubmit={submit} className="space-y-3">
+        <p className="text-sm text-zinc-700">{ask?.message.replace(/\.?$/, ".")} Someone allowed to approve: username and password.</p>
+        <Field label="Username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" autoFocus required /></Field>
+        <PasswordField label="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" required />
       </form>
     </Modal>
   );

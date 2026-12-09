@@ -1,4 +1,4 @@
-import { formatAED, formatDay, ROLE_LABELS, type Role } from "@ffgp/shared";
+import { BUILT_IN_ROLES, formatAED, formatDay, OWNER_ROLE_ID } from "@ffgp/shared";
 
 export interface AuditEntry {
   id: string;
@@ -34,13 +34,15 @@ const FIELD_NAMES: Record<string, string> = {
   estimatePrefix: "Estimate prefix", jobcardPrefix: "Job card prefix", invoicePrefix: "Invoice prefix", purchaseOrderPrefix: "Purchase order prefix",
   estimateStart: "Next estimate number", jobcardStart: "Next job card number", invoiceStart: "Next invoice number", purchaseOrderStart: "Next purchase order number",
   pricesIncludeVat: "Prices include VAT", returnPeriod: "VAT return period", firstPeriodStart: "First VAT period starts",
-  labourRateFils: "Labour rate", partsMarkupPct: "Parts markup", maxDiscountAccountantPct: "Largest discount (Admin / Accountant)",
-  maxDiscountAdvisorPct: "Largest discount (Service Advisor)", discountConfirmAbovePct: "Confirm discounts above", belowZero: "Stock below zero", defaultReorderLevel: "Default reorder level",
+  labourRateFils: "Labour rate", partsMarkupPct: "Parts markup", discountConfirmAbovePct: "Confirm discounts above", belowZero: "Stock below zero", defaultReorderLevel: "Default reorder level",
   idleLockMinutes: "Lock screen after (minutes)", defaultTermsDays: "Default payment terms (days)", overLimit: "Over the credit limit",
   establishmentId: "MOHRE establishment ID", employerRoutingCode: "Employer's bank routing code", bonusInWps: "Bonus in WPS",
   gratuityDayRate: "Gratuity day rate", gratuityCap: "Gratuity cap", leaveBasis: "Leave not taken paid on", salaryDayRate: "Salary day rate",
   creditNotePrefix: "Credit note prefix", receiptPrefix: "Receipt prefix", creditNoteStart: "Next credit note number", receiptStart: "Next receipt number", role: "Role", active: "Active", passwordChanged: "Password",
 };
+
+/** Role names for the log: the Owner and the starter roles (a role the Owner made shows its id). */
+const ROLE_NAMES: Record<string, string> = { [OWNER_ROLE_ID]: "Owner", ...Object.fromEntries(BUILT_IN_ROLES.map((r) => [r.id, r.name])) };
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -50,7 +52,7 @@ function value(field: string, v: unknown): string {
   if (typeof v === "boolean") return field === "passwordChanged" ? "changed" : v ? "Yes" : "No";
   if (field.endsWith("Fils") && typeof v === "number") return formatAED(v);
   if (field.endsWith("Pct") && typeof v === "number") return `${v}%`;
-  if (field === "role" && typeof v === "string" && v in ROLE_LABELS) return ROLE_LABELS[v as Role];
+  if (field === "role" && typeof v === "string" && Object.hasOwn(ROLE_NAMES, v)) return ROLE_NAMES[v]!;
   if (typeof v === "string" && ["warn", "block", "approve", "plain", "letterhead", "quarterly", "monthly"].includes(v)) return capital(v);
   return String(v);
 }
@@ -78,6 +80,18 @@ export function describeAudit(e: AuditEntry): string {
       const { username, ...rest } = e.before ?? {};
       return `Changed user ${username ?? ""} — ${changes(rest, e.after)}`;
     }
+    case "role.create":
+      return `Added role ${after.name}`;
+    case "role.update": {
+      const was = e.before ?? {};
+      const bits: string[] = [];
+      if (after.name !== was.name) bits.push(`renamed from ${was.name}`);
+      if (JSON.stringify(after.permissions) !== JSON.stringify(was.permissions)) bits.push("changed what it can do");
+      if (after.maxDiscountPct !== was.maxDiscountPct) bits.push(`discount limit ${was.maxDiscountPct}% → ${after.maxDiscountPct}%`);
+      return `Changed role ${after.name}${bits.length ? ` — ${bits.join("; ")}` : ""}`;
+    }
+    case "role.delete":
+      return `Removed role ${(e.before ?? {}).name}`;
     case "discount.confirm":
       return `Gave a ${after.pct}% discount on ${after.document ?? "a document"}: ${after.remark ?? ""}`;
     case "document.dated":

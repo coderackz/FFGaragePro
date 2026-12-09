@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import {
-  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
+  type ApprovalInput, CONVERTS_TO, DEFAULT_SETTINGS, docAction, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
 } from "@ffgp/shared";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
@@ -30,6 +30,7 @@ import { DocumentDates } from "../components/document/DocumentDates";
 import { useOwnerApproval } from "../components/OwnerApproval";
 import { printDocument } from "../print/print";
 import { MessageLog } from "../components/MessageLog";
+import { NoAccessPage } from "./NoAccessPage";
 import { afterAction, askToSend, documentRequest, receiptRequest } from "../messages/triggers";
 import type { MessageEvent } from "@ffgp/shared";
 import type { Message, Receipt } from "../lib/types";
@@ -88,7 +89,7 @@ function DocumentScreen() {
   const params = useParams();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const { garage, settings, can, readOnly } = useAuth();
+  const { garage, settings, can, canSee } = useAuth();
   const isNew = !params.id;
   const docQuery = useApi<{ document: DocumentFull }>(isNew ? null : `/api/documents/${params.id}`);
   const doc = docQuery.data?.document ?? null;
@@ -158,7 +159,7 @@ function DocumentScreen() {
     const first = doc.id !== loadedId.current;
     loadedId.current = doc.id;
     if (first) driverPhoneBefore.current = doc.driverPhone ?? "";
-    const local = first && doc.editable && !readOnly ? readLocalDraft<LocalCopy>(keyFor(doc.id)) : null;
+    const local = first && doc.editable && can(docAction(doc.type, "edit")) ? readLocalDraft<LocalCopy>(keyFor(doc.id)) : null;
     if (local && local.draft.base === doc.updatedAt) {
       setDraft(local.draft.draft);
       markDirty(true);
@@ -178,7 +179,7 @@ function DocumentScreen() {
   }, [doc]);
   // A new document: this PC's unsaved one of this type, if any.
   useEffect(() => {
-    if (!isNew || readOnly) return;
+    if (!isNew || !can(docAction(type, "edit"))) return;
     const local = readLocalDraft<LocalCopy>(keyFor(null));
     if (local) {
       setDraft(local.draft.draft);
@@ -209,7 +210,8 @@ function DocumentScreen() {
     if (v && !draftRef.current.vehicleId) update({ vehicleId: v.id, odometer: draftRef.current.odometer ?? v.odometer });
   }, [customerDetail.data]);
 
-  const editable = !readOnly && (isNew || (doc?.editable ?? false));
+  // The user's role may change this kind of document, now (a read-only garage changes nothing).
+  const editable = can(docAction(type, "edit")) && (isNew || (doc?.editable ?? false));
   const vatRate = garage?.vatRateBp ?? 500;
   // A saved document keeps the VAT choice it was created with; a new one follows Settings → Tax.
   const includeVat = doc ? doc.pricesIncludeVat : (settings?.tax.pricesIncludeVat ?? false);
@@ -378,15 +380,15 @@ function DocumentScreen() {
 
   /** The event's message, if it's on (Settings → Messages): sent automatically or the Send dialog opens. */
   const message = (event: MessageEvent, d: DocumentFull) => {
-    if (garage) void afterAction(documentRequest(event, d, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
+    if (garage) void afterAction(documentRequest(event, d, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS, can("messages.send"));
   };
 
   /** A payment was just recorded: its receipt's message. */
   const paymentMessage = async (d: DocumentFull) => {
     const receiptId = d.payments.at(-1)?.receiptId;
-    if (!receiptId || !garage) return;
+    if (!receiptId || !garage || !can("messages.send")) return;
     const { receipt } = await get<{ receipt: Receipt }>(`/api/receipts/${receiptId}`);
-    await afterAction(receiptRequest(receipt, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
+    await afterAction(receiptRequest(receipt, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS, true);
   };
 
   /** Send on the page: the message that fits the document now (an estimate sent before becomes "extra work"). */
@@ -614,10 +616,12 @@ function DocumentScreen() {
     await printDocument(document, garage, settings ?? DEFAULT_SETTINGS, mode);
   });
 
+  if (!isNew && docQuery.status === 403) return <NoAccessPage />;
   if (!isNew && docQuery.error) return <Empty title="Document not found">{docQuery.error}</Empty>;
   if (!isNew && !doc) return <Spinner />;
   if (!DOC_LABELS[type]) return <Empty title="Unknown document type" />;
   if (isNew && type === "credit_note") return <Empty title="Credit notes are made from an invoice">Open the issued invoice and choose “Credit note”.</Empty>;
+  if (isNew && !canSee(docAction(type, "edit"))) return <NoAccessPage />;
 
   const next = CONVERTS_TO[type];
   const isInvoice = type === "invoice";
@@ -655,22 +659,22 @@ function DocumentScreen() {
               <>
                 <Button icon={<Printer className="size-4" />} busy={busy === "print"} onClick={() => onPrint("print")}>Print</Button>
                 <Button icon={<FileDown className="size-4" />} busy={busy === "pdf"} onClick={() => onPrint("pdf")}>PDF</Button>
-                {type !== "credit_note" && !(isInvoice && doc.status === "draft") && (
+                {type !== "credit_note" && !(isInvoice && doc.status === "draft") && can("messages.send") && (
                   <Button icon={<Send className="size-4" />} busy={busy === "send"} onClick={onSend}>Send</Button>
                 )}
               </>
             )}
-            {doc && MANUAL[type].includes(doc.status) && (
+            {doc && MANUAL[type].includes(doc.status) && can(docAction(type, "edit")) && (
               <Select value={doc.status} onChange={(e) => onStatus(e.target.value)} className="w-40" disabled={busy !== null} aria-label="Status">
                 {MANUAL[type].map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
               </Select>
             )}
-            {doc && type === "jobcard" && doc.status !== "converted" && can("documents.edit") && (
+            {doc && type === "jobcard" && doc.status !== "converted" && can(docAction(type, "edit")) && (
               <Button icon={<FilePen className="size-4" />} busy={busy === "estimate"} onClick={onEstimate}>
                 {!doc.estimate ? "Create estimate" : ["approved", "converted"].includes(doc.estimate.status) ? "Re-estimate" : `Update ${doc.estimate.number}`}
               </Button>
             )}
-            {doc && type === "jobcard" && can("documents.edit") && (
+            {doc && type === "jobcard" && can(docAction(type, "edit")) && (
               <>
                 {doc.status === "open" && (!doc.estimate || doc.estimate.status === "converted") && (
                   <Button onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
@@ -686,16 +690,16 @@ function DocumentScreen() {
                 {doc.status === "completed" && <Button busy={busy === "step:reopen"} onClick={() => onStep("reopen")}>Reopen</Button>}
               </>
             )}
-            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && canSignOnline() && (
+            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can(docAction(type, "edit")) && canSignOnline() && (
               <Button onClick={() => run("link", async () => { if (await saveFirst()) setLinking(true); })}>Signing link</Button>
             )}
-            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can("documents.edit") && (
+            {doc && type === "estimate" && ["draft", "sent"].includes(doc.status) && can(docAction(type, "edit")) && (
               <Button icon={<ClipboardCheck className="size-4" />} onClick={() => run("approve", async () => { if (await saveFirst()) setApproving(true); })}>Record approval</Button>
             )}
-            {doc && type === "estimate" && doc.status !== "draft" && can("documents.edit") && (doc.status !== "converted" || doc.derived) && (
+            {doc && type === "estimate" && doc.status !== "draft" && can(docAction(type, "edit")) && (doc.status !== "converted" || doc.derived) && (
               <Button icon={<FilePen className="size-4" />} busy={busy === "revise"} onClick={onRevise}>Re-estimate</Button>
             )}
-            {doc && next && doc.status !== "converted" && !doc.forJob && !(type === "estimate" && doc.derived) && (
+            {doc && next && doc.status !== "converted" && !doc.forJob && !(type === "estimate" && doc.derived) && can(docAction(next, "edit")) && (
               <Button variant="primary" icon={<ArrowRight className="size-4" />} busy={busy === "convert"} onClick={onConvert}>
                 {next === "jobcard" ? "Convert to job card" : "Create invoice"}
               </Button>
@@ -785,7 +789,7 @@ function DocumentScreen() {
           </Card>
 
           <Card title={type === "jobcard" ? "Work & parts" : "Items"} padded={false}
-            actions={type === "jobcard" && !isNew && editable && can("documents.edit") && toRequest.length > 0 && (
+            actions={type === "jobcard" && !isNew && editable && can(docAction(type, "edit")) && toRequest.length > 0 && (
               <Button size="sm" icon={<PackagePlus className="size-3.5" />} busy={busy === "request-all"} onClick={onRequestAll}>Request parts ({toRequest.length})</Button>
             )}>
             <LinesTable
@@ -793,7 +797,7 @@ function DocumentScreen() {
               promoFils={shareTerms && type !== "credit_note" ? promoLines.map((l) => l.promoFils ?? 0) : undefined}
               onRemove={onRemoveLine}
               onAdd={(k) => update({ lines: [...draft.lines, { ...blankLine(k, settings?.pricing.labourRateFils), discountPct: customerDetail.data?.customer.discountPct ?? 0 }] })}
-              onRequest={type === "jobcard" && !isNew && editable && can("documents.edit") ? onRequest : undefined}
+              onRequest={type === "jobcard" && !isNew && editable && can(docAction(type, "edit")) ? onRequest : undefined}
               onAlreadyBought={type === "jobcard" && !isNew && editable && can("purchases.manage") ? onAlreadyBought : undefined}
               onBuyUsed={type === "jobcard" && !isNew && editable && can("purchases.manage") ? onBuyUsed : undefined}
               showCost={can("costs.view")}

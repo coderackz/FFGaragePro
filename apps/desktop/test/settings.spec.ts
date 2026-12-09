@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DatabaseSync } from "node:sqlite";
 import { OWNER, setUpGarage, shooter } from "./flow";
 
 const API = "http://127.0.0.1:4780";
@@ -58,11 +59,10 @@ test.describe.serial("settings", () => {
     await shot("02-documents");
     await save(page);
 
-    // Pricing: labour rate and the advisor's limit.
+    // Pricing: labour rate. (The advisor's maximum discount is the role's, set below straight in the database.)
     await page.getByRole("link", { name: "All settings" }).click();
     await page.getByTestId("tile-pricing").click();
     await page.getByLabel("Labour rate").fill("180");
-    await page.getByLabel("Largest discount for Service Advisor").fill("10");
     await save(page);
 
     // Numbering: invoices continue from 500.
@@ -101,6 +101,10 @@ test.describe.serial("settings", () => {
 
     // The advisor: no Settings; a 15% discount needs the Owner, who approves on the spot.
     await page.getByRole("button", { name: "Sign out" }).click();
+    // The Users & roles screen isn't built yet: set the Service Advisor role's maximum discount in the database.
+    const garageDb = new DatabaseSync(`${process.env.FFGP_E2E_DATA}/garage.db`);
+    garageDb.prepare("UPDATE roles SET max_discount_pct = 10 WHERE id = 'advisor'").run();
+    garageDb.close();
     await signIn(page, ADVISOR);
     await expect(page.getByRole("navigation").getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
     await page.goto(`/#/documents/new/estimate?customerId=${customer.id}`);
@@ -109,10 +113,10 @@ test.describe.serial("settings", () => {
     await page.getByLabel("Discount percent").first().fill("15");
     // Auto-save stops at the approval and asks for it in the header.
     await page.getByRole("button", { name: "Approve and save" }).click();
-    const approval = page.getByRole("dialog", { name: "Owner approval" });
-    await expect(approval).toContainText("A discount over 10% needs the Owner's approval");
-    await approval.getByLabel("Owner's username").fill(OWNER.username);
-    await approval.getByLabel("Owner's password").fill(OWNER.password);
+    const approval = page.getByRole("dialog", { name: "Approval" });
+    await expect(approval).toContainText("A discount over 10% needs approval from someone allowed to give 15%");
+    await approval.getByLabel("Username").fill(OWNER.username);
+    await approval.getByLabel("Password").fill(OWNER.password);
     await shot("04-owner-approval");
     await approval.getByRole("button", { name: "Approve" }).click();
     await expect(page.getByText("EST-00001")).toBeVisible();

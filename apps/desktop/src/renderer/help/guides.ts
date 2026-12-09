@@ -6,7 +6,7 @@ export const GUIDES: Guide[] = [
     slug: "getting-started", title: "Getting started", area: "Setup",
     body: `## First steps
 - Settings → Garage details: name, TRN, address, bank details and logo (they print on every document). The emirate in the address is also your emirate on the VAT return.
-- Settings → Users: add your accountant and service advisors. Owners see everything; advisors never see costs, books or salaries.
+- Settings → Users & roles: add your accountant and service advisors and give each a role. Owners see everything; a role decides what the others can open.
 - Settings → Tax: whether your prices include VAT, and your VAT return period.
 - Settings → Books: the day your books start. Then Books → Opening balances.
 
@@ -157,7 +157,7 @@ Settings → Payroll: your MOHRE establishment ID, the employer's bank routing c
 
 ## Each month
 - Payroll → Run payroll for the month. The app proposes each person's pay: part months, unpaid leave and advance instalments.
-- Type cash bonuses and extras, then the owner approves. Approval posts the salaries and the gratuity put aside.
+- Type cash bonuses and extras, then someone allowed to approve payroll approves. Approval posts the salaries and the gratuity put aside.
 - Download the WPS file for your bank, mark WPS paid, print the bonus voucher and payslips, or send payslips by email or WhatsApp.
 
 ## Leavers
@@ -169,6 +169,20 @@ Enter the last day on the employee, then Final settlement: salary to the last da
 - Record the purchase as usual (a supplier bill to 1500 Tools and equipment, 1510 Vehicles or 1520 Fit-out), then add the asset in Accounts → Fixed assets with its cost, date in use and useful life.
 - Depreciation posts by itself when each month ends: straight line, a full month from the month it goes into use.
 - Selling or writing it off: depreciation runs through that month, then the gain or loss posts.`,
+  },
+  {
+    slug: "users-roles", title: "Users and roles", area: "Settings",
+    body: `## Users
+- Settings → Users & roles → Users: add everyone who signs in, and give each person a role.
+- Disable a user instead of deleting them: their work stays in the history.
+
+## Roles
+- A role decides what a person can open: for each area (customers, invoices, parts, books and so on) choose No access, View or Edit.
+- Tick the extra rights a role needs, such as Issue invoices or See costs & margins. Ticking a right gives the role at least View on the area it belongs to.
+- Maximum discount is the biggest discount the role can give without someone else's approval. Anyone whose own limit covers a bigger discount can approve it.
+- New role starts from nothing; Copy starts from an existing role.
+- The Owner role always has everything and can't be changed. Only the Owner sees Users & roles.
+- A role can't be deleted while people have it: give them another role first.`,
   },
   {
     slug: "messages", title: "Messages and templates", area: "Settings",

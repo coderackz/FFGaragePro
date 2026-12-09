@@ -1,4 +1,4 @@
-import { formatAED, type NumberKind, type Settings } from "@ffgp/shared";
+import { formatAED, type Action, type NumberKind, type Settings } from "@ffgp/shared";
 import type { Licence } from "../../lib/auth";
 import type { BackupStatus, Garage } from "../../lib/types";
 
@@ -41,6 +41,8 @@ export interface Tile {
   blurb: string;
   /** Part 2 / Part 3 sections: shown faded, not clickable. */
   coming?: true;
+  /** What the user's role must allow to see and open it (Settings when not given). */
+  action?: Action;
   show(ctx: TileContext): boolean;
   status(ctx: TileContext): TileStatus;
 }
@@ -77,7 +79,7 @@ function backupStatus(c: TileContext): TileStatus {
   return now - Date.parse(b.last) > 3 * DAY ? alert(text) : ok(text);
 }
 
-const OVER_LIMIT = { warn: "warn", block: "block", approve: "Owner approves" } as const;
+const OVER_LIMIT = { warn: "warn", block: "block", approve: "approval needed" } as const;
 
 export const TILES: Tile[] = [
   {
@@ -127,7 +129,7 @@ export const TILES: Tile[] = [
     status: (c) => ok(c.settings.inventory.belowZero === "block" ? "Block below zero" : "Warn only"),
   },
   {
-    id: "users", group: "running", title: "Users & roles", blurb: "Who signs in, and what they may do", show: always,
+    id: "users", group: "running", title: "Users & roles", blurb: "Who signs in, and what they may do", show: always, action: "users.manage",
     status: (c) => ok(c.overview ? plural(c.overview.users, "user") : "Who signs in"),
   },
   {
@@ -135,7 +137,7 @@ export const TILES: Tile[] = [
     status: (c) => ok(c.settings.security.idleLockMinutes ? `Locks after ${c.settings.security.idleLockMinutes} min` : "Screen lock off"),
   },
   {
-    id: "activity", group: "running", title: "Activity log", blurb: "Who changed what — settings, discounts, users", show: always,
+    id: "activity", group: "running", title: "Activity log", blurb: "Who changed what — settings, discounts, users", show: always, action: "audit.view",
     status: (c) => ok(c.overview ? plural(c.overview.changesThisWeek, "change") + " this week" : "Who changed what"),
   },
   {
@@ -159,7 +161,8 @@ export const TILES: Tile[] = [
     },
   },
   {
-    id: "cloud", group: "connections", title: "Fleetfix cloud", blurb: "Sync, licence and sync issues", show: holdsGarage,
+    // Connecting a PC to the cloud, like other PCs to this one, is the Owner's alone.
+    id: "cloud", group: "connections", title: "Fleetfix cloud", blurb: "Sync, licence and sync issues", show: holdsGarage, action: "users.manage",
     status: (c) => {
       const s = c.cloud;
       if (!s?.linked) return muted("Not connected");
@@ -168,7 +171,7 @@ export const TILES: Tile[] = [
     },
   },
   {
-    id: "other-pcs", group: "connections", title: "Other PCs", blurb: "Computers in the garage using this one", show: holdsGarage,
+    id: "other-pcs", group: "connections", title: "Other PCs", blurb: "Computers in the garage using this one", show: holdsGarage, action: "users.manage",
     status: (c) => (c.pcMode === "main" ? ok("Sharing with other PCs") : muted("Not sharing")),
   },
   {
@@ -176,7 +179,7 @@ export const TILES: Tile[] = [
     status: (c) => alert(`${c.syncIssues} to review`),
   },
   {
-    id: "integrations", group: "connections", title: "Integrations", blurb: "WhatsApp Business API, Zoho Books, QuickBooks", show: always,
+    id: "integrations", group: "connections", title: "Integrations", blurb: "WhatsApp Business API, Zoho Books, QuickBooks", show: always, action: "integrations.manage",
     status: () => muted("Connect in Fleetfix Cloud"),
   },
   {

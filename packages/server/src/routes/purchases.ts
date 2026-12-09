@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { applyAdvances } from "../payables/payments";
-import { can, defaultPurchaseVat, dubaiDate, formatPoNumber, poLineNetFils, poLineTotalFils, prefixOf, poSchema, poUpdateSchema, receiveSchema, askVendorsSchema, orderRequestSchema, quotePricesSchema, requestPartSchema, requestPartsSchema, roundFils, usedPurchaseSchema, vendorMessageSchema } from "@ffgp/shared";
+import { can, defaultPurchaseVat, docAction, dubaiDate, formatPoNumber, poLineNetFils, poLineTotalFils, prefixOf, poSchema, poUpdateSchema, receiveSchema, askVendorsSchema, orderRequestSchema, quotePricesSchema, requestPartSchema, requestPartsSchema, roundFils, usedPurchaseSchema, vendorMessageSchema } from "@ffgp/shared";
 import { z } from "zod";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
@@ -235,7 +235,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
   function full(id: string, user: SessionUser) {
     const po = getPo(id);
     if (!po) throw notFound("Purchase order not found");
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     const supplier = po.supplier_id
       ? db.get<{ id: string; name: string; trn: string | null; phone: string | null; email: string | null; address: string | null; is_fleetfix: number }>(
         "SELECT * FROM suppliers WHERE id = ?",
@@ -292,7 +292,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   app.get<{ Querystring: { status?: string; supplierId?: string; limit?: string } }>("/api/purchase-orders", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
+    requireAction(user, "purchases.view");
     const limit = pageLimit(req.query.limit);
     const fetched = db.all<PoRow & { supplier_name: string | null; line_count: number; used_count: number }>(
       `SELECT po.*, s.name AS supplier_name, (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
@@ -303,7 +303,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       { status: req.query.status ?? null, supplier: req.query.supplierId ?? null, limit: limit + 1 },
     );
     const { rows, more } = page(fetched, limit);
-    const showCost = can(user.role, "costs.view");
+    const showCost = can(user, "costs.view");
     return {
       purchaseOrders: rows.map((r) => ({
         id: r.id, number: r.number, status: r.status, supplierId: r.supplier_id, supplierName: r.supplier_name, lineCount: r.line_count,
@@ -316,7 +316,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   app.get<{ Params: { id: string } }>("/api/purchase-orders/:id", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
+    requireAction(user, "purchases.view");
     return { purchaseOrder: full(req.params.id, user) };
   });
 
@@ -450,7 +450,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
    */
   app.post("/api/purchase-requests", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("jobcard", "edit"));
     const input = requestPartSchema.parse(req.body);
     if (input.alreadyBought) {
       requireAction(user, "purchases.manage");
@@ -500,7 +500,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
   /** "Request parts" on a job card: every line still to request, on its request, at the line's quantity. */
   app.post("/api/purchase-requests/all", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "documents.edit");
+    requireAction(user, docAction("jobcard", "edit"));
     const { documentId } = requestPartsSchema.parse(req.body);
     requestableJob(documentId);
     if (!jobLines(documentId).some(toRequest)) throw badRequest("Nothing to request");
@@ -560,7 +560,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   /** Requests waiting for a vendor, oldest first: nothing requested is forgotten. */
   app.get("/api/parts-requests", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.manage");
+    requireAction(sessionUser(db, req), "purchases.view");
     return { requests: openRequests(db), unsent: unsentOrders(db), late: lateParts(db) };
   });
 
@@ -709,7 +709,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
   });
 
   app.get("/api/used-parts-to-buy", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.manage");
+    requireAction(sessionUser(db, req), "purchases.view");
     return { items: usedPartsToBuy(db) };
   });
 

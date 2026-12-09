@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Settings, printing and the screen lock in the browser, on a fresh garage database of their own.
-const dataDir = mkdtempSync(join(tmpdir(), "ffgp-e2e-settings-"));
+// (Workers load this file again: they must keep the directory the first load made.)
+const dataDir = process.env.FFGP_E2E_DATA ?? mkdtempSync(join(tmpdir(), "ffgp-e2e-settings-"));
+
+process.env.FFGP_E2E_DATA = dataDir; // the spec seeds a role maximum straight into this database
 
 export default defineConfig({
   testDir: "apps/desktop/test",

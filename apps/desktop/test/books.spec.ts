@@ -99,6 +99,9 @@ test.describe.serial("books", () => {
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true })).toBeVisible();
     await expect(page.getByRole("navigation").getByRole("link", { name: "Books", exact: true })).toHaveCount(0);
+    // Typed in, the screen says so instead of opening.
+    await page.goto("/#/books");
+    await expect(page.getByTestId("no-access")).toHaveText("You don't have access to this — ask the Owner");
     const advisor = { authorization: `Bearer ${await token(page)}` };
     expect((await request.get(`${API}/api/books/trial-balance`, { headers: advisor })).status()).toBe(403);
   });

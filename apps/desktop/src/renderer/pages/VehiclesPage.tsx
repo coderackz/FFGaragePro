@@ -24,7 +24,7 @@ export function VehiclesPage() {
     <>
       <PageHeader title="Vehicles" subtitle="Every vehicle you've registered, with its owner" actions={<>
         {can("settings.manage") && <Button onClick={() => setTidying(true)}>Makes &amp; models</Button>}
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New vehicle</Button>
+        {can("customers.edit") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New vehicle</Button>}
       </>} />
       <VehicleNamesDialog open={tidying} onClose={() => setTidying(false)} onChanged={() => void reload()} />
       <div className="mb-3 flex items-center gap-3">

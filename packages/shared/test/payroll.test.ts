@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleOf } from "./role-of";
 import { annualLeaveBalance, buildSif, can, gratuityOwed, MESSAGE_EVENTS, proposeLine, runLineEditSchema, serviceDays, settingsSchemas, settlementEditSchema, settlementProposal, serviceYears, settlementTotal, SYSTEM_ACCOUNTS } from "../src";
 
 const emp = { basicFils: 300000, housingFils: 100000, transportFils: 50000, otherAllowanceFils: 0, joinDate: "2024-01-01", leftDate: null };
@@ -44,9 +45,9 @@ describe("payroll maths", () => {
     expect(() => buildSif({ ...sifInput, lines: [{ ...sifLine, personId: "123" }] })).toThrow(/Ravi/);
   });
   it("payroll permissions, settings and accounts", () => {
-    expect(can("accountant", "payroll.manage")).toBe(true);
-    expect(can("accountant", "payroll.approve")).toBe(false);
-    expect(can("advisor", "payroll.manage")).toBe(false);
+    expect(can(roleOf("accountant"), "payroll.manage")).toBe(true);
+    expect(can(roleOf("accountant"), "payroll.approve")).toBe(false);
+    expect(can(roleOf("advisor"), "payroll.manage")).toBe(false);
     expect(settingsSchemas.payroll.parse({})).toMatchObject({ bonusInWps: false, gratuityDayRate: null, salaryDayRate: null });
     expect(SYSTEM_ACCOUNTS.salaries_payable.code).toBe("2200");
     expect(SYSTEM_ACCOUNTS.staff_advances.code).toBe("1410");

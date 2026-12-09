@@ -103,9 +103,11 @@ function SuggestedOrders() {
           ))}
           <div className="flex items-center justify-end gap-3">
             {missing > 0 && <span className="text-sm text-amber-700">Choose a supplier for {missing} part{missing === 1 ? "" : "s"}</span>}
-            <Button variant="primary" icon={<ShoppingCart className="size-4" />} busy={busy} disabled={!chosen.length || missing > 0} onClick={() => void make()}>
-              Make draft purchase orders
-            </Button>
+            {can("purchases.manage") && (
+              <Button variant="primary" icon={<ShoppingCart className="size-4" />} busy={busy} disabled={!chosen.length || missing > 0} onClick={() => void make()}>
+                Make draft purchase orders
+              </Button>
+            )}
           </div>
         </>
       )}

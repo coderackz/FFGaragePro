@@ -1,0 +1,866 @@
+{
+  "DELETE /api/books/drafts/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "DELETE /api/contacts/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "DELETE /api/documents/:id/discount": {
+    "accountant": false,
+    "advisor": false
+  },
+  "DELETE /api/documents/:id/promo": {
+    "accountant": false,
+    "advisor": false
+  },
+  "DELETE /api/network/devices/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "DELETE /api/roles/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "DELETE /api/vehicles/:id/files/:kind": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/assets": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/assets/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/audit": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/bills": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/bills/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/accounts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/balance-sheet": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/drafts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/health": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/journals": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/journals/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/ledger": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/opening/proposal": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/profit-loss": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/books/trial-balance": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/cheques/in-hand": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/cheques/issued": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/cores": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/customers": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/customers/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/customers/:id/contacts": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/customers/:id/statement": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/documents": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/documents/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/documents/:id/versions/:revision": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/employees": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/employees/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/employees/:id/settlement": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/expenses": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/expenses/:id/photo": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/health": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/integrations": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/integrations/status": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/inventory/levels": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/inventory/suggested-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/me": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/message-templates": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/messages": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/messages/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/messages/statements-due": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/money-accounts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/money-accounts/:id/reconcile": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/network": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/part-categories": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/parts": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/parts-requests": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/parts/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/parts/:id/units": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/payroll/expiring": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs/:id/bonus-voucher": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs/:id/messages": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs/:id/payslips": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/payroll/runs/:id/wps": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/promo-codes": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/public/sign/:token": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/purchase-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/purchase-orders/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/receipts": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/receipts/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/reports/aging": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/inventory/abc": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/inventory/aging": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/inventory/dead": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/inventory/movers": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/inventory/valuation": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/payables-aging": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/reports/promo-codes": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/roles": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/settings": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/settings/overview": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/setup/status": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/stock-units": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/supplier-payments": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/supplier-returns": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/supplier-returns/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/suppliers": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/suppliers/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/suppliers/:id/open-items": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/suppliers/:id/statement": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/sync-issues": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/used-parts-to-buy": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/users": {
+    "accountant": true,
+    "advisor": true
+  },
+  "GET /api/vat/periods": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/vat/return": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/vehicle-names": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/vehicles": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/vehicles/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/vehicles/:id/files/:kind": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/warranty-claims": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/warranty-claims/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/assets/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/books/accounts/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/books/drafts/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/contacts/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "PATCH /api/customers/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "PATCH /api/documents/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "PATCH /api/employees/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/message-templates/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/part-categories/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/parts/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/payroll/runs/:id/lines/:employeeId": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/promo-codes/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/purchase-orders/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/roles/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/settings": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/settlements/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/suppliers/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PATCH /api/users/:id": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PATCH /api/vehicles/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/assets": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/assets/:id/dispose": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/auth/login": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/auth/logout": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/bank-lines/:id/expense": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bank-lines/:id/match": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bank-lines/:id/unmatch": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/:id/cancel": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/accounts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/drafts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/drafts/:id/post": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/journals/:id/reverse": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/revalue-stock": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/books/year-end": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/cheques/clearances": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/cheques/deposits": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/cores/write-offs": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/customers": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/customers/:id/contacts": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/approve": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/convert": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/credit-notes": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/documents/:id/estimate": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/issue": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/payments": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/documents/:id/prints": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/promo": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/revise": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/signing-link": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/signing-link/void": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/step": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/employees": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/employees/:id/advances": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/employees/:id/advances/:advanceId/cancel": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/employees/:id/leave": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/employees/:id/leave/:leaveId/cancel": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/employees/:id/settlement": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/expenses": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/inventory/levels": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/inventory/suggested-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/message-templates": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/message-templates/:id/archive": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/messages": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/messages/:id/retry": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/messages/test": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/money-accounts/:id/imports": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/network/pairing-code": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/pair": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/part-categories": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/parts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/parts/:id/adjustments": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/parts/:id/fitments/from-vehicle": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/parts/:id/supersede": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/parts/import": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/payroll/runs": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/payroll/runs/:id/approve": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/payroll/runs/:id/bonus-paid": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/payroll/runs/:id/refresh": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/payroll/runs/:id/wps-paid": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/promo-codes": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/public/sign/:token": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/purchase-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-orders/:id/lines/:lineId/request-again": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-orders/:id/messages": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-orders/:id/order": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-orders/:id/quotes": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-orders/:id/receive": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/purchase-requests": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/purchase-requests/all": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/receipts": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/receipts/:id/allocations": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/roles": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/settlements/:id/approve": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/settlements/:id/paid": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/setup": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/supplier-payments": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/supplier-payments/:id/allocations": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/supplier-returns": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/suppliers": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/sync-issues/:id/dismiss": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/transfers": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/used-purchases": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/users": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/vat/returns": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/vehicle-names/rename": {
+    "accountant": true,
+    "advisor": true
+  },
+  "POST /api/vehicles": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/warranty-claims": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/warranty-claims/:id/resolve": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/documents/:id/discount": {
+    "accountant": false,
+    "advisor": false
+  },
+  "PUT /api/documents/:id/lines": {
+    "accountant": false,
+    "advisor": false
+  },
+  "PUT /api/money-accounts/:id/mapping": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/network/sharing": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PUT /api/purchase-orders/:id/quote-prices": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/settings/:section": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PUT /api/settings/messages/password": {
+    "accountant": true,
+    "advisor": true
+  },
+  "PUT /api/vehicles/:id/files/:kind": {
+    "accountant": false,
+    "advisor": false
+  }
+}

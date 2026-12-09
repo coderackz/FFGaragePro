@@ -15,16 +15,16 @@ export const TYPE_LABELS: Record<AccountType, string> = {
 
 /** The chart of accounts: add accounts, rename or recode them, switch off ones no longer used. */
 export function AccountsPage() {
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const { data, reload } = useApi<{ accounts: Account[] }>("/api/books/accounts");
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   return (
     <>
       <PageHeader back={<BackToBooks />} title="Chart of accounts" subtitle="1 assets · 2 liabilities · 3 equity · 4 income · 5 cost of sales · 6 expenses"
-        actions={canSee("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add account</Button>} />
+        actions={can("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add account</Button>} />
       <Card padded={false}>
         {!data ? <Spinner /> : (
-          <Table rows={data.accounts} rowKey={(a) => a.id} onRowClick={canSee("books.post") ? (a) => setEditing(a) : undefined}
+          <Table rows={data.accounts} rowKey={(a) => a.id} onRowClick={can("books.post") ? (a) => setEditing(a) : undefined}
             columns={[
               { header: "Code", cell: (a) => <span className="font-mono">{a.code}</span> },
               { header: "Name", cell: (a) => <span className={a.active ? "" : "text-zinc-400 line-through"}>{a.name}</span> },

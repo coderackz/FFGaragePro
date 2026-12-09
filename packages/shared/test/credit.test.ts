@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleOf } from "./role-of";
 import {
   agingBucket, allocateOldestFirst, can, creditNoteSchema, DEFAULT_SETTINGS, dueDate, formatDocNumber, formatReceiptNumber, invoiceStatus,
   owedFils, receiptSchema, settingsSchemas,
@@ -46,10 +47,10 @@ describe("numbers and permissions", () => {
   it("credit notes and receipts have their own series", () => {
     expect(formatDocNumber("credit_note", 7)).toBe("CN-00007");
     expect(formatReceiptNumber(3, "P1")).toBe("RCT-P1-00003");
-    expect(can("accountant", "credit_notes.issue")).toBe(true);
-    expect(can("advisor", "credit_notes.issue")).toBe(false);
-    expect(can("accountant", "credit.override")).toBe(false);
-    expect(can("owner", "credit.override")).toBe(true);
+    expect(can(roleOf("accountant"), "credit_notes.issue")).toBe(true);
+    expect(can(roleOf("advisor"), "credit_notes.issue")).toBe(false);
+    expect(can(roleOf("accountant"), "credit.override")).toBe(false);
+    expect(can(roleOf("owner"), "credit.override")).toBe(true);
   });
 });
 

@@ -9,13 +9,18 @@ import { CustomerFormModal, VehicleFormModal } from "../components/forms";
 import { Badge, Button, Card, Empty, PageHeader, Spinner, StatusBadge, Table } from "../components/ui";
 import { formatAED, formatDate, formatKm, vehicleLabel } from "../lib/format";
 import type { Customer, DocumentSummary, Vehicle } from "../lib/types";
+import { useAuth } from "../lib/auth";
 import { useApi } from "../lib/useApi";
 
 export function CustomerPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { can, canSee } = useAuth();
   const { data, reload, error } = useApi<{ customer: Customer; vehicles: Vehicle[] }>(`/api/customers/${id}`);
-  const docs = useApi<{ documents: DocumentSummary[] }>(`/api/documents?customerId=${id}`);
+  // The customer's estimates, job cards and invoices: the kinds the user's role opens (the server lists only those).
+  const seesDocs = canSee("jobs.view") || canSee("invoices.view") || canSee("payments.view");
+  const docs = useApi<{ documents: DocumentSummary[] }>(seesDocs ? `/api/documents?customerId=${id}` : null);
+  const editsCustomer = can("customers.edit");
   const [editing, setEditing] = useState(false);
   const [vehicleModal, setVehicleModal] = useState<{ vehicle: Vehicle | null } | null>(null);
   const [tab, setTab] = useState<Tab>("history");
@@ -32,9 +37,13 @@ export function CustomerPage() {
         subtitle={<span className="flex items-center gap-2"><Badge>{customer.kind === "company" ? "Company" : "Individual"}</Badge>{customer.phone}</span>}
         actions={
           <>
-            <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>
-            <Button icon={<FileText className="size-4" />} onClick={() => navigate(`/documents/new/estimate?customerId=${customer.id}`)}>New estimate</Button>
-            <Button variant="primary" icon={<Wrench className="size-4" />} onClick={() => navigate(`/documents/new/jobcard?customerId=${customer.id}`)}>New job card</Button>
+            {editsCustomer && <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>}
+            {can("jobs.edit") && (
+              <>
+                <Button icon={<FileText className="size-4" />} onClick={() => navigate(`/documents/new/estimate?customerId=${customer.id}`)}>New estimate</Button>
+                <Button variant="primary" icon={<Wrench className="size-4" />} onClick={() => navigate(`/documents/new/jobcard?customerId=${customer.id}`)}>New job card</Button>
+              </>
+            )}
           </>
         }
       />
@@ -49,11 +58,11 @@ export function CustomerPage() {
             <dt className="text-zinc-500">Since</dt><dd>{formatDate(customer.createdAt)}</dd>
           </dl>
         </Card>
-        <Card title={`Vehicles (${vehicles.length})`} className="col-span-2" padded={false} actions={<Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setVehicleModal({ vehicle: null })}>Add vehicle</Button>}>
+        <Card title={`Vehicles (${vehicles.length})`} className="col-span-2" padded={false} actions={editsCustomer && <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setVehicleModal({ vehicle: null })}>Add vehicle</Button>}>
           <Table
             rows={vehicles}
             rowKey={(v) => v.id}
-            onRowClick={(v) => setVehicleModal({ vehicle: v })}
+            onRowClick={editsCustomer ? (v) => setVehicleModal({ vehicle: v }) : undefined}
             empty={<Empty icon={<Car className="size-9" />} title="No vehicles yet" />}
             columns={[
               { header: "Plate", cell: (v) => <span className="font-mono font-medium">{v.plate}</span> },
@@ -63,9 +72,10 @@ export function CustomerPage() {
             ]}
           />
         </Card>
-        <AccountCard customer={customer} onChanged={() => { void reload(); void docs.reload(); }} />
+        {/* Receipts and statements are Customer payments. */}
+        {canSee("payments.view") && <AccountCard customer={customer} onChanged={() => { void reload(); void docs.reload(); }} />}
         <Card title={<Tabs value={tab} onChange={setTab} />} className="col-span-3" padded={false}>
-          {tab === "contacts" && <ContactsPanel customerId={customer.id} />}
+          {tab === "contacts" && <ContactsPanel customerId={customer.id} canEdit={editsCustomer} />}
           {tab === "messages" && <MessageLog customerId={customer.id} />}
           {tab === "history" && <Table
             rows={docs.data?.documents ?? []}

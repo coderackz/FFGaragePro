@@ -22,7 +22,7 @@ export const POLICY = "Straight line, a full month from the month it goes into u
 /** The fixed asset register: what the garage owns, what it cost, how far it's depreciated. */
 export function AssetsPage() {
   const navigate = useNavigate();
-  const { canSee } = useAuth();
+  const { can } = useAuth();
   const [disposed, setDisposed] = useState(false);
   const { data, loading, reload } = useApi<{ assets: Asset[] }>(`/api/assets${disposed ? "?includeDisposed=1" : ""}`);
   const [adding, setAdding] = useState(false);
@@ -33,7 +33,7 @@ export function AssetsPage() {
       <PageHeader back={<BackToBooks />} title="Fixed assets" subtitle={POLICY}
         actions={<>
           <Button variant="ghost" onClick={() => setDisposed((v) => !v)}>{disposed ? "Hide sold and written off" : "Show sold and written off"}</Button>
-          {canSee("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>New asset</Button>}
+          {can("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>New asset</Button>}
         </>} />
       <Card padded={false}>
         <Table rows={rows} rowKey={(a) => a.id} onRowClick={(a) => navigate(`/books/assets/${a.id}`)}

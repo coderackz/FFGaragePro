@@ -48,7 +48,7 @@ export async function setUp(app: App): Promise<string> {
   return res.body.token;
 }
 
-export async function addUser(app: App, ownerToken: string, role: "owner" | "accountant" | "advisor", username = role) {
+export async function addUser(app: App, ownerToken: string, role: string, username = role) {
   await call(app, "POST", "/api/users", ownerToken, { name: `${role} user`, username, role, password: `${role}-pass-1` });
   const login = await call(app, "POST", "/api/auth/login", undefined, { username, password: `${role}-pass-1` });
   return login.body.token as string;

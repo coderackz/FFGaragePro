@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { garageEmirate, resolveAddress, saveAddress, shownAddress } from "../address";
 import { saveSection } from "../settings";
-import { loginSchema, setupSchema } from "@ffgp/shared";
+import { ACTIONS, loginSchema, setupSchema } from "@ffgp/shared";
 import { createSession, endSession, bearer, hashPassword, LoginThrottle, requireAction, sessionUser, verifyPassword } from "../auth";
 import { newId, now, type Db } from "../db";
 import { conflict, tooManyRequests, unauthorized } from "../errors";
@@ -73,5 +73,8 @@ export function setupRoutes(app: FastifyInstance, db: Db, clock: () => number = 
     return { ok: true };
   });
 
-  app.get("/api/me", async (req) => ({ user: sessionUser(db, req) }));
+  app.get("/api/me", async (req) => {
+    const { perms, ...user } = sessionUser(db, req, { roleless: true });
+    return { user: { ...user, permissions: ACTIONS.filter((a) => perms.has(a)) } };
+  });
 }

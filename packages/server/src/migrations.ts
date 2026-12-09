@@ -1,4 +1,4 @@
-import { DEFAULT_CHART } from "@ffgp/shared";
+import { BUILT_IN_ROLES, DEFAULT_CHART, OWNER_ROLE_ID } from "@ffgp/shared";
 import type { Db } from "./db";
 
 /** Ordered, append-only. Never edit a shipped migration; add a new one. */
@@ -14,7 +14,19 @@ const CHART_SQL = DEFAULT_CHART.map(
     }, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));`,
 ).join("\n");
 
-const MIGRATIONS: { id: number; sql: string; foreignKeysOff?: string[] }[] = [
+/** A starting discount limit as stored (raw, not through the settings schema): unset or unreadable is 100, today's default. */
+function storedLimit(db: Db, field: string): number {
+  const row = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [`pricing.${field}`]);
+  try {
+    const n = row ? JSON.parse(row.value) : undefined;
+    return typeof n === "number" && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 100;
+  } catch {
+    return 100;
+  }
+}
+
+/** `run`: a step after `sql`, in the same transaction, for what needs code (here the shared role constants). */
+const MIGRATIONS: { id: number; sql: string; foreignKeysOff?: string[]; run?: (db: Db) => void }[] = [
   {
     id: 1,
     sql: `
@@ -1029,7 +1041,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1187,7 +1201,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1399,7 +1415,9 @@ CREATE TABLE sync_issues_new (
   dismissed_at TEXT,
   for_device TEXT
 );
-INSERT INTO sync_issues_new SELECT id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
@@ -1764,6 +1782,76 @@ ALTER TABLE warranty_claims ADD COLUMN claim_date TEXT;
 UPDATE warranty_claims SET claim_date = date(created_at, '+4 hours');
 `,
   },
+  {
+    id: 34,
+    // Roles the owner makes (Owner, then the starting ones: Accountant, Admin, Advisor, Cashier...) replace the three fixed
+    // names: users.role is now a role id, so the 3-name CHECK goes (SQLite can't drop it in place: users is rebuilt, with
+    // foreign keys off as migration 5 does). The sync triggers of users go first (the app puts them back when it starts):
+    // the rebuild and the starting roles are made by every database itself, unlogged, with the same answer everywhere.
+    foreignKeysOff: ["users", "audit_log", "bank_imports", "cheque_clearances", "cheque_deposits", "core_writeoffs", "document_prints", "document_versions", "documents", "employee_leave", "estimate_links", "expenses", "final_settlements", "fixed_assets", "goods_receipts", "journal_drafts", "journal_entries", "messages", "money_transfers", "payments", "payroll_approvals", "payroll_payments", "payroll_runs", "po_quotes", "purchase_orders", "receipt_allocations", "receipts", "sessions", "settlement_approvals", "settlement_payments", "staff_advances", "stock_movements", "supplier_allocations", "supplier_bills", "supplier_payments", "supplier_returns", "vat_returns", "warranty_claims"],
+    sql: `
+DROP TRIGGER IF EXISTS sync_users_ins;
+DROP TRIGGER IF EXISTS sync_users_upd;
+DROP TRIGGER IF EXISTS sync_users_del;
+CREATE TABLE roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  permissions TEXT NOT NULL,
+  max_discount_pct REAL NOT NULL DEFAULT 0,
+  built_in TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX roles_name ON roles(lower(trim(name)));
+CREATE TABLE users_new (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  role TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO users_new (id, name, username, role, password_hash, active, created_at, updated_at)
+SELECT id, name, username, role, password_hash, active, created_at, updated_at FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+`,
+    run: (db) => {
+      const now = new Date().toISOString();
+      const add = (id: string, name: string, permissions: unknown, max: number) =>
+        db.run("INSERT INTO roles (id, name, permissions, max_discount_pct, built_in, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+          id, name, JSON.stringify(permissions), max, id, now, now,
+        ]);
+      add(OWNER_ROLE_ID, "Owner", { areas: {}, rights: [] }, 100);
+      const limits = { accountant: storedLimit(db, "maxDiscountAccountantPct"), advisor: storedLimit(db, "maxDiscountAdvisorPct") };
+      for (const r of BUILT_IN_ROLES) add(r.id, r.name, r.permissions, r.discountFrom ? limits[r.discountFrom] : 0);
+    },
+  },
+  {
+    id: 35,
+    // Sync issues gain "a user's role was deleted on another PC".
+    sql: `
+CREATE TABLE sync_issues_new (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing')),
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail TEXT,
+  dismissed_at TEXT,
+  for_device TEXT
+);
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+DROP TABLE sync_issues;
+ALTER TABLE sync_issues_new RENAME TO sync_issues;
+CREATE INDEX sync_issues_device ON sync_issues(for_device);
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */
@@ -1777,6 +1865,7 @@ export function migrate(db: Db, upTo = Infinity): void {
     const apply = () =>
       db.tx(() => {
         db.raw.exec(m.sql);
+        m.run?.(db);
         if (m.foreignKeysOff) {
           // Checked before COMMIT, so a rebuild that broke a reference rolls back.
           // Only what the rebuild could have broken: an old, unrelated bad reference elsewhere mustn't stop the app.

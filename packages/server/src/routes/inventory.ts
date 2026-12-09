@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { can } from "@ffgp/shared";
 import { z } from "zod";
-import { requireAction, sessionUser } from "../auth";
+import { requireAction, requireAnyAction, sessionUser } from "../auth";
 import { now, type Db } from "../db";
 import { badRequest } from "../errors";
 import { abcReport, agingReport, deadStockReport, levels, moversReport, suggestedOrders, valuationReport } from "../inventory/planning";
@@ -17,7 +17,7 @@ const num = (v: string | undefined, fallback: number, min: number, max: number) 
 /** Inventory v2, Part 3: min/max levels, suggested orders (made into POs in purchases), stock reports. */
 export function inventoryRoutes(app: FastifyInstance, db: Db): void {
   app.get("/api/inventory/levels", async (req) => {
-    requireAction(sessionUser(db, req), "inventory.edit");
+    requireAnyAction(sessionUser(db, req), ["inventory.edit", "purchases.view"]);
     return { parts: levels(db) };
   });
   /** The owner accepts (or overrides) suggested levels, any number of parts at once. */
@@ -34,8 +34,8 @@ export function inventoryRoutes(app: FastifyInstance, db: Db): void {
   });
   app.get("/api/inventory/suggested-orders", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
-    return { suppliers: suggestedOrders(db, can(user.role, "costs.view")) };
+    requireAction(user, "purchases.view");
+    return { suppliers: suggestedOrders(db, can(user, "costs.view")) };
   });
 
   // Stock reports: values, so only for those who may see costs.

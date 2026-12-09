@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { roleOf } from "./role-of";
 import {
   billTotals, can, DEFAULT_SETTINGS, formatNumberOf, parseStatement, supplierBillSchema, supplierPaymentSchema, transferSchema,
 } from "../src";
@@ -46,8 +47,8 @@ describe("parseStatement", () => {
 
 describe("permissions and numbering", () => {
   it("payables permissions, PV and EX numbers", () => {
-    expect(can("accountant", "payables.manage")).toBe(true);
-    expect(can("advisor", "payables.manage")).toBe(false);
+    expect(can(roleOf("accountant"), "payables.manage")).toBe(true);
+    expect(can(roleOf("advisor"), "payables.manage")).toBe(false);
     expect(DEFAULT_SETTINGS.numbering.supplierPaymentPrefix).toBe("PV");
     expect(DEFAULT_SETTINGS.numbering.expensePrefix).toBe("EX");
     expect(formatNumberOf("supplier_payment", 7)).toBe("PV-00007");

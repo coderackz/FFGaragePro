@@ -79,7 +79,7 @@ export function AccountCard({ customer, onChanged }: { customer: Customer; onCha
             <div className="mt-3 flex gap-2">
               <Button size="sm" icon={<Printer className="size-3.5" />} onClick={() => void statement("print")}>Print statement</Button>
               <Button size="sm" icon={<FileDown className="size-3.5" />} onClick={() => void statement("pdf")}>PDF</Button>
-              <Button size="sm" icon={<Send className="size-3.5" />} onClick={() => void sendStatement()}>Send</Button>
+              {can("messages.send") && <Button size="sm" icon={<Send className="size-3.5" />} onClick={() => void sendStatement()}>Send</Button>}
               <Button size="sm" variant="ghost" onClick={() => { setFrom(addDays(today, -90)); setTo(today); }}>Last 90 days</Button>
             </div>
           </div>

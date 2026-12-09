@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button, Card, Field, Input, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import type { Account } from "../../books/types";
 import { post, put } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatAED, formatDate } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 
@@ -56,6 +57,7 @@ const toMapping = (c: Cols): BankMapping => ({
 /** Bank reconciliation: import the bank's statement, match its lines to the books, add bank charges, until it agrees. */
 export function ReconcilePage() {
   const { id } = useParams();
+  const manage = useAuth().can("payables.manage");
   const view = useApi<View>(`/api/money-accounts/${id}/reconcile`);
   const accounts = useApi<{ accounts: Account[] }>("/api/books/accounts");
   const [csv, setCsv] = useState<{ name: string; text: string } | null>(null);
@@ -122,8 +124,8 @@ export function ReconcilePage() {
               <Input inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} aria-label="Balance before the first line" placeholder="0.00" />
             </Field>
           )}
-          {v.mapping && !editing && <Button variant="ghost" onClick={() => setEditing(true)}>Change columns</Button>}
-          <Button variant="primary" icon={<Upload className="size-4" />} busy={busy} disabled={!csv || !openingOk} onClick={() => void importFile()}>Import</Button>
+          {manage && v.mapping && !editing && <Button variant="ghost" onClick={() => setEditing(true)}>Change columns</Button>}
+          {manage && <Button variant="primary" icon={<Upload className="size-4" />} busy={busy} disabled={!csv || !openingOk} onClick={() => void importFile()}>Import</Button>}
           {result && <span className="text-sm text-zinc-700">{result}</span>}
         </div>
         {csv && needsMapping && (
@@ -148,8 +150,9 @@ export function ReconcilePage() {
             {
               header: "Books",
               cell: (l) => {
-                if (l.matchedLineId) return <span className="flex items-center gap-2 text-emerald-700">Matched <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => post(`/api/bank-lines/${l.id}/unmatch`, {}))}>Undo</Button></span>;
+                if (l.matchedLineId) return <span className="flex items-center gap-2 text-emerald-700">Matched {manage && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => post(`/api/bank-lines/${l.id}/unmatch`, {}))}>Undo</Button>}</span>;
                 if (l.expenseId) return <span className="text-xs text-zinc-600">Entered as an expense: matches once it's in the books</span>;
+                if (!manage) return null;
                 const s = suggestion(l.id);
                 const b = s ? book(s.journalLineId) : null;
                 if (s && b) {

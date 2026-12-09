@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { ZodError } from "zod";
+import { installAccess } from "./access";
 import { LoginThrottle } from "./auth";
 import { Db } from "./db";
 import { HttpError } from "./errors";
@@ -32,6 +33,7 @@ import { reportRoutes } from "./routes/reports";
 import { settingsRoutes } from "./routes/settings";
 import { setupRoutes } from "./routes/setup";
 import { syncIssueRoutes } from "./routes/sync-issues";
+import { roleRoutes } from "./routes/roles";
 import { userRoutes } from "./routes/users";
 
 export interface AppOptions {
@@ -78,7 +80,7 @@ export interface AppOptions {
 const allowedOrigin = (origin: string | undefined) =>
   !origin || origin === "null" || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 
-export type GarageAppInstance = FastifyInstance & { db: Db; integrations: IntegrationRunner | null };
+export type GarageAppInstance = FastifyInstance & { db: Db; integrations: IntegrationRunner | null; routeList: string[] };
 
 export async function buildApp(options: AppOptions): Promise<GarageAppInstance> {
   const db = Db.open(options.dataDir);
@@ -86,6 +88,14 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   // Closing drops every connection, including spare ones a browser opened ahead of time without a request yet;
   // otherwise a restart (sharing on/off, linking to the cloud) waits for them to time out (~1 minute).
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, forceCloseConnections: true });
+  // Every route buildApp registers, as "METHOD /url" (the access baseline test walks this list).
+  const routeList: string[] = [];
+  app.decorate("routeList", routeList);
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) if (method !== "OPTIONS" && method !== "HEAD") routeList.push(`${method} ${route.url}`);
+  });
+  // Before any route: each one gets its rule from ROUTE_ACCESS, and one without a rule stops the app here.
+  installAccess(app, db);
   const now = options.now ?? Date.now;
   if (!options.cloud) {
     // The screens load from file:// (Electron) or a dev server; web pages from anywhere else get no access.
@@ -120,6 +130,7 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   if (!options.cloud) networkRoutes(app, db, { now, port: options.networkPort ?? NETWORK_PORT, status: options.networkStatus ?? { listening: false, error: null } });
   settingsRoutes(app, db);
   userRoutes(app, db);
+  roleRoutes(app, db);
   customerRoutes(app, db);
   contactRoutes(app, db);
   const documents = documentRoutes(app, db, options.numbers, { throttle, clock: now });
@@ -166,5 +177,5 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
     await outbox?.stop();
     db.close();
   });
-  return Object.assign(app, { db, integrations }) as unknown as GarageAppInstance;
+  return Object.assign(app, { db, integrations, routeList }) as unknown as GarageAppInstance;
 }

@@ -13,10 +13,10 @@ async function linkedGarage() {
 }
 
 describe("refused saves don't use up numbers", () => {
-  it("a discount waiting for the Owner's approval takes no number", async () => {
+  it("a discount waiting for approval takes no number", async () => {
     const { app, owner, customer, asked } = await linkedGarage();
     try {
-      await call(app, "PUT", "/api/settings/pricing", owner, { maxDiscountAdvisorPct: 10 });
+      app.db.run("UPDATE roles SET max_discount_pct = 10 WHERE id = 'advisor'");
       const advisor = await addUser(app, owner, "advisor");
       const before = asked();
       const refused = await call(app, "POST", "/api/documents", advisor, {
