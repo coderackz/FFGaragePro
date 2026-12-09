@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { can, customerSchema, dubaiDate, MAKE_NAMES, modelsOf, nameKey, samePlate, similarPlate, VEHICLE_FILE_KINDS, vehicleFileSchema, vehicleSchema, type CustomerInput, type VehicleFileKind } from "@ffgp/shared";
+import { audit } from "../audit";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { customerBalance, customerLedger } from "../ledger";
 import { newId, now, type Db } from "../db";
@@ -9,21 +10,22 @@ import { resolveAddress, saveAddress, sentAddress, shownAddress, type AddressRow
 import { page, pageLimit } from "../paging";
 import { phoneHas, phoneSearch } from "../phones";
 import { mulkiyaOf } from "../requests";
+import { archiveCustomer, archiveVehicle, customerHistory, deleteCustomer, deleteVehicle, openWork, refuseArchived, restoreCustomer, restoreVehicle, vehicleHistory } from "../archive";
 
 interface CustomerRow extends AddressRow {
   id: string; kind: string; name: string; phone: string | null; email: string | null; trn: string | null;
-  notes: string | null; created_at: string; plates?: string | null;
+  notes: string | null; created_at: string; plates?: string | null; archived_at: string | null;
   credit_allowed: number; credit_limit_fils: number; terms_days: number | null; discount_bp: number; lpo_required: number;
   opening_balance_fils: number; opening_balance_date: string | null;
 }
 interface VehicleRow {
   id: string; customer_id: string; plate: string; make: string | null; model: string | null; year: number | null;
-  vin: string | null; colour: string | null; odometer: number | null; created_at: string; customer_name?: string; engine?: string | null;
+  vin: string | null; colour: string | null; odometer: number | null; created_at: string; customer_name?: string; engine?: string | null; archived_at: string | null;
 }
 
 export const customerOut = (c: CustomerRow) => ({
   id: c.id, kind: c.kind, name: c.name, phone: c.phone, email: c.email, trn: c.trn, address: c.address, addressParts: shownAddress(c), notes: c.notes,
-  createdAt: c.created_at, plates: c.plates ? c.plates.split(",") : undefined,
+  createdAt: c.created_at, archivedAt: c.archived_at, plates: c.plates ? c.plates.split(",") : undefined,
   creditAllowed: !!c.credit_allowed, creditLimitFils: c.credit_limit_fils, termsDays: c.terms_days, discountPct: c.discount_bp / 100,
   lpoRequired: !!c.lpo_required, openingBalanceFils: c.opening_balance_fils, openingBalanceDate: c.opening_balance_date,
 });
@@ -46,8 +48,15 @@ function checkCreditChange(user: SessionUser, before: Partial<Record<keyof Custo
 const creditDefaults = customerSchema.parse({ name: "x" });
 export const vehicleOut = (v: VehicleRow) => ({
   id: v.id, customerId: v.customer_id, plate: v.plate, make: v.make, model: v.model, year: v.year, vin: v.vin, engine: v.engine ?? null,
-  colour: v.colour, odometer: v.odometer, createdAt: v.created_at, customerName: v.customer_name,
+  colour: v.colour, odometer: v.odometer, createdAt: v.created_at, customerName: v.customer_name, archivedAt: v.archived_at,
 });
+
+/** `archived=hide` (the default) lists live records, `only` the archived ones, `show` both. */
+const archivedFilter = (v: string | undefined): "hide" | "show" | "only" => {
+  if (v === undefined || v === "hide" || v === "show" || v === "only") return v ?? "hide";
+  throw badRequest("archived must be hide, show or only");
+};
+const archivedSql = (col: string) => `AND (:arch = 'show' OR (:arch = 'hide' AND ${col} IS NULL) OR (:arch = 'only' AND ${col} IS NOT NULL))`;
 
 const like = (q: string) => `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
 
@@ -56,17 +65,19 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
   const getVehicle = (id: string) =>
     db.get<VehicleRow>("SELECT v.*, c.name AS customer_name FROM vehicles v JOIN customers c ON c.id = v.customer_id WHERE v.id = ?", [id]);
 
-  app.get<{ Querystring: { q?: string; limit?: string } }>("/api/customers", async (req) => {
+  app.get<{ Querystring: { q?: string; limit?: string; archived?: string } }>("/api/customers", async (req) => {
     sessionUser(db, req);
     const q = req.query.q?.trim();
     const limit = pageLimit(req.query.limit);
+    const arch = archivedFilter(req.query.archived);
     const fetched = db.all<CustomerRow>(
       `SELECT c.*, (SELECT group_concat(plate) FROM vehicles WHERE customer_id = c.id) AS plates
        FROM customers c
-       WHERE :q IS NULL OR c.name LIKE :like ESCAPE '\\' OR c.phone LIKE :like ESCAPE '\\' OR ${phoneHas("c.phone")} OR c.email LIKE :like ESCAPE '\\'
-          OR EXISTS (SELECT 1 FROM vehicles v WHERE v.customer_id = c.id AND v.plate LIKE :like ESCAPE '\\')
+       WHERE (:q IS NULL OR c.name LIKE :like ESCAPE '\\' OR c.phone LIKE :like ESCAPE '\\' OR ${phoneHas("c.phone")} OR c.email LIKE :like ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM vehicles v WHERE v.customer_id = c.id AND v.plate LIKE :like ESCAPE '\\'))
+         ${archivedSql("c.archived_at")}
        ORDER BY c.name COLLATE NOCASE LIMIT :limit`,
-      { q: q || null, like: like(q ?? ""), digits: phoneSearch(q), limit: limit + 1 },
+      { q: q || null, like: like(q ?? ""), digits: phoneSearch(q), limit: limit + 1, arch },
     );
     const { rows, more } = page(fetched, limit);
     return { customers: rows.map((c) => customerWithBalance(db, c)), more };
@@ -77,7 +88,10 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     const c = getCustomer(req.params.id);
     if (!c) throw notFound("Customer not found");
     const vehicles = db.all<VehicleRow>("SELECT * FROM vehicles WHERE customer_id = ? ORDER BY plate", [c.id]);
-    return { customer: customerWithBalance(db, c), vehicles: vehicles.map(vehicleOut) };
+    return {
+      customer: { ...customerWithBalance(db, c), hasHistory: customerHistory(db, c.id), openWork: openWork(db, { customerId: c.id }) },
+      vehicles: vehicles.map((v) => ({ ...vehicleOut(v), hasHistory: vehicleHistory(db, v.id), openWork: openWork(db, { vehicleId: v.id }) })),
+    };
   });
 
   app.post("/api/customers", async (req) => {
@@ -124,6 +138,30 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     return { customer: customerWithBalance(db, getCustomer(existing.id)!) };
   });
 
+  app.post<{ Params: { id: string } }>("/api/customers/:id/archive", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getCustomer(req.params.id)) throw notFound("Customer not found");
+    const { balanceFils } = archiveCustomer(db, req.params.id, user.id);
+    return { customer: customerWithBalance(db, getCustomer(req.params.id)!), balanceFils };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/customers/:id/restore", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getCustomer(req.params.id)) throw notFound("Customer not found");
+    restoreCustomer(db, req.params.id, user.id);
+    return { customer: customerWithBalance(db, getCustomer(req.params.id)!) };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/customers/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getCustomer(req.params.id)) throw notFound("Customer not found");
+    deleteCustomer(db, req.params.id, user.id);
+    return { ok: true };
+  });
+
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/customers/:id/statement", async (req) => {
     sessionUser(db, req);
     const c = getCustomer(req.params.id);
@@ -135,16 +173,18 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     return { customer: customerWithBalance(db, c), from, to, statement: customerLedger(db, c.id, from, to) };
   });
 
-  app.get<{ Querystring: { q?: string; limit?: string } }>("/api/vehicles", async (req) => {
+  app.get<{ Querystring: { q?: string; limit?: string; archived?: string } }>("/api/vehicles", async (req) => {
     sessionUser(db, req);
     const q = req.query.q?.trim();
     const limit = pageLimit(req.query.limit);
+    const arch = archivedFilter(req.query.archived);
     const fetched = db.all<VehicleRow>(
       `SELECT v.*, c.name AS customer_name FROM vehicles v JOIN customers c ON c.id = v.customer_id
-       WHERE :q IS NULL OR v.plate LIKE :like ESCAPE '\\' OR v.make LIKE :like ESCAPE '\\' OR v.model LIKE :like ESCAPE '\\'
-          OR v.vin LIKE :like ESCAPE '\\' OR c.name LIKE :like ESCAPE '\\'
+       WHERE (:q IS NULL OR v.plate LIKE :like ESCAPE '\\' OR v.make LIKE :like ESCAPE '\\' OR v.model LIKE :like ESCAPE '\\'
+          OR v.vin LIKE :like ESCAPE '\\' OR c.name LIKE :like ESCAPE '\\')
+         ${archivedSql("v.archived_at")}
        ORDER BY v.plate LIMIT :limit`,
-      { q: q || null, like: like(q ?? ""), limit: limit + 1 },
+      { q: q || null, like: like(q ?? ""), limit: limit + 1, arch },
     );
     const { rows, more } = page(fetched, limit);
     return { vehicles: rows.map(vehicleOut), more };
@@ -221,7 +261,7 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     sessionUser(db, req);
     const v = getVehicle(req.params.id);
     if (!v) throw notFound("Vehicle not found");
-    return { vehicle: vehicleFull(v) };
+    return { vehicle: { ...vehicleFull(v), hasHistory: vehicleHistory(db, v.id), openWork: openWork(db, { vehicleId: v.id }) } };
   });
 
   // The Mulkiya (registration card), front and back: taken at intake, sent to vendors only when the buyer ticks it.
@@ -257,9 +297,12 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     return { vehicle: vehicleFull(v) };
   });
 
-  const saveVehicle = (id: string | null, body: unknown) => {
+  const saveVehicle = (id: string | null, body: unknown, userId: string) => {
     const input = vehicleSchema.parse(body);
     if (!getCustomer(input.customerId)) throw notFound("Customer not found");
+    const before = id ? getVehicle(id) : undefined;
+    // A new vehicle, or one moved to another customer: neither side may be archived.
+    if (!before || before.customer_id !== input.customerId) refuseArchived(db, input.customerId, before ? id : null);
     // A new or changed plate: not one already here, however it's written. One that only looks like it (an old record
     // without its emirate) is asked about, by forms that can ask.
     if (!id || getVehicle(id)?.plate !== input.plate) {
@@ -274,6 +317,9 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     const engine = body && typeof body === "object" && "engine" in body ? input.engine : id ? getVehicle(id)?.engine ?? null : null;
     const values = [input.customerId, input.plate, input.make, input.model, input.year ?? null, input.vin, input.colour, input.odometer ?? null, engine];
     if (id) {
+      if (before && before.customer_id !== input.customerId) {
+        audit(db, { action: "vehicle.transfer", entity: "vehicle", entityId: id, userId, after: { plate: before.plate, from: before.customer_id, to: input.customerId } });
+      }
       db.run("UPDATE vehicles SET customer_id = ?, plate = ?, make = ?, model = ?, year = ?, vin = ?, colour = ?, odometer = ?, engine = ?, updated_at = ? WHERE id = ?", [...values, t, id]);
       return id;
     }
@@ -285,21 +331,48 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     return newVehicleId;
   };
 
+  app.post<{ Params: { id: string } }>("/api/vehicles/:id/archive", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getVehicle(req.params.id)) throw notFound("Vehicle not found");
+    archiveVehicle(db, req.params.id, user.id);
+    return { vehicle: vehicleOut(getVehicle(req.params.id)!) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/vehicles/:id/restore", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getVehicle(req.params.id)) throw notFound("Vehicle not found");
+    restoreVehicle(db, req.params.id, user.id);
+    return { vehicle: vehicleOut(getVehicle(req.params.id)!) };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/vehicles/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    if (!getVehicle(req.params.id)) throw notFound("Vehicle not found");
+    deleteVehicle(db, req.params.id, user.id);
+    return { ok: true };
+  });
+
   app.post("/api/vehicles", async (req) => {
-    requireAction(sessionUser(db, req), "customers.edit");
-    const id = db.tx(() => saveVehicle(null, req.body));
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
+    const id = db.tx(() => saveVehicle(null, req.body, user.id));
     return { vehicle: vehicleOut(getVehicle(id)!) };
   });
 
   app.patch<{ Params: { id: string } }>("/api/vehicles/:id", async (req) => {
-    requireAction(sessionUser(db, req), "customers.edit");
+    const user = sessionUser(db, req);
+    requireAction(user, "customers.edit");
     const existing = getVehicle(req.params.id);
     if (!existing) throw notFound("Vehicle not found");
     const merged = { ...vehicleOut(existing), ...(req.body as object) };
     delete (merged as Record<string, unknown>).createdAt;
     delete (merged as Record<string, unknown>).customerName;
     delete (merged as Record<string, unknown>).id;
-    db.tx(() => saveVehicle(existing.id, merged));
+    delete (merged as Record<string, unknown>).archivedAt;
+    db.tx(() => saveVehicle(existing.id, merged, user.id));
     return { vehicle: vehicleOut(getVehicle(existing.id)!) };
   });
 }

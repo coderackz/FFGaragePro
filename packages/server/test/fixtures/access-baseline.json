@@ -7,6 +7,10 @@
     "accountant": false,
     "advisor": false
   },
+  "DELETE /api/customers/:id": {
+    "accountant": false,
+    "advisor": false
+  },
   "DELETE /api/documents/:id/discount": {
     "accountant": false,
     "advisor": false
@@ -22,6 +26,10 @@
   "DELETE /api/roles/:id": {
     "accountant": true,
     "advisor": true
+  },
+  "DELETE /api/vehicles/:id": {
+    "accountant": false,
+    "advisor": false
   },
   "DELETE /api/vehicles/:id/files/:kind": {
     "accountant": false,
@@ -551,7 +559,15 @@
     "accountant": false,
     "advisor": false
   },
+  "POST /api/customers/:id/archive": {
+    "accountant": false,
+    "advisor": false
+  },
   "POST /api/customers/:id/contacts": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/customers/:id/restore": {
     "accountant": false,
     "advisor": false
   },
@@ -828,6 +844,14 @@
     "advisor": true
   },
   "POST /api/vehicles": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/vehicles/:id/archive": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/vehicles/:id/restore": {
     "accountant": false,
     "advisor": false
   },

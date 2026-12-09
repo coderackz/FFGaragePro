@@ -1,3 +1,4 @@
+import { refuseArchived } from "../archive";
 import type { FastifyInstance } from "fastify";
 import {
   type ApprovalInput, approvalSchema, can, cancelSchema, CONVERTS_TO, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
@@ -329,11 +330,14 @@ export function documentRoutes(
     if (getDoc(docId)?.type === "jobcard") reconcileDocumentStock(db, docId, userId, { block: opts.block ?? blockStock() });
   }
 
-  function checkVehicle(customerId: string, vehicleId: string | null | undefined): void {
+  function checkVehicle(customerId: string, vehicleId: string | null | undefined, current?: { vehicleId: string | null }): void {
     if (!db.get("SELECT 1 FROM customers WHERE id = ?", [customerId])) throw notFound("Customer not found");
     if (vehicleId && !db.get("SELECT 1 FROM vehicles WHERE id = ? AND customer_id = ?", [vehicleId, customerId])) {
       throw badRequest("That vehicle doesn't belong to this customer");
     }
+    // A document already on an archived customer or vehicle keeps it; a new one, or moving one onto an archived vehicle, is refused.
+    if (!current) refuseArchived(db, customerId, vehicleId);
+    else if (vehicleId !== current.vehicleId) refuseArchived(db, null, vehicleId);
   }
 
   function insertDoc(
@@ -647,7 +651,7 @@ export function documentRoutes(
         if (!MANUAL_STATUSES[d.type].includes(input.status)) throw badRequest("That status can't be set directly");
         if (d.status === "converted") throw conflict(`${d.number} has already been converted`);
       }
-      if (input.vehicleId !== undefined) checkVehicle(d.customer_id, input.vehicleId);
+      if (input.vehicleId !== undefined) checkVehicle(d.customer_id, input.vehicleId, { vehicleId: d.vehicle_id });
       // A job card's or estimate's own date can't be cleared; a draft invoice's can (it is then the day it's issued).
       const docDate = input.docDate !== undefined && (input.docDate !== null || d.type === "invoice") ? input.docDate : d.doc_date;
       const promised = d.type === "jobcard" && input.promisedDate !== undefined ? input.promisedDate : d.promised_date;
