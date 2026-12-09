@@ -308,6 +308,16 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
     if (data.source_id && data.type !== "credit_note") uncancel(c, String(data.source_id), "converted");
     return false;
   }
+  // An issued invoice cancelled in two places: the first cancel to arrive stands (each place's credit note stands too).
+  if (values.cancelled_at != null && current.cancelled_at != null && !same(values.cancelled_at, current.cancelled_at)
+    && current.type === "invoice" && current.cancelled_from !== "draft") {
+    const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
+    logOwn(c, t, id, differs);
+    addIssue(c, "cancel_dropped", "documents", id, `${docNumber(c.db, id)} was already cancelled on another PC, so it wasn't cancelled again.`, {
+      fields: Object.fromEntries(differs.map((k) => [k, values[k]])),
+    });
+    return true;
+  }
   if (values.cancelled_at != null && current.cancelled_at == null) {
     const how = finishedAs(current.type, current.status, data.cancelled_from);
     if (!how) return false;
@@ -447,7 +457,7 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
   }
 
   const data = (e.data ?? {}) as Row;
-  const current = getRow(c.db, t, e.rowId);
+  let current = getRow(c.db, t, e.rowId);
   if (e.op === "delete") {
     if (!current) return false;
     if ((t.name === "customers" || t.name === "vehicles") && hasWork(c.db, t.name, e.rowId)) {
@@ -462,6 +472,14 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
   // A deleted role (a built-in one too) isn't brought back by an edit made elsewhere before the delete was known.
   if (t.name === "roles" && e.op === "update" && !current) return false;
   if (c.mode === "cloud" && !current && refusedPayAgain(c, t.name, data)) return false;
+  // A customer or vehicle deleted here that another place still changed (an edit is work too) comes back first,
+  // archived, as the cloud's own row for every PC; the change then applies to it, archived it stays.
+  let revived = false;
+  if (c.mode === "cloud" && !current && (t.name === "customers" || t.name === "vehicles")) {
+    revive(c, t.name, e.rowId);
+    current = getRow(c.db, t, e.rowId);
+    revived = !!current;
+  }
 
   // Which fields to take: at the cloud, what the change changed (or everything for a new row); at a PC, the
   // cloud's fields that nothing later changed, except ones this PC changed and hasn't pushed yet.
@@ -471,6 +489,7 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     if (mine === "all") return false;
     fields = fields.filter((f) => !mine.has(f));
   }
+  if (revived) fields = fields.filter((f) => f !== "archived_at");
   const values: Row = Object.fromEntries(fields.filter((f) => f in data).map((f) => [f, data[f]]));
 
   if (c.mode === "cloud" && t.name === "documents" && refereeCancel(c, t, e.rowId, data, values, current)) return false;

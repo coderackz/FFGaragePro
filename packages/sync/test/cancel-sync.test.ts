@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { dubaiDate, SYSTEM_ACCOUNTS as ACC } from "@ffgp/shared";
+import { customerBalance, postPending } from "@ffgp/server";
 import { applyAtCloud, applyAtPc, changesFor, getState, installCapture, localChanges, setState } from "../src/index";
 import { approveJob } from "../../server/test/helpers";
 import { call, createPart, garageApp, setUp, twin, type App } from "./helpers";
@@ -9,7 +11,7 @@ afterEach(async () => {
 });
 
 const LABOUR = { kind: "labour", description: "Brake service", qty: 1, unitPriceFils: 10000, discountPct: 0 };
-const part = (partId: string) => ({ kind: "part", partId, description: "Oil filter", qty: 1, unitPriceFils: 5000, discountPct: 0 });
+const part = (partId: string, qty = 1) => ({ kind: "part", partId, description: "Oil filter", qty, unitPriceFils: 5000, discountPct: 0 });
 
 /** Two offline PCs (P1, P2) of one garage and its cloud, all copies of the same data, capture on each. */
 async function garage(seed?: (app: App, token: string) => Promise<void>) {
@@ -28,6 +30,8 @@ async function garage(seed?: (app: App, token: string) => Promise<void>) {
   const sync = (pc: App, code: string) => {
     const entries = localChanges(pc.db, Number(getState(pc.db, "last_pushed_seq") ?? 0));
     const pushed = applyAtCloud(C.db, code, entries);
+    // As the cloud does after every push: the books catch up (nothing while they have no start date).
+    postPending(C.db);
     if (entries.length) setState(pc.db, "last_pushed_seq", String(entries.at(-1)!.seq));
     return { pushed, pulled: pull(pc, code) };
   };
@@ -150,6 +154,78 @@ describe("cancel conflicts refereed by the cloud", () => {
     ]);
   });
 
+  for (const aFirst of [true, false]) it(`a kept part's write-off is reversed when the conversion wins, and the invoice's parts cost takes every part (${aFirst ? "cancel" : "conversion"} arrives first)`, async () => {
+    let filterId = "";
+    let padsId = "";
+    let jobId = "";
+    let keepLine = "";
+    const g = await garage(async (app, t) => {
+      expect((await call(app, "PUT", "/api/settings/books", t, { startDate: dubaiDate(new Date().toISOString()) })).status).toBe(200);
+      filterId = (await createPart(app, t, { partNo: "OF-1", name: "Oil filter" }, { qty: 10, unitCostFils: 2000 })).id;
+      padsId = (await createPart(app, t, { partNo: "BP-1", name: "Brake pads" }, { qty: 10, unitCostFils: 3000 })).id;
+      const c = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1", creditAllowed: true })).body.customer;
+      const job = (await call(app, "POST", "/api/documents", t, { type: "jobcard", customerId: c.id, lines: [LABOUR, part(filterId), part(padsId, 2)] })).body.document;
+      jobId = job.id;
+      keepLine = job.lines[1].id;
+      await approveJob(app, t, jobId);
+      expect((await call(app, "POST", `/api/documents/${jobId}/step`, t, { step: "start" })).status).toBe(200);
+    });
+    const { A, B, C, token } = g;
+    // P1 cancels, keeping the fitted oil filter (a write-off of 2000); P2 invoices the job.
+    expect((await call(A, "POST", `/api/documents/${jobId}/cancel`, token, { remark: "Customer declined", keepLineIds: [keepLine] })).status).toBe(200);
+    const inv = (await call(B, "POST", `/api/documents/${jobId}/convert`, token)).body.document;
+    g.settle(aFirst);
+    expect((await call(B, "POST", `/api/documents/${inv.id}/issue`, token, {})).status).toBe(200);
+    g.settle(false);
+
+    const sum = (sql: string, args: string[]) => C.db.get<{ n: number }>(sql, args)!.n;
+    const ON = "FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id";
+    if (aFirst) expect(sum(`SELECT COUNT(*) AS n FROM journal_entries WHERE source_type = 'job_cancel' AND source_id = ?`, [jobId])).toBe(2);
+    expect(sum(`SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) AS n ${ON} WHERE e.source_type = 'job_cancel' AND e.source_id = ? AND l.account_id = ?`, [jobId, ACC.stock_adjustments.id])).toBe(0);
+    expect(sum(`SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) AS n FROM journal_lines l WHERE l.account_id = ? AND l.document_id = ?`, [ACC.wip.id, jobId])).toBe(0);
+    expect(sum(`SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) AS n ${ON} WHERE e.source_type = 'cogs' AND e.source_id = ? AND l.account_id = ?`, [inv.id, ACC.cogs_parts.id])).toBe(2000 + 2 * 3000);
+    for (const app of [A, B, C]) {
+      expect(onHand(app, filterId)).toBe(9);
+      expect(onHand(app, padsId)).toBe(8);
+    }
+    // Posting again posts nothing more.
+    expect(postPending(C.db)).toBe(0);
+  });
+
+  for (const aFirst of [true, false]) it(`an issued invoice cancelled on both PCs: the first cancel to arrive stands (${aFirst ? "P1" : "P2"} first)`, async () => {
+    let invId = "";
+    let customerId = "";
+    const g = await garage(async (app, t) => {
+      customerId = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1", creditAllowed: true })).body.customer.id;
+      invId = (await call(app, "POST", "/api/documents", t, { type: "invoice", customerId, lines: [LABOUR] })).body.document.id;
+      expect((await call(app, "POST", `/api/documents/${invId}/issue`, t, {})).status).toBe(200);
+    });
+    const { A, B, C, token } = g;
+    expect((await call(A, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P1" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await call(B, "POST", `/api/documents/${invId}/cancel`, token, { remark: "From P2" })).status).toBe(200);
+    g.settle(aFirst);
+
+    const [winner, loser, loserCode] = aFirst ? [A, B, "P2"] : [B, A, "P1"];
+    const stood = { ...doc(winner, invId) };
+    expect(stood.cancel_remark).toBe(aFirst ? "From P1" : "From P2");
+    for (const app of [A, B, C]) expect(doc(app, invId)).toEqual(stood);
+    const number = C.db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [invId])!.number;
+    expect(issues(C).map((i) => [i.kind, i.message, i.for_device])).toEqual([
+      ["cancel_dropped", `${number} was already cancelled on another PC, so it wasn't cancelled again.`, loserCode],
+    ]);
+    // The invoice names the credit note of the cancel that stood, everywhere.
+    const cancelledBy = async (app: App) => (await call(app, "GET", `/api/documents/${invId}`, token)).body.document.cancelledBy;
+    const winnerCn = (await cancelledBy(winner)).creditNote;
+    expect(await cancelledBy(loser)).toEqual({ creditNote: winnerCn });
+    expect(await cancelledBy(C)).toEqual({ creditNote: winnerCn });
+    // Known: both credit notes stand (sync has no over-credit rule: two credit notes over one invoice both count), so
+    // the customer is credited twice until the Owner deals with the second one.
+    expect(C.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM documents WHERE type = 'credit_note' AND source_id = ?", [invId])!.n).toBe(2);
+    const gross = C.db.get<{ gross_fils: number }>("SELECT gross_fils FROM documents WHERE id = ?", [invId])!.gross_fils;
+    for (const app of [A, B, C]) expect(customerBalance(app.db, customerId).balanceFils).toBe(-gross);
+  });
+
   it("issued invoice cancel syncs with its credit note", async () => {
     let partId = "";
     let invId = "";
@@ -248,5 +324,54 @@ describe("delete conflicts refereed by the cloud", () => {
       expect(issues(app, "apply_failed")).toEqual([]);
     }
     expect(B.db.get("SELECT * FROM customers WHERE id = ?", [customerId])).toEqual(C.db.get("SELECT * FROM customers WHERE id = ?", [customerId]));
+  });
+
+  it("delete vs an edit then a job card: archived instead, every copy the same (delete arrives first)", async () => {
+    let customerId = "";
+    let vehicleId = "";
+    const g = await garage(async (app, t) => {
+      customerId = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1" })).body.customer.id;
+      vehicleId = (await call(app, "POST", "/api/vehicles", t, { customerId, plate: "DXB A 1" })).body.vehicle.id;
+    });
+    const { A, B, C, token } = g;
+    expect((await call(A, "DELETE", `/api/customers/${customerId}`, token)).status).toBe(200);
+    g.syncA();
+    expect((await call(B, "PATCH", `/api/customers/${customerId}`, token, { phone: "050 9" })).status).toBe(200);
+    expect((await call(B, "PATCH", `/api/vehicles/${vehicleId}`, token, { colour: "White" })).status).toBe(200);
+    expect((await call(B, "POST", "/api/documents", token, { type: "jobcard", customerId, vehicleId, lines: [LABOUR] })).status).toBe(200);
+    g.settle(false);
+
+    const kept = (app: App) => [
+      app.db.get("SELECT * FROM customers WHERE id = ?", [customerId]),
+      app.db.get("SELECT * FROM vehicles WHERE id = ?", [vehicleId]),
+    ];
+    expect(kept(C)[0]).toMatchObject({ phone: "050 9", archived_at: expect.any(String) });
+    expect(kept(C)[1]).toMatchObject({ colour: "White", archived_at: expect.any(String) });
+    expect(kept(A)).toEqual(kept(C));
+    expect(kept(B)).toEqual(kept(C));
+    for (const app of [A, B, C]) expect(issues(app, "apply_failed")).toEqual([]);
+    expect(issues(C).map((i) => [i.kind, i.table_name, i.for_device]).sort()).toEqual([
+      ["delete_archived", "customers", "P1"],
+      ["delete_archived", "vehicles", "P1"],
+    ]);
+    // The deletes are no longer sent on.
+    expect(C.db.get("SELECT 1 FROM change_log WHERE op = 'delete' AND table_name IN ('customers', 'vehicles')")).toBeUndefined();
+  });
+
+  it("a delete with no conflict still deletes the customer and their vehicle everywhere", async () => {
+    let customerId = "";
+    let vehicleId = "";
+    const g = await garage(async (app, t) => {
+      customerId = (await call(app, "POST", "/api/customers", t, { name: "Ahmed", phone: "050 1" })).body.customer.id;
+      vehicleId = (await call(app, "POST", "/api/vehicles", t, { customerId, plate: "DXB A 1" })).body.vehicle.id;
+    });
+    const { A, B, C, token } = g;
+    expect((await call(A, "DELETE", `/api/customers/${customerId}`, token)).status).toBe(200);
+    g.settle(true);
+    for (const app of [A, B, C]) {
+      expect(app.db.get("SELECT 1 FROM customers WHERE id = ?", [customerId])).toBeUndefined();
+      expect(app.db.get("SELECT 1 FROM vehicles WHERE id = ?", [vehicleId])).toBeUndefined();
+      expect(issues(app)).toEqual([]);
+    }
   });
 });

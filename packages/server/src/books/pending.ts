@@ -2,7 +2,7 @@ import { now, type Db } from "../db";
 import { getSettings } from "../settings";
 import { postEntry, type PostInput } from "./post";
 import {
-  postCancelledJobs, postCogs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, type PostCtx,
+  postCancelledJobs, postCogs, postUncancelledJobs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, type PostCtx,
 } from "./rules";
 
 /** Changes on this database connection when it last had nothing left to post: nothing changed since, nothing to do. */
@@ -57,6 +57,8 @@ export function postPending(db: Db, o: { limit?: number } = {}): number {
     postStock(ctx);
     postSupplierReturns(ctx);
     postCoreWriteoffs(ctx);
+    // A cancel that didn't stand gives its write-off back to the job before the job's parts cost is taken.
+    postUncancelledJobs(ctx);
     postCogs(ctx);
     postCancelledJobs(ctx);
     postCustomerOpenings(ctx);
