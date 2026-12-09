@@ -1,10 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, CONVERTS_TO, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, cancelSchema, CONVERTS_TO, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit";
+import { cancelCheck, cancelDocument, linkedCancelled, refuseCancelled } from "../cancel";
 import { phoneHas, phoneSearch } from "../phones";
 import { checkNotLocked } from "../books/journals";
 import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, type SessionUser } from "../auth";
@@ -36,6 +37,8 @@ interface DocRow {
   qc_result: "passed" | "failed" | null; qc_by: string | null; qc_at: string | null; qc_note: string | null;
   /** Dates the garage chose (YYYY-MM-DD): the document's own date (a draft invoice's is blank until issued), a job card's promised date, an estimate's valid-until. */
   doc_date: string | null; promised_date: string | null; valid_until: string | null;
+  /** Cancelled (not deleted): when, by whom, why, and from which status. A cancelled document is read-only. */
+  cancelled_at: string | null; cancelled_by: string | null; cancel_remark: string | null; cancelled_from: string | null;
 }
 interface LineRow {
   id: string; position: number; kind: string; description: string; qty: number; unit_price_fils: number;
@@ -64,7 +67,7 @@ const MANUAL_STATUSES: Record<DocType, readonly string[]> = {
 };
 
 function linesEditable(doc: DocRow): boolean {
-  if (doc.type === "credit_note") return false;
+  if (doc.type === "credit_note" || doc.cancelled_at) return false;
   if (doc.type === "invoice") return doc.status === "draft";
   // An approved estimate is what the client agreed to: a change is a re-estimate (EST-00012-1).
   if (doc.type === "estimate") return doc.status === "draft" || doc.status === "sent";
@@ -406,6 +409,12 @@ export function documentRoutes(
     return { purchasedOn, warrantyDays, warrantyUntil: purchasedOn === null ? null : warrantyUntil(purchasedOn, warrantyDays) };
   }
 
+  /** A cancelled document's when, who and why; null when it isn't cancelled. */
+  const cancelledOf = (d: DocRow, byName?: string | null) =>
+    d.cancelled_at
+      ? { at: d.cancelled_at, byName: byName !== undefined ? byName : d.cancelled_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [d.cancelled_by])?.name ?? null : null, remark: d.cancel_remark ?? "" }
+      : null;
+
   /** How an estimate was approved, as recorded; null when it isn't. */
   function approvalOf(d: DocRow) {
     if (!d.approved_at) return null;
@@ -478,7 +487,8 @@ export function documentRoutes(
     const source = d.source_id
       ? db.get<{ id: string; number: string; type: string; issuedAt: string | null }>("SELECT id, number, type, issued_at AS issuedAt FROM documents WHERE id = ?", [d.source_id])
       : null;
-    const derived = db.get<{ id: string; number: string; type: string }>("SELECT id, number, type FROM documents WHERE source_id = ? AND type <> 'credit_note'", [id]) ?? null;
+    // What was made from it (a cancelled one freed it for another).
+    const derived = db.get<{ id: string; number: string; type: string }>("SELECT id, number, type FROM documents WHERE source_id = ? AND type <> 'credit_note' AND cancelled_at IS NULL", [id]) ?? null;
     const creditNotes = d.type === "invoice"
       ? db.all<{ id: string; number: string; gross_fils: number }>("SELECT id, number, gross_fils FROM documents WHERE source_id = ? AND type = 'credit_note' ORDER BY seq", [id])
           .map((c) => ({ id: c.id, number: c.number, grossFils: c.gross_fils }))
@@ -490,6 +500,7 @@ export function documentRoutes(
       issuedAt: d.issued_at, createdAt: d.created_at, updatedAt: d.updated_at, createdBy,
       docDate: d.doc_date, promisedDate: d.promised_date, validUntil: d.valid_until,
       editable: linesEditable(d),
+      cancelled: cancelledOf(d), linkedCancelled: linkedCancelled(db, d.id),
       pricesIncludeVat: !!d.prices_include_vat,
       dueDate: d.due_date, lpoNumber: d.lpo_number, reason: d.reason,
       driverName: d.driver_name, driverPhone: d.driver_phone,
@@ -542,9 +553,9 @@ export function documentRoutes(
     const seen = DOC_TYPES.filter((t) => seesDocType(user, t));
     if (type ? !seen.includes(type as DocType) : !seen.length) throw forbidden();
     const q = req.query.q?.trim() || null;
-    const rows = db.all<DocRow & { customer_name: string; plate: string | null }>(
-      `SELECT d.*, c.name AS customer_name, v.plate FROM documents d
-       JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id
+    const rows = db.all<DocRow & { customer_name: string; plate: string | null; cancelled_by_name: string | null }>(
+      `SELECT d.*, c.name AS customer_name, v.plate, cu.name AS cancelled_by_name FROM documents d
+       JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id LEFT JOIN users cu ON cu.id = d.cancelled_by
        WHERE (:type IS NULL OR d.type = :type) AND (:status IS NULL OR d.status = :status)
          AND (:customer IS NULL OR d.customer_id = :customer) AND (:vehicle IS NULL OR d.vehicle_id = :vehicle)
          AND d.type IN (SELECT value FROM json_each(:seen))
@@ -557,6 +568,7 @@ export function documentRoutes(
         id: d.id, type: d.type, number: d.number, status: d.status, customerName: d.customer_name, plate: d.plate,
         grossFils: d.gross_fils, paidFils: d.paid_fils, balanceFils: d.type === "invoice" ? d.gross_fils - d.credited_fils - d.paid_fils : 0,
         createdAt: d.created_at, issuedAt: d.issued_at, dueDate: d.due_date, creditedFils: d.credited_fils, docDate: d.doc_date,
+        cancelled: cancelledOf(d, d.cancelled_by_name),
       })),
     };
   });
@@ -611,6 +623,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (input.baseUpdatedAt !== undefined && input.baseUpdatedAt !== d.updated_at) {
         throw conflict("This document was changed on another computer. Reload it to see the changes.");
       }
@@ -667,6 +680,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       const approved = checkDiscounts(user, d.id, lines, approval);
       writeLines(d.id, lines, user.id);
@@ -677,9 +691,12 @@ export function documentRoutes(
 
   // ---- Estimates for job cards: one per job card, re-estimated in place (EST-00012-1), approval written back ----
 
-  /** A job card's estimate: the one made for it (or re-estimated for it), else the estimate it was converted from. */
+  /**
+   * A job card's estimate: the one made for it (or re-estimated for it), else the estimate it was converted from. One
+   * made for it and cancelled is no longer its estimate (the job card is approved on its own, or a new one is made).
+   */
   function jobEstimate(job: DocRow): DocRow | null {
-    const made = db.get<DocRow>("SELECT * FROM documents WHERE for_job_id = ? AND type = 'estimate' ORDER BY created_at, rowid LIMIT 1", [job.id]);
+    const made = db.get<DocRow>("SELECT * FROM documents WHERE for_job_id = ? AND type = 'estimate' AND cancelled_at IS NULL ORDER BY created_at, rowid LIMIT 1", [job.id]);
     if (made) return made;
     const from = job.source_id ? getDoc(job.source_id) : null;
     return from?.type === "estimate" ? from : null;
@@ -760,9 +777,9 @@ export function documentRoutes(
          updated_at = ? WHERE id = ?`,
       [a.at, a.via, a.byName, a.note, a.recordedBy === undefined ? user.id : a.recordedBy, now(), e.id],
     );
-    // Its job card is approved too (from Open), so its parts now leave the shelf.
+    // Its job card is approved too (from Open), so its parts now leave the shelf; a cancelled one stays as it is.
     const job = estimateJob(e);
-    if (job && job.status === "open") db.run("UPDATE documents SET status = 'approved', updated_at = ? WHERE id = ?", [now(), job.id]);
+    if (job && job.status === "open" && !job.cancelled_at) db.run("UPDATE documents SET status = 'approved', updated_at = ? WHERE id = ?", [now(), job.id]);
     writeBack(getDoc(e.id)!, user.id);
   }
 
@@ -774,6 +791,7 @@ export function documentRoutes(
       const job = getDoc(req.params.id);
       if (!job) throw notFound("Document not found");
       if (job.type !== "jobcard") throw badRequest("Estimates are made from a job card");
+      refuseCancelled(job);
       if (job.status === "converted") throw conflict(`${job.number} has been invoiced`);
       return job;
     };
@@ -805,6 +823,7 @@ export function documentRoutes(
       const e = getDoc(req.params.id);
       if (!e) throw notFound("Document not found");
       if (e.type !== "estimate") throw badRequest("Only estimates are re-estimated");
+      refuseCancelled(e);
       if (e.status === "draft") throw conflict(`${e.number} is a draft: change it as it is`);
       const job = estimateJob(e);
       if (job && job.status === "converted") throw conflict(`${job.number} has been invoiced`);
@@ -869,6 +888,7 @@ export function documentRoutes(
       const e = getDoc(req.params.id);
       if (!e) throw notFound("Document not found");
       if (e.type !== "estimate") throw badRequest("Only estimates are signed online");
+      refuseCancelled(e);
       if (!["draft", "sent"].includes(e.status)) throw conflict(`${e.number} is ${e.status === "approved" ? "already approved" : "converted"}`);
       if (!db.get("SELECT 1 FROM document_lines WHERE document_id = ?", [e.id])) throw badRequest("Add the work to the estimate first");
       const t = now();
@@ -888,6 +908,8 @@ export function documentRoutes(
   app.post<{ Params: { id: string } }>("/api/documents/:id/signing-link/void", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, docAction("estimate", "edit"));
+    const e = getDoc(req.params.id);
+    if (e) refuseCancelled(e);
     db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [now(), req.params.id]);
     return { document: full(req.params.id, user) };
   });
@@ -922,10 +944,16 @@ export function documentRoutes(
   const linkByToken = (token: string) =>
     /^[A-Za-z0-9_-]{20,100}$/.test(token) ? db.get<LinkRow>("SELECT * FROM estimate_links WHERE token_hash = ?", [hashToken(token)]) : undefined;
 
+  /** A link to an estimate the garage cancelled no longer works. */
+  const refuseCancelledLink = (l: LinkRow) => {
+    if (getDoc(l.document_id)?.cancelled_at) throw new HttpError(410, "This estimate was cancelled", "cancelled");
+  };
+
   /** The client's page (no sign-in: the token is the key). */
   app.get<{ Params: { token: string } }>("/api/public/sign/:token", async (req) => {
     const l = linkByToken(req.params.token);
     if (!l) throw notFound("This link isn't valid. Ask the garage for a new one.");
+    refuseCancelledLink(l);
     return signView(l);
   });
 
@@ -935,6 +963,7 @@ export function documentRoutes(
     const result = db.tx(() => {
       const l = linkByToken(req.params.token);
       if (!l) throw notFound("This link isn't valid. Ask the garage for a new one.");
+      refuseCancelledLink(l);
       const e = getDoc(l.document_id)!;
       const state = linkState(l, e);
       if (state === "signed") throw conflict("This estimate is already approved. Thank you.");
@@ -994,6 +1023,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       if (d.type !== "jobcard") throw badRequest("Only job cards have steps");
+      refuseCancelled(d);
       if (d.status === "converted") throw conflict(`${d.number} has been invoiced`);
       const move = STEP_MOVES[step];
       if (d.status === "open") throw conflict(`${d.number} isn't approved yet`);
@@ -1024,6 +1054,7 @@ export function documentRoutes(
     const jobId = db.tx(() => {
       const e = getDoc(req.params.id);
       if (!e) throw notFound("Document not found");
+      refuseCancelled(e);
       if (e.type === "jobcard") {
         approveJob(e, { via: input.via, byName: input.byName, at, note: input.note }, user);
         return e.id;
@@ -1057,10 +1088,11 @@ export function documentRoutes(
     const before = getDoc(req.params.id);
     const convertsTo = before && CONVERTS_TO[before.type as DocType];
     // Converting makes the next document: an estimate into a job card needs Job cards Edit, a job card into an invoice
-    // Invoices Edit (and seeing the job card it comes from).
+    // Invoices Edit (and seeing the job card it comes from). A cancelled one is refused before a number is taken.
     if (before) {
       requireAction(user, docAction(before.type as DocType, "view"));
       requireAction(user, docAction(convertsTo || (before.type as DocType), "edit"));
+      refuseCancelled(before);
     }
     // A job card from an approved estimate starts Approved and takes its stock; from one not approved, Open (none).
     if (before && convertsTo === "jobcard" && before.status === "approved" && blockStock()) {
@@ -1076,9 +1108,11 @@ export function documentRoutes(
     const id = db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      refuseCancelled(d);
       const target = CONVERTS_TO[d.type];
       if (!target) throw badRequest("Invoices can't be converted");
-      if (d.status === "converted" || db.get("SELECT 1 FROM documents WHERE source_id = ?", [d.id])) {
+      // Made into something already (one that was cancelled doesn't count: the job card is invoiced again).
+      if (d.status === "converted" || db.get("SELECT 1 FROM documents WHERE source_id = ? AND cancelled_at IS NULL", [d.id])) {
         throw conflict(`${d.number} has already been converted`);
       }
       if (d.for_job_id) throw conflict(`${d.number} is for ${getDoc(d.for_job_id)?.number ?? "a job card"}`);
@@ -1123,6 +1157,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       if (d.type !== "invoice") throw badRequest("Only invoices are issued");
+      refuseCancelled(d);
       if (d.status !== "draft") throw conflict(`${d.number} is already issued`);
       if (d.gross_fils <= 0 && d.promo_code && d.promo_discount_fils > 0) {
         throw badRequest(`Promo ${d.promo_code} takes the whole bill to AED 0.00, and an invoice needs something to charge. Remove the promo, or add a charged line.`);
@@ -1215,6 +1250,7 @@ export function documentRoutes(
       const inv = getDoc(req.params.id);
       if (!inv) throw notFound("Document not found");
       if (inv.type !== "invoice" || inv.status === "draft") throw badRequest("Only issued invoices can have a credit note");
+      refuseCancelled(inv);
       if (input.date) {
         const invDay = inv.doc_date ?? dubaiDate(inv.issued_at!);
         if (input.date < invDay) throw badRequest(`A credit note can't be dated before its invoice (${formatDay(invDay)})`);
@@ -1318,6 +1354,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       if (d.type !== "invoice" || !["issued", "part_paid"].includes(d.status)) throw badRequest("Payments can only be taken on issued, unpaid invoices");
+      refuseCancelled(d);
       if (input.amountFils > d.gross_fils - d.credited_fils - d.paid_fils) throw badRequest("Payment is more than the balance due");
       return d;
     };
@@ -1363,6 +1400,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       if (d.discount_kind) throw conflict("Remove the discount first: a document has a promo code or a discount, not both");
       const r = findCode(db, code);
@@ -1385,6 +1423,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       db.run("UPDATE documents SET promo_code = NULL, promo_kind = NULL, promo_value = NULL, promo_applies = NULL, promo_override_by = NULL WHERE id = ?", [d.id]);
       writeLines(d.id, currentLines(d.id), user.id);
@@ -1401,6 +1440,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (!linesEditable(d) || d.type === "credit_note") throw conflict(`${d.number} can no longer be edited`);
       if (d.promo_code) throw conflict("Remove the promo code first: a document has a promo code or a discount, not both");
       const lines = currentLines(d.id);
@@ -1428,6 +1468,7 @@ export function documentRoutes(
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
       requireAction(user, docAction(d.type, "edit"));
+      refuseCancelled(d);
       if (!linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
       db.run(
         `UPDATE documents SET discount_kind = NULL, discount_value = NULL, discount_confirmed_by = NULL, discount_confirmed_at = NULL, discount_remark = NULL,
@@ -1436,6 +1477,22 @@ export function documentRoutes(
       );
       writeLines(d.id, currentLines(d.id), user.id);
     });
+    return { document: full(req.params.id, user) };
+  });
+
+  // ── Cancel: the record stays, marked cancelled with a remark (rules in cancel.ts) ─────────────────────────────────
+  app.get<{ Params: { id: string } }>("/api/documents/:id/cancel-check", async (req) => {
+    const user = sessionUser(db, req);
+    const d = getDoc(req.params.id);
+    if (!d) throw notFound("Document not found");
+    requireDocView(user, d.type);
+    return cancelCheck(db, d.id, user);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/documents/:id/cancel", async (req) => {
+    const user = sessionUser(db, req);
+    const input = cancelSchema.parse(req.body);
+    db.tx(() => cancelDocument(db, req.params.id, input, user));
     return { document: full(req.params.id, user) };
   });
 

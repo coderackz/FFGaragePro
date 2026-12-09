@@ -103,15 +103,17 @@ function takenByPart(db: Db, ids: string[]): Map<string, { qty: number; costFils
  * named on the lines are fitted to it; returns the units another document already held. Call inside db.tx.
  */
 export function reconcileDocumentStock(db: Db, docId: string, userId: string, opts: { block?: boolean } = {}): UnitConflict[] {
-  const doc = db.get<ChainDoc & { status: string }>("SELECT id, type, source_id, status FROM documents WHERE id = ?", [docId]);
+  const doc = db.get<ChainDoc & { status: string; cancelled_at: string | null }>("SELECT id, type, source_id, status, cancelled_at FROM documents WHERE id = ?", [docId]);
   // Estimates take nothing; a credit note's returns are its own movements, posted once when it is issued.
   if (!doc || doc.type === "estimate" || doc.type === "credit_note") return [];
   // A job card the client hasn't approved yet takes nothing from the shelf (anything it held goes back).
   const waiting = doc.type === "jobcard" && doc.status === "open";
+  // A cancelled job card keeps only the parts it fitted or used (cancel_keep); the rest went back on the shelf.
+  const cancelled = doc.type === "jobcard" && !!doc.cancelled_at;
   const wanted = waiting ? new Map<string, number>() : partsWanted(
     db,
     db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
-      "SELECT part_id AS partId, qty, supplied_by AS suppliedBy, kit_json AS kitJson FROM document_lines WHERE document_id = ?", [docId],
+      `SELECT part_id AS partId, qty, supplied_by AS suppliedBy, kit_json AS kitJson FROM document_lines WHERE document_id = ?${cancelled ? " AND cancel_keep = 1" : ""}`, [docId],
     ),
   );
   const taken = takenByPart(db, chainIds(db, doc));

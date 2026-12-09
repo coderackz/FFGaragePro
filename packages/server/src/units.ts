@@ -121,8 +121,8 @@ export function writeOffUnits(db: Db, partId: string, qty: number, unitIds: stri
   }
 }
 
-interface ChainDoc { id: string; type: string; status: string; source_id: string | null; number: string | null; created_at: string }
-const getDoc = (db: Db, id: string) => db.get<ChainDoc>("SELECT id, type, status, source_id, number, created_at FROM documents WHERE id = ?", [id]);
+interface ChainDoc { id: string; type: string; status: string; source_id: string | null; number: string | null; created_at: string; cancelled_at: string | null }
+const getDoc = (db: Db, id: string) => db.get<ChainDoc>("SELECT id, type, status, source_id, number, created_at, cancelled_at FROM documents WHERE id = ?", [id]);
 
 /** The document and the job card it was made from: units fitted to either belong to this work. */
 export function chainOf(db: Db, docId: string): string[] {
@@ -194,9 +194,13 @@ export function reconcileDocumentUnits(db: Db, docId: string): UnitConflict[] {
        WHERE c.type = 'credit_note' AND c.source_id = ? AND c.status = 'issued'`, [docId],
     ).flatMap((r) => JSON.parse(r.unit_ids_json || "[]") as string[]),
   );
+  // A cancelled job card holds only the units on the lines it kept as fitted.
+  const cancelled = doc.type === "jobcard" && !!doc.cancelled_at;
   const named = new Set(
-    db.all<{ unit_ids_json: string; part_id: string | null; supplied_by: string }>("SELECT unit_ids_json, part_id, supplied_by FROM document_lines WHERE document_id = ?", [docId])
-      .filter((l) => l.supplied_by === "garage")
+    db.all<{ unit_ids_json: string; part_id: string | null; supplied_by: string; cancel_keep: number }>(
+      "SELECT unit_ids_json, part_id, supplied_by, cancel_keep FROM document_lines WHERE document_id = ?", [docId],
+    )
+      .filter((l) => l.supplied_by === "garage" && (!cancelled || l.cancel_keep === 1))
       .flatMap((l) => JSON.parse(l.unit_ids_json || "[]") as string[])
       .filter((id) => !returned.has(id)),
   );

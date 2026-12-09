@@ -123,6 +123,10 @@
     "accountant": false,
     "advisor": false
   },
+  "GET /api/documents/:id/cancel-check": {
+    "accountant": false,
+    "advisor": false
+  },
   "GET /api/documents/:id/versions/:revision": {
     "accountant": false,
     "advisor": false
@@ -556,6 +560,10 @@
     "advisor": false
   },
   "POST /api/documents/:id/approve": {
+    "accountant": false,
+    "advisor": false
+  },
+  "POST /api/documents/:id/cancel": {
     "accountant": false,
     "advisor": false
   },

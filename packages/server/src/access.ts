@@ -138,6 +138,8 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "DELETE /api/documents/:id/promo": "self",
   "PUT /api/documents/:id/discount": "self",
   "DELETE /api/documents/:id/discount": "self",
+  "GET /api/documents/:id/cancel-check": "self",
+  "POST /api/documents/:id/cancel": "self",
   // Issuing and crediting are rights; each brings Invoices View with it.
   "POST /api/documents/:id/issue": "invoices.issue",
   "POST /api/documents/:id/credit-notes": "credit_notes.issue",

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { Db } from "../src/db";
 import { tempDir } from "./helpers";
 
@@ -52,6 +53,23 @@ describe("migration 36: cancel and archive", () => {
     db.run("UPDATE documents SET cancelled_at = ? WHERE id = 'a'", [T]);
     invoice(db, "e", 5, "d1", null);
     expect(() => invoice(db, "f", 6, "d1", null)).toThrow(/UNIQUE/);
+    db.close();
+  });
+});
+
+describe("migration 37: books for cancelled job cards", () => {
+  it("keeps the journal and lets an entry come from a cancelled job card", () => {
+    const file = join(tempDir(), "garage.db");
+    const old = new Db(file, { migrateTo: 36 });
+    old.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, post_key, created_at) VALUES ('e1', '', 1, 'JV-00001', '2026-12-01', 'x', 'manual', 'k1', ?)", [T]);
+    old.run("INSERT INTO journal_lines (id, entry_id, position, account_id, debit_fils, credit_fils) VALUES ('l1', 'e1', 0, ?, 100, 0)", [SYSTEM_ACCOUNTS.wip.id]);
+    expect(() => old.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T])).toThrow(/CHECK/);
+    old.close();
+    const db = new Db(file);
+    expect(db.get("SELECT id, number, source_type, post_key FROM journal_entries")).toEqual({ id: "e1", number: "JV-00001", source_type: "manual", post_key: "k1" });
+    expect(db.get("SELECT entry_id, debit_fils FROM journal_lines")).toEqual({ entry_id: "e1", debit_fils: 100 });
+    db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T]);
+    expect(db.all("SELECT name FROM pragma_index_list('journal_entries') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: "journal_entries_date" }, { name: "journal_entries_source" }]);
     db.close();
   });
 });

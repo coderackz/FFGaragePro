@@ -252,6 +252,32 @@ export function postCogs(c: PostCtx): number {
 }
 
 /**
+ * A cancelled job card's parts kept as fitted or used are a loss: whatever work in progress the job still has (its
+ * returned parts went back to inventory) is written off to stock adjustments, dated the day it was cancelled.
+ * `job_cancel:<job>:<n>` counts each posting, so parts that reach the books later are written off too.
+ */
+export function postCancelledJobs(c: PostCtx): number {
+  let n = 0;
+  const rows = c.db.all<{ job: string; number: string; day: string; wip: number }>(
+    `SELECT j.id AS job, j.number, date(j.cancelled_at, ${DUBAI}) AS day,
+            (SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) FROM journal_lines l WHERE l.account_id = ? AND l.document_id = j.id) AS wip
+     FROM documents j WHERE j.type = 'jobcard' AND j.cancelled_at IS NOT NULL AND date(j.cancelled_at, ${DUBAI}) >= ?`,
+    [A.wip.id, c.start],
+  );
+  for (const r of rows) {
+    if (c.full()) break;
+    if (r.wip === 0) continue;
+    const k = c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM journal_entries WHERE source_type = 'job_cancel' AND source_id = ?", [r.job])!.n + 1;
+    const id = c.post({
+      date: r.day, narration: `Parts used on cancelled ${r.number}`, sourceType: "job_cancel", sourceId: r.job, postKey: `job_cancel:${r.job}:${k}`, userId: null,
+      lines: [debit(A.stock_adjustments.id, r.wip), credit(A.wip.id, r.wip, { documentId: r.job })],
+    });
+    if (id) n++;
+  }
+  return n;
+}
+
+/**
  * Customer opening balances, whatever their date (dated the start date at the earliest): Dr receivables (customer) /
  * Cr opening balance clearing. A change posts the difference. The opening balances entry clears the clearing account.
  */

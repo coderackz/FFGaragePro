@@ -1,0 +1,183 @@
+import { can, cancelAction, CANCELLABLE_FROM, poLineTotalFils, STATUS_LABELS, type Action, type CancelInput, type DocType } from "@ffgp/shared";
+import { audit } from "./audit";
+import type { SessionUser } from "./auth";
+import { now, type Db } from "./db";
+import { badRequest, forbidden, HttpError, notFound } from "./errors";
+import { reconcileDocumentStock } from "./stock";
+
+// Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
+// longer change. A job card's parts go back on the shelf (but those kept as fitted or used), its parts requests not
+// ordered yet are cancelled, and a draft invoice frees its job card to be invoiced again. An issued invoice is cancelled
+// by a credit note (not yet).
+
+interface CancelDoc {
+  id: string; type: DocType; number: string; status: string; source_id: string | null; for_job_id: string | null; cancelled_at: string | null;
+}
+const getDoc = (db: Db, id: string) =>
+  db.get<CancelDoc>("SELECT id, type, number, status, source_id, for_job_id, cancelled_at FROM documents WHERE id = ?", [id]);
+
+/** A cancelled document is read-only: every change to it is refused (409, code `cancelled`). */
+export function refuseCancelled(doc: { number: string; cancelled_at: string | null }): void {
+  if (doc.cancelled_at) throw new HttpError(409, `${doc.number} was cancelled`, "cancelled");
+}
+
+/** Why this document can't be cancelled (whoever asks), or null when it can. */
+function refusal(d: CancelDoc): HttpError | null {
+  if (d.cancelled_at) return new HttpError(409, `${d.number} was already cancelled`, "cancelled");
+  if (d.type === "credit_note") return new HttpError(409, "A credit note can't be cancelled");
+  const label = STATUS_LABELS[d.status] ?? d.status;
+  if (d.type === "jobcard" && d.status === "converted") return new HttpError(409, `${d.number} is ${label} — cancel its invoice instead`);
+  if (!CANCELLABLE_FROM[d.type].includes(d.status)) return new HttpError(409, `${d.number} is ${label} — cancel the newer record instead`);
+  // An issued invoice is cancelled with a full credit note.
+  if (d.type === "invoice" && d.status !== "draft") return new HttpError(409, `${d.number} is ${label}: cancelling an issued invoice isn't available yet`);
+  return null;
+}
+
+/** A job card In progress or QC may have fitted or used some of its parts: those can be kept on it when it's cancelled. */
+const keepsParts = (d: CancelDoc) => d.type === "jobcard" && (d.status === "in_progress" || d.status === "qc");
+
+/** A job card's lines that took parts off the shelf: stocked parts (or kits of them) the garage supplied. */
+const shelfLines = (db: Db, jobId: string) =>
+  db.all<{ lineId: string; description: string; qty: number }>(
+    `SELECT dl.id AS lineId, COALESCE(NULLIF(TRIM(dl.description), ''), p.name) AS description, dl.qty FROM document_lines dl JOIN parts p ON p.id = dl.part_id
+     WHERE dl.document_id = ? AND dl.kind = 'part' AND dl.supplied_by = 'garage' AND (p.stocked = 1 OR p.is_kit = 1 OR dl.kit_json IS NOT NULL)
+     ORDER BY dl.position`,
+    [jobId],
+  );
+
+/** The job card's parts requests not ordered yet (no vendor chosen): the requests holding its parts. */
+const openRequests = (db: Db, jobId: string) =>
+  db.all<{ id: string }>(
+    `SELECT DISTINCT po.id FROM po_lines pl JOIN purchase_orders po ON po.id = pl.po_id
+     WHERE pl.job_document_id = ? AND po.supplier_id IS NULL AND po.status = 'draft'`,
+    [jobId],
+  );
+
+/** The other half of the estimate ↔ job card pair: the estimate made for the job card or converted into it, and back. */
+function pairOf(db: Db, d: CancelDoc): CancelDoc | null {
+  if (d.type === "jobcard") {
+    const made = db.get<{ id: string }>("SELECT id FROM documents WHERE for_job_id = ? AND type = 'estimate' ORDER BY created_at DESC, rowid DESC LIMIT 1", [d.id]);
+    const from = d.source_id ? getDoc(db, d.source_id) : null;
+    return made ? getDoc(db, made.id) ?? null : from?.type === "estimate" ? from : null;
+  }
+  if (d.type === "estimate") {
+    if (d.for_job_id) return getDoc(db, d.for_job_id) ?? null;
+    const job = db.get<{ id: string }>("SELECT id FROM documents WHERE source_id = ? AND type = 'jobcard' ORDER BY created_at DESC, rowid DESC LIMIT 1", [d.id]);
+    return job ? getDoc(db, job.id) ?? null : null;
+  }
+  return null;
+}
+
+/** A note on an estimate or job card whose other half was cancelled ("Its estimate was cancelled"), else null. */
+export function linkedCancelled(db: Db, docId: string): string | null {
+  const d = getDoc(db, docId);
+  const other = d && pairOf(db, d);
+  if (!other?.cancelled_at) return null;
+  return other.type === "estimate" ? "Its estimate was cancelled" : "Its job card was cancelled";
+}
+
+/** What happens to the record linked to this one: a draft invoice's job card goes back; an estimate's job card stays. */
+function linkedNote(db: Db, d: CancelDoc): string | null {
+  if (d.type === "invoice" && d.source_id) {
+    const job = getDoc(db, d.source_id);
+    return job?.type === "jobcard" && job.status === "converted" ? `${job.number} goes back to Completed` : null;
+  }
+  const other = pairOf(db, d);
+  return other && !other.cancelled_at ? `${other.number} isn't cancelled with it` : null;
+}
+
+export interface CancelCheck {
+  allowed: boolean;
+  reason: string | null;
+  needs: Action;
+  parts: { lineId: string; description: string; qty: number }[];
+  ordered: { poNumber: string; supplier: string; description: string; qty: number }[];
+  requestsToCancel: number;
+  linked: string | null;
+  creditNote: { creditFils: number; paidFils: number; leavesCreditFils: number } | null;
+}
+
+/** What the cancel window shows: whether this user may cancel the document, and what cancelling it will do. */
+export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelCheck {
+  const d = getDoc(db, docId);
+  if (!d) throw notFound("Document not found");
+  const needs = cancelAction(d.type, d.status);
+  const refused = refusal(d);
+  const allowed = !refused && can(user, needs);
+  const job = d.type === "jobcard" && !d.cancelled_at;
+  return {
+    allowed,
+    reason: refused?.message ?? (allowed ? null : forbidden().message),
+    needs,
+    parts: job && keepsParts(d) ? shelfLines(db, d.id) : [],
+    ordered: job
+      ? db.all<{ poNumber: string; supplier: string; description: string; qty: number }>(
+        `SELECT po.number AS poNumber, s.name AS supplier, pl.description, pl.qty FROM po_lines pl JOIN purchase_orders po ON po.id = pl.po_id
+         JOIN suppliers s ON s.id = po.supplier_id
+         WHERE pl.job_document_id = ? AND po.status <> 'cancelled' ORDER BY po.created_at, po.rowid, pl.position`,
+        [d.id],
+      )
+      : [],
+    requestsToCancel: job ? openRequests(db, d.id).length : 0,
+    linked: d.cancelled_at ? null : linkedNote(db, d),
+    creditNote: null,
+  };
+}
+
+/** Takes a job card's parts off its requests that have no vendor yet; a request left with nothing is cancelled. */
+function cancelRequests(db: Db, jobId: string): void {
+  const t = now();
+  for (const { id: poId } of openRequests(db, jobId)) {
+    for (const { id } of db.all<{ id: string }>("SELECT id FROM po_lines WHERE po_id = ? AND job_document_id = ?", [poId, jobId])) {
+      db.run("UPDATE document_lines SET po_line_id = NULL WHERE po_line_id = ?", [id]);
+      // Vendors' prices for it go with it.
+      db.run("DELETE FROM po_quote_prices WHERE po_line_id = ?", [id]);
+      db.run("DELETE FROM po_lines WHERE id = ?", [id]);
+    }
+    const left = db.all<{ id: string; qty: number; unit_cost_fils: number; pack_size: number | null; pack_cost_fils: number | null }>(
+      "SELECT id, qty, unit_cost_fils, pack_size, pack_cost_fils FROM po_lines WHERE po_id = ?", [poId],
+    );
+    const net = left.reduce((sum, l) => sum + poLineTotalFils(
+      { qty: l.qty, unitCostFils: l.unit_cost_fils, packSize: l.pack_size, packCostFils: l.pack_cost_fils },
+      db.all<{ qty: number; unitCostFils: number }>("SELECT qty, unit_cost_fils AS unitCostFils FROM goods_receipt_lines WHERE po_line_id = ?", [l.id]),
+    ), 0);
+    db.run("UPDATE purchase_orders SET status = ?, net_fils = ?, version = version + 1, updated_at = ? WHERE id = ?", [left.length ? "draft" : "cancelled", net, t, poId]);
+  }
+}
+
+/**
+ * Cancels a document with the user's remark, in one transaction (call inside db.tx). A job card In progress or QC
+ * keeps the part lines named in `keepLineIds` (fitted or used: they stay taken, and the books write them off); its
+ * other parts go back on the shelf.
+ */
+export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser): void {
+  const d = getDoc(db, docId);
+  if (!d) throw notFound("Document not found");
+  if (!can(user, cancelAction(d.type, d.status))) throw forbidden();
+  const refused = refusal(d);
+  if (refused) throw refused;
+  const parts = keepsParts(d) ? shelfLines(db, d.id) : [];
+  const keep = keepsParts(d) ? [...new Set(input.keepLineIds)] : [];
+  for (const id of keep) if (!parts.some((p) => p.lineId === id)) throw badRequest(`That line isn't one of the parts on ${d.number}`);
+  const t = now();
+  db.run("UPDATE documents SET cancelled_at = ?, cancelled_by = ?, cancel_remark = ?, cancelled_from = ?, updated_at = ? WHERE id = ?", [
+    t, user.id, input.remark, d.status, t, d.id,
+  ]);
+  for (const id of keep) db.run("UPDATE document_lines SET cancel_keep = 1 WHERE id = ?", [id]);
+  // Parts it took from the shelf: all back but those kept (a job card still Open took none).
+  const returned = d.type === "jobcard" && d.status !== "open" ? shelfLines(db, d.id).length - keep.length : 0;
+  if (d.type === "jobcard") {
+    reconcileDocumentStock(db, d.id, user.id, { block: false });
+    cancelRequests(db, d.id);
+  }
+  if (d.type === "invoice" && d.source_id) {
+    // The job card it was made from can be invoiced again.
+    db.run("UPDATE documents SET status = 'completed', updated_at = ? WHERE id = ? AND type = 'jobcard' AND status = 'converted'", [t, d.source_id]);
+  }
+  // The client's signing link stops working.
+  if (d.type === "estimate") db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [t, d.id]);
+  audit(db, {
+    action: "document.cancel", entity: "document", entityId: d.id, userId: user.id,
+    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned },
+  });
+}

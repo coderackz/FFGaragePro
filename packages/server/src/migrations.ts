@@ -1900,6 +1900,42 @@ ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
 `,
   },
+  {
+    id: 37,
+    // Cancel and archive, the books: a cancelled job card's parts kept as used are written off (job_cancel). Journal
+    // entries gain the source (SQLite can't change a CHECK in place: rebuilt as migration 24 did). Ships with 36.
+    foreignKeysOff: ["journal_entries", "journal_lines", "vat_returns"],
+    sql: `
+DROP TRIGGER IF EXISTS sync_journal_entries_ins;
+DROP TRIGGER IF EXISTS sync_journal_entries_upd;
+DROP TRIGGER IF EXISTS sync_journal_entries_del;
+CREATE TABLE journal_entries_new (
+  id TEXT PRIMARY KEY,
+  series TEXT NOT NULL DEFAULT '',
+  seq INTEGER NOT NULL,
+  number TEXT NOT NULL,
+  date TEXT NOT NULL,
+  narration TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK (source_type IN ('invoice', 'credit_note', 'receipt', 'goods_receipt', 'stock', 'cogs', 'customer_opening',
+    'opening', 'manual', 'reversal', 'year_close', 'revaluation', 'supplier_bill', 'bill_cancel', 'supplier_payment', 'supplier_opening', 'expense',
+    'transfer', 'cheque_deposit', 'cheque_clear', 'vat_return', 'payroll_run', 'wps_paid', 'bonus_paid', 'staff_advance', 'payroll_opening',
+    'final_settlement', 'settlement_paid', 'depreciation', 'asset_disposal', 'supplier_return', 'core_writeoff', 'job_cancel')),
+  source_id TEXT,
+  post_key TEXT UNIQUE,
+  reverses_id TEXT REFERENCES journal_entries(id),
+  original_date TEXT,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  UNIQUE (series, seq)
+);
+INSERT INTO journal_entries_new SELECT id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at
+  FROM journal_entries;
+DROP TABLE journal_entries;
+ALTER TABLE journal_entries_new RENAME TO journal_entries;
+CREATE INDEX journal_entries_date ON journal_entries(date);
+CREATE INDEX journal_entries_source ON journal_entries(source_type, source_id);
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */
