@@ -193,7 +193,7 @@ function DocumentScreen() {
   const presetCustomer = useApi<{ customer: Customer; vehicles: Vehicle[] }>(isNew && search.get("customerId") ? `/api/customers/${search.get("customerId")}` : null);
   useEffect(() => {
     if (isNew && presetCustomer.data) {
-      const vehicles = presetCustomer.data.vehicles;
+      const vehicles = presetCustomer.data.vehicles.filter((v) => !v.archivedAt);
       setDraft((d) => (d.customer ? d : { ...d, customer: presetCustomer.data!.customer, vehicleId: vehicles.length === 1 ? vehicles[0]!.id : null, odometer: vehicles.length === 1 ? vehicles[0]!.odometer : null }));
     }
   }, [isNew, presetCustomer.data]);
@@ -201,14 +201,19 @@ function DocumentScreen() {
   // Re-read when this document's money changes (issued, paid, credited) so the account balance shown is current.
   const moneyKey = doc ? `${doc.id}:${doc.status}:${doc.paidFils}:${doc.creditedFils ?? 0}` : "new";
   const customerDetail = useApi<{ customer: Customer; vehicles: Vehicle[] }>(draft.customer ? `/api/customers/${draft.customer.id}?v=${encodeURIComponent(moneyKey)}` : null);
-  const vehicles = customerDetail.data?.vehicles ?? [];
+  // The customer's vehicles that can take work (archived ones can't), and the one this document already has: it keeps
+  // it even once archived or moved to a new owner.
+  const vehicles = useMemo(() => {
+    const live = (customerDetail.data?.vehicles ?? []).filter((v) => !v.archivedAt || v.id === doc?.vehicle?.id);
+    return doc?.vehicle && !live.some((v) => v.id === doc.vehicle!.id) ? [...live, doc.vehicle] : live;
+  }, [customerDetail.data, doc?.vehicle]);
   // A customer just chosen: their vehicle found by its plate, or their only one, is chosen with them.
   useEffect(() => {
     const d = customerDetail.data;
     if (!picked.current || d?.customer.id !== picked.current.customerId) return;
     const { plate } = picked.current;
     picked.current = null;
-    const v = vehicleFor(d.vehicles, plate);
+    const v = vehicleFor(d.vehicles.filter((x) => !x.archivedAt), plate);
     if (v && !draftRef.current.vehicleId) update({ vehicleId: v.id, odometer: draftRef.current.odometer ?? v.odometer });
   }, [customerDetail.data]);
 

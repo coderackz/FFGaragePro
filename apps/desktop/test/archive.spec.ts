@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, waitSaved } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -35,6 +35,12 @@ test("transfer a car, delete a customer with no history, archive and restore one
   await expect(page.getByText("D 11111 moved to Sara")).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit D 11111" })).toHaveCount(0);
   await expect(page.getByRole("row", { name: new RegExp(job.number) })).toBeVisible(); // Ahmed keeps the old job card
+
+  // Ahmed's open job card keeps the car (now Sara's) and still saves.
+  await page.goto(`/#/documents/${job.id}`);
+  await expect(page.getByRole("combobox", { name: "Vehicle", exact: true })).toHaveValue(car.id);
+  await page.getByPlaceholder("Customer complaint, findings, technician notes…").fill("Noise from the front left");
+  await waitSaved(page);
 
   await page.goto(`/#/customers/${sara.id}`);
   await page.getByRole("button", { name: "History D 11111" }).click();
@@ -81,4 +87,11 @@ test("transfer a car, delete a customer with no history, archive and restore one
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(page.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+
+  // Restoring the customer leaves the car archived: a new job card for Ahmed doesn't offer or choose it.
+  await page.goto(`/#/documents/new/jobcard?customerId=${ahmed.id}`);
+  const vehicle = page.getByRole("combobox", { name: "Vehicle", exact: true });
+  await expect(vehicle).toBeEnabled();
+  await expect(vehicle.locator("option", { hasText: "D 22222" })).toHaveCount(0);
+  await expect(vehicle).toHaveValue("");
 });
