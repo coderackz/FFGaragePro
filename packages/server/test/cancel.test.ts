@@ -243,7 +243,7 @@ describe("cancelling a document", () => {
     expect(res.body.error).toBe("A credit note can't be cancelled");
     expect((await w.check(cn.id)).allowed).toBe(false);
     // An issued invoice is credited instead: its cancel needs the credit note right.
-    expect(await w.check(inv.id)).toMatchObject({ needs: "credit_notes.issue", creditNote: null, writeOff: null });
+    expect(await w.check(inv.id)).toMatchObject({ needs: "credit_notes.issue", creditNote: { creditFils: 0, paidFils: 0, leavesCreditFils: 0 }, writeOff: null });
   });
 
   it("cancelled document is read-only", async () => {

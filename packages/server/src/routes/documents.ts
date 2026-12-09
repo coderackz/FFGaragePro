@@ -5,7 +5,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit";
-import { cancelCheck, cancelDocument, linkedCancelled, refuseCancelled } from "../cancel";
+import { assertCancellable, cancelCheck, cancelDocument, creditToIssue, linkedCancelled, refuseCancelled } from "../cancel";
 import { phoneHas, phoneSearch } from "../phones";
 import { checkNotLocked } from "../books/journals";
 import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, type SessionUser } from "../auth";
@@ -416,6 +416,15 @@ export function documentRoutes(
       : null;
 
   /** How an estimate was approved, as recorded; null when it isn't. */
+  /** The credit note a cancelled invoice was credited by (named in its cancel's audit entry); null when none was needed. */
+  const cancelledByOf = (d: DocRow) => {
+    if (d.type !== "invoice" || !d.cancelled_at) return null;
+    const a = db.get<{ after: string }>("SELECT after FROM audit_log WHERE action = 'document.cancel' AND entity_id = ? ORDER BY rowid DESC LIMIT 1", [d.id]);
+    const id = a ? (JSON.parse(a.after) as { creditNoteId?: string }).creditNoteId : undefined;
+    const cn = id ? db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [id]) : null;
+    return cn ? { creditNote: cn.number } : null;
+  };
+
   function approvalOf(d: DocRow) {
     if (!d.approved_at) return null;
     const recordedBy = d.approval_recorded_by ? db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [d.approval_recorded_by])?.name ?? null : null;
@@ -500,7 +509,7 @@ export function documentRoutes(
       issuedAt: d.issued_at, createdAt: d.created_at, updatedAt: d.updated_at, createdBy,
       docDate: d.doc_date, promisedDate: d.promised_date, validUntil: d.valid_until,
       editable: linesEditable(d),
-      cancelled: cancelledOf(d), linkedCancelled: linkedCancelled(db, d.id),
+      cancelled: cancelledOf(d), cancelledBy: cancelledByOf(d), linkedCancelled: linkedCancelled(db, d.id),
       pricesIncludeVat: !!d.prices_include_vat,
       dueDate: d.due_date, lpoNumber: d.lpo_number, reason: d.reason,
       driverName: d.driver_name, driverPhone: d.driver_phone,
@@ -1237,6 +1246,75 @@ export function documentRoutes(
     });
   }
 
+  type CreditNoteInput = z.infer<typeof creditNoteSchema>;
+
+  /**
+   * Issues a credit note against an issued invoice (call inside db.tx, with the number reserved before it): its lines,
+   * the stocked parts back on the shelf, the invoice's money recomputed and any overpayment released. Returns its id.
+   * Used by the credit-note route and by cancelling an issued invoice.
+   */
+  function issueCreditNote(inv: DocRow, input: CreditNoteInput, user: SessionUser, reserved: Reserved | null): string {
+    const lines = creditLines(inv, input.lines);
+    const { series, seq, number } = nextNumber("credit_note", reserved);
+    const cnId = newId();
+    const t = now();
+    const day = input.date ?? dubaiDate(t);
+    db.run(
+      `INSERT INTO documents (id, type, series, seq, number, status, customer_id, vehicle_id, odometer, source_id, issued_at, prices_include_vat, reason,
+         created_by, created_at, updated_at, doc_date)
+       VALUES (?, 'credit_note', ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [cnId, series, seq, number, inv.customer_id, inv.vehicle_id, inv.odometer, inv.id, timeForDay(day, t), inv.prices_include_vat, input.reason, user.id, t, t, day],
+    );
+    const rate = vatRate();
+    let net = 0, vat = 0, gross = 0;
+    lines.forEach(({ line, qty, unitIds }, i) => {
+      // A line with a promo share credits its own (discounted) amounts in proportion, never the list price; the
+      // credit that takes the line's last quantity takes exactly what's left of it (no fil over or short).
+      const before = db.get<{ q: number; n: number; v: number }>(
+        `SELECT COALESCE(SUM(cl.qty), 0) AS q, COALESCE(SUM(cl.net_fils), 0) AS n, COALESCE(SUM(cl.vat_fils), 0) AS v FROM document_lines cl
+         JOIN documents c ON c.id = cl.document_id WHERE cl.source_line_id = ? AND c.type = 'credit_note' AND c.status = 'issued'`, [line.id],
+      )!;
+      const lastOfLine = Math.round((before.q + qty) * 1000) >= Math.round(line.qty * 1000);
+      const share = (v: number, done: number) => (lastOfLine ? v - done : Math.round((v * qty) / line.qty));
+      const pn = share(line.net_fils, before.n);
+      const pv = share(line.vat_fils, before.v);
+      const tt = line.promo_fils > 0
+        ? { netFils: pn, vatFils: pv, grossFils: pn + pv }
+        : lineTotals({ qty, unitPriceFils: line.unit_price_fils, discountPct: line.discount_pct }, rate, !!inv.prices_include_vat);
+      net += tt.netFils; vat += tt.vatFils; gross += tt.grossFils;
+      // Tyres and batteries coming back: the ones named (or the line's last ones) go back on the shelf.
+      const back = input.returnToStock && line.kind === "part" && line.part_id && line.part_stocked && line.supplied_by === "garage"
+        ? returnUnits(db, inv.id, unitIdsOf(line), qty, unitIds, line.description) : [];
+      if (unitIds.length && !back.length) throw badRequest("Only parts going back on the shelf take units");
+      db.run(
+        `INSERT INTO document_lines (id, document_id, position, kind, description, qty, unit_price_fils, discount_pct, net_fils, vat_fils, gross_fils,
+           part_id, supplied_by, source_line_id, unit_ids_json, details, unit, condition)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [newId(), cnId, i, line.kind, line.description, qty, line.unit_price_fils, line.discount_pct, tt.netFils, tt.vatFils, tt.grossFils,
+          line.part_id, line.supplied_by, line.id, JSON.stringify(back), line.details ?? null, line.unit ?? null, line.condition],
+      );
+      // Back on the shelf: the part, or a kit's parts (as the kit was when sold).
+      const kit = line.kind === "part" && line.part_id && line.supplied_by === "garage" && !line.part_stocked && (line.kit_json || line.part_is_kit) ? kitPartsOf(db, line.part_id, line.kit_json) : [];
+      const returns = input.returnToStock && line.kind === "part" && line.part_id && line.supplied_by === "garage"
+        ? line.part_stocked ? [{ partId: line.part_id, qty }] : kit.map((c) => ({ partId: c.partId, qty: c.qty * qty }))
+        : [];
+      for (const r of returns) {
+        if (!db.get<{ stocked: number }>("SELECT stocked FROM parts WHERE id = ?", [r.partId])?.stocked) continue;
+        const cost = costTakenFor(db, inv.id, r.partId) ?? db.get<{ c: number }>("SELECT avg_cost_fils AS c FROM parts WHERE id = ?", [r.partId])!.c;
+        postMovement(db, { partId: r.partId, qty: r.qty, reason: "adjust", unitCostFils: cost, documentId: cnId, note: `Returned on ${number}`, userId: user.id });
+      }
+    });
+    db.run("UPDATE documents SET net_fils = ?, vat_fils = ?, gross_fils = ? WHERE id = ?", [net, vat, gross, cnId]);
+    recomputeInvoiceMoney(db, inv.id);
+    // Paid more than is now owed: take the excess back off the invoice, newest payments first, as customer credit.
+    releaseOverpayment(db, inv.id, user.id);
+    audit(db, {
+      action: "credit_note.issue", entity: "document", entityId: cnId, userId: user.id,
+      after: { creditNote: number, invoice: inv.number, reason: input.reason, amountFils: gross },
+    });
+    return cnId;
+  }
+
   /**
    * A tax credit note against an issued invoice, created and issued in one step. Paid beyond what's now owed, the
    * excess is taken back off the invoice (negative allocations) and becomes the customer's credit; stocked parts
@@ -1260,67 +1338,7 @@ export function documentRoutes(
     };
     check();
     const reserved = await reserveNumber(numbers, "credit_note");
-    const id = db.tx(() => {
-      const { inv, lines } = check();
-      const { series, seq, number } = nextNumber("credit_note", reserved);
-      const cnId = newId();
-      const t = now();
-      const day = input.date ?? dubaiDate(t);
-      db.run(
-        `INSERT INTO documents (id, type, series, seq, number, status, customer_id, vehicle_id, odometer, source_id, issued_at, prices_include_vat, reason,
-           created_by, created_at, updated_at, doc_date)
-         VALUES (?, 'credit_note', ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [cnId, series, seq, number, inv.customer_id, inv.vehicle_id, inv.odometer, inv.id, timeForDay(day, t), inv.prices_include_vat, input.reason, user.id, t, t, day],
-      );
-      const rate = vatRate();
-      let net = 0, vat = 0, gross = 0;
-      lines.forEach(({ line, qty, unitIds }, i) => {
-        // A line with a promo share credits its own (discounted) amounts in proportion, never the list price; the
-        // credit that takes the line's last quantity takes exactly what's left of it (no fil over or short).
-        const before = db.get<{ q: number; n: number; v: number }>(
-          `SELECT COALESCE(SUM(cl.qty), 0) AS q, COALESCE(SUM(cl.net_fils), 0) AS n, COALESCE(SUM(cl.vat_fils), 0) AS v FROM document_lines cl
-           JOIN documents c ON c.id = cl.document_id WHERE cl.source_line_id = ? AND c.type = 'credit_note' AND c.status = 'issued'`, [line.id],
-        )!;
-        const lastOfLine = Math.round((before.q + qty) * 1000) >= Math.round(line.qty * 1000);
-        const share = (v: number, done: number) => (lastOfLine ? v - done : Math.round((v * qty) / line.qty));
-        const pn = share(line.net_fils, before.n);
-        const pv = share(line.vat_fils, before.v);
-        const tt = line.promo_fils > 0
-          ? { netFils: pn, vatFils: pv, grossFils: pn + pv }
-          : lineTotals({ qty, unitPriceFils: line.unit_price_fils, discountPct: line.discount_pct }, rate, !!inv.prices_include_vat);
-        net += tt.netFils; vat += tt.vatFils; gross += tt.grossFils;
-        // Tyres and batteries coming back: the ones named (or the line's last ones) go back on the shelf.
-        const back = input.returnToStock && line.kind === "part" && line.part_id && line.part_stocked && line.supplied_by === "garage"
-          ? returnUnits(db, inv.id, unitIdsOf(line), qty, unitIds, line.description) : [];
-        if (unitIds.length && !back.length) throw badRequest("Only parts going back on the shelf take units");
-        db.run(
-          `INSERT INTO document_lines (id, document_id, position, kind, description, qty, unit_price_fils, discount_pct, net_fils, vat_fils, gross_fils,
-             part_id, supplied_by, source_line_id, unit_ids_json, details, unit, condition)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [newId(), cnId, i, line.kind, line.description, qty, line.unit_price_fils, line.discount_pct, tt.netFils, tt.vatFils, tt.grossFils,
-            line.part_id, line.supplied_by, line.id, JSON.stringify(back), line.details ?? null, line.unit ?? null, line.condition],
-        );
-        // Back on the shelf: the part, or a kit's parts (as the kit was when sold).
-        const kit = line.kind === "part" && line.part_id && line.supplied_by === "garage" && !line.part_stocked && (line.kit_json || line.part_is_kit) ? kitPartsOf(db, line.part_id, line.kit_json) : [];
-        const returns = input.returnToStock && line.kind === "part" && line.part_id && line.supplied_by === "garage"
-          ? line.part_stocked ? [{ partId: line.part_id, qty }] : kit.map((c) => ({ partId: c.partId, qty: c.qty * qty }))
-          : [];
-        for (const r of returns) {
-          if (!db.get<{ stocked: number }>("SELECT stocked FROM parts WHERE id = ?", [r.partId])?.stocked) continue;
-          const cost = costTakenFor(db, inv.id, r.partId) ?? db.get<{ c: number }>("SELECT avg_cost_fils AS c FROM parts WHERE id = ?", [r.partId])!.c;
-          postMovement(db, { partId: r.partId, qty: r.qty, reason: "adjust", unitCostFils: cost, documentId: cnId, note: `Returned on ${number}`, userId: user.id });
-        }
-      });
-      db.run("UPDATE documents SET net_fils = ?, vat_fils = ?, gross_fils = ? WHERE id = ?", [net, vat, gross, cnId]);
-      recomputeInvoiceMoney(db, inv.id);
-      // Paid more than is now owed: take the excess back off the invoice, newest payments first, as customer credit.
-      releaseOverpayment(db, inv.id, user.id);
-      audit(db, {
-        action: "credit_note.issue", entity: "document", entityId: cnId, userId: user.id,
-        after: { creditNote: number, invoice: inv.number, reason: input.reason, amountFils: gross },
-      });
-      return cnId;
-    });
+    const id = db.tx(() => issueCreditNote(check().inv, input, user, reserved));
     return { document: full(id, user) };
   });
 
@@ -1492,7 +1510,13 @@ export function documentRoutes(
   app.post<{ Params: { id: string } }>("/api/documents/:id/cancel", async (req) => {
     const user = sessionUser(db, req);
     const input = cancelSchema.parse(req.body);
-    db.tx(() => cancelDocument(db, req.params.id, input, user));
+    // An issued invoice is cancelled with a credit note for what's left on it: its number is reserved first (and not at
+    // all when everything is credited already).
+    assertCancellable(db, req.params.id, user);
+    const credit = creditToIssue(db, req.params.id) > 0 && getDoc(req.params.id)!.status !== "draft";
+    const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
+    db.tx(() => cancelDocument(db, req.params.id, input, user, () =>
+      credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true }, user, reserved) : null));
     return { document: full(req.params.id, user) };
   });
 

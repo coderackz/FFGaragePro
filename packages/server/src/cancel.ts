@@ -8,7 +8,7 @@ import { reconcileDocumentStock } from "./stock";
 // Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
 // longer change. A job card's parts go back on the shelf (but those kept as fitted or used), its parts requests not
 // ordered yet are cancelled, and a draft invoice frees its job card to be invoiced again. An issued invoice is cancelled
-// by a credit note (not yet).
+// by a credit note for everything left on it (issued by the caller, who holds the number reserved for it).
 
 interface CancelDoc {
   id: string; type: DocType; number: string; status: string; source_id: string | null; for_job_id: string | null; cancelled_at: string | null;
@@ -28,9 +28,31 @@ function refusal(d: CancelDoc): HttpError | null {
   const label = STATUS_LABELS[d.status] ?? d.status;
   if (d.type === "jobcard" && d.status === "converted") return new HttpError(409, `${d.number} is ${label} — cancel its invoice instead`);
   if (!CANCELLABLE_FROM[d.type].includes(d.status)) return new HttpError(409, `${d.number} is ${label} — cancel the newer record instead`);
-  // An issued invoice is cancelled with a full credit note.
-  if (d.type === "invoice" && d.status !== "draft") return new HttpError(409, `${d.number} is ${label}: cancelling an issued invoice isn't available yet`);
   return null;
+}
+
+const isIssuedInvoice = (d: CancelDoc) => d.type === "invoice" && d.status !== "draft";
+
+/** What an issued invoice still has to credit (its gross less its credit notes) and what's been paid on it. */
+function moneyOf(db: Db, id: string): { leftFils: number; paidFils: number; leavesCreditFils: number } {
+  const m = db.get<{ gross_fils: number; credited_fils: number; paid_fils: number }>("SELECT gross_fils, credited_fils, paid_fils FROM documents WHERE id = ?", [id])!;
+  const leftFils = Math.max(0, m.gross_fils - m.credited_fils);
+  // Paid beyond what's owed once it's all credited: the customer keeps that as credit.
+  return { leftFils, paidFils: m.paid_fils, leavesCreditFils: Math.max(0, m.paid_fils - (m.gross_fils - m.credited_fils - leftFils)) };
+}
+
+/** What an issued invoice's cancel will credit: the amount still uncredited. 0 means no credit note is needed. */
+export function creditToIssue(db: Db, docId: string): number {
+  return moneyOf(db, docId).leftFils;
+}
+
+/** The checks of cancelling (exists, may, can be), for a caller that reserves a number before cancelling. */
+export function assertCancellable(db: Db, docId: string, user: SessionUser): void {
+  const d = getDoc(db, docId);
+  if (!d) throw notFound("Document not found");
+  if (!can(user, cancelAction(d.type, d.status))) throw forbidden();
+  const refused = refusal(d);
+  if (refused) throw refused;
 }
 
 /** A job card In progress or QC may have fitted or used some of its parts: those can be kept on it when it's cancelled. */
@@ -123,6 +145,7 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
   const refused = refusal(d);
   const allowed = !refused && can(user, needs);
   const job = d.type === "jobcard" && !d.cancelled_at;
+  const money = isIssuedInvoice(d) && !d.cancelled_at ? moneyOf(db, d.id) : null;
   return {
     allowed,
     reason: refused?.message ?? (allowed ? null : forbidden().message),
@@ -138,7 +161,7 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
       : [],
     requestsToCancel: job ? openRequests(db, d.id).length : 0,
     linked: d.cancelled_at ? null : linkedNote(db, d),
-    creditNote: null,
+    creditNote: money ? { creditFils: money.leftFils, paidFils: money.paidFils, leavesCreditFils: money.leavesCreditFils } : null,
     writeOff: job ? writeOffOf(db, d.id) : null,
   };
 }
@@ -167,9 +190,10 @@ function cancelRequests(db: Db, jobId: string): void {
 /**
  * Cancels a document with the user's remark, in one transaction (call inside db.tx). A job card In progress or QC
  * keeps the part lines named in `keepLineIds` (fitted or used: they stay taken, and the books write them off); its
- * other parts go back on the shelf.
+ * other parts go back on the shelf. An issued invoice is credited first: `issueCredit` issues the full credit note (the
+ * route reserves its number beforehand) and returns its id, or null when there is nothing left to credit.
  */
-export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser): void {
+export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser, issueCredit?: () => string | null): void {
   const d = getDoc(db, docId);
   if (!d) throw notFound("Document not found");
   if (!can(user, cancelAction(d.type, d.status))) throw forbidden();
@@ -178,6 +202,11 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
   const parts = keepsParts(d) ? shelfLines(db, d.id) : [];
   const keep = keepsParts(d) ? [...new Set(input.keepLineIds)] : [];
   for (const id of keep) if (!parts.some((p) => p.lineId === id)) throw badRequest(`That line isn't one of the parts on ${d.number}`);
+  let creditNoteId: string | null = null;
+  if (isIssuedInvoice(d)) {
+    if (!issueCredit) throw new Error("Cancelling an issued invoice needs its credit note");
+    creditNoteId = issueCredit();
+  }
   const t = now();
   db.run("UPDATE documents SET cancelled_at = ?, cancelled_by = ?, cancel_remark = ?, cancelled_from = ?, updated_at = ? WHERE id = ?", [
     t, user.id, input.remark, d.status, t, d.id,
@@ -197,6 +226,6 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
   if (d.type === "estimate") db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [t, d.id]);
   audit(db, {
     action: "document.cancel", entity: "document", entityId: d.id, userId: user.id,
-    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned },
+    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned, ...(creditNoteId ? { creditNoteId } : {}) },
   });
 }
