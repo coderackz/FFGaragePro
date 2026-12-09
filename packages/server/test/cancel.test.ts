@@ -63,6 +63,9 @@ describe("cancelling a document", () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("Say why it's being cancelled");
     expect((await w.get(est.id)).cancelled).toBeNull();
+    // More kept lines than a document can have is refused too.
+    expect((await w.cancel(est.id, { keepLineIds: Array.from({ length: 501 }, (_, i) => `line-${i}`) })).status).toBe(400);
+    expect((await w.get(est.id)).cancelled).toBeNull();
   });
 
   it("cancel twice is refused and stock moves once", async () => {

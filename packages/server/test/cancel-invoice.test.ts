@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dubaiDate } from "@ffgp/shared";
 import { postPending } from "../src/books/pending";
-import { addUser, call, createPart, makeApp, onHand, setUp } from "./helpers";
+import { addUser, approveJob, call, createPart, makeApp, onHand, setUp } from "./helpers";
 
 const LABOUR = { kind: "labour", description: "Brake service", qty: 1, unitPriceFils: 10000, discountPct: 0 };
 const part = (partId: string, qty: number) => ({ kind: "part", partId, description: "Oil filter", qty, unitPriceFils: 5000, discountPct: 0 });
@@ -143,5 +143,29 @@ describe("cancelling an issued invoice", () => {
     expect(res.body.document.cancelledBy).toEqual({ creditNote: "CN-00002" });
     expect(res.body.document.creditNotes.map((c: { grossFils: number }) => c.grossFils)).toEqual([inv.totals.grossFils, 0]);
     expect(await onHand(w.app, w.owner, w.filter.id)).toBe(10);
+  });
+
+  it("an issued invoice from a job card: the job card stays invoiced, and billing again takes the part once more", async () => {
+    const w = await world();
+    const job = (await call(w.app, "POST", "/api/documents", w.owner, { type: "jobcard", customerId: w.customer.id, lines: [LABOUR, part(w.filter.id, 1)] })).body.document;
+    await approveJob(w.app, w.owner, job.id);
+    for (const s of ["start", "ready_for_qc", "qc_passed"]) expect((await call(w.app, "POST", `/api/documents/${job.id}/step`, w.owner, { step: s })).status).toBe(200);
+    const inv = (await call(w.app, "POST", `/api/documents/${job.id}/convert`, w.owner, {})).body.document;
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/issue`, w.owner, {})).status).toBe(200);
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(9);
+    // The window doesn't say the job card goes back.
+    expect((await w.check(inv.id)).linked).toBe(`${job.number} stays invoiced`);
+    expect((await w.cancel(inv.id)).status).toBe(200);
+    const after = await w.get(job.id);
+    expect(after.status).toBe("converted");
+    // It still shows the invoice it was made into (now cancelled).
+    expect(after.derived).toMatchObject({ id: inv.id });
+    // The credit note put the part back, as a credit note does.
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(10);
+    // The job card can't be invoiced again: it isn't Completed.
+    expect((await call(w.app, "POST", `/api/documents/${job.id}/convert`, w.owner, {})).status).toBe(409);
+    // Billing again with a new invoice takes the part again: one part on the car, counted once.
+    await w.invoice([LABOUR, part(w.filter.id, 1)]);
+    expect(await onHand(w.app, w.owner, w.filter.id)).toBe(9);
   });
 });

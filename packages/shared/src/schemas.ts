@@ -499,6 +499,6 @@ export const vehicleFileSchema = z.object({
 /** Cancelling a document: why, and (for a job card) which fitted or used part lines stay taken. */
 export const cancelSchema = z.object({
   remark: z.string().trim().min(1, "Say why it's being cancelled").max(500),
-  keepLineIds: z.array(z.string()).default([]),
+  keepLineIds: z.array(z.string().max(100)).max(500).default([]),
 });
 export type CancelInput = z.infer<typeof cancelSchema>;

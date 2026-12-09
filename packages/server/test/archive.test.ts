@@ -118,6 +118,22 @@ describe("archive, restore, delete and transfer", () => {
     expect(JSON.parse(w.audits("vehicle.transfer")[0]!.after)).toEqual({ plate: "DXB G 1", from: a.id, to: b.id });
   });
 
+  it("an open job card left with the old owner after a transfer can still be saved (with its vehicle unchanged)", async () => {
+    const w = await world();
+    const ahmed = await w.mk("Ahmed");
+    const sara = await w.mk("Sara");
+    const v = await w.veh(ahmed.id, "DXB A 12345");
+    const job = await w.doc("jobcard", ahmed.id, v.id);
+    expect((await call(w.app, "PATCH", `/api/vehicles/${v.id}`, w.owner, { customerId: sara.id })).status).toBe(200);
+    // The document screen sends the vehicle on every save.
+    const saved = await call(w.app, "PATCH", `/api/documents/${job.id}`, w.owner, { vehicleId: v.id, notes: "More", lines: [{ ...LABOUR, unitPriceFils: 20000 }] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.document.notes).toBe("More");
+    // Moving a document onto a vehicle someone else owns is still refused.
+    const other = await w.veh(sara.id, "DXB B 2");
+    expect((await call(w.app, "PATCH", `/api/documents/${job.id}`, w.owner, { vehicleId: other.id })).status).toBe(400);
+  });
+
   it("archived customer or vehicle can't be used", async () => {
     const w = await world();
     const a = await w.mk("Active");

@@ -8,7 +8,8 @@ import { reconcileDocumentStock } from "./stock";
 // Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
 // longer change. A job card's parts go back on the shelf (but those kept as fitted or used), its parts requests not
 // ordered yet are cancelled, and a draft invoice frees its job card to be invoiced again. An issued invoice is cancelled
-// by a credit note for everything left on it (issued by the caller, who holds the number reserved for it).
+// by a credit note for everything left on it (issued by the caller, who holds the number reserved for it); its job card
+// stays invoiced (the credit note puts the parts back, so billing again is a new invoice, not the job card again).
 
 interface CancelDoc {
   id: string; type: DocType; number: string; status: string; source_id: string | null; for_job_id: string | null; cancelled_at: string | null;
@@ -93,11 +94,15 @@ export function linkedCancelled(db: Db, docId: string): string | null {
   return other.type === "estimate" ? "Its estimate was cancelled" : "Its job card was cancelled";
 }
 
-/** What happens to the record linked to this one: a draft invoice's job card goes back; an estimate's job card stays. */
+/**
+ * What happens to the record linked to this one: a draft invoice's job card goes back; an issued invoice's stays
+ * invoiced; an estimate's job card stays.
+ */
 function linkedNote(db: Db, d: CancelDoc): string | null {
   if (d.type === "invoice" && d.source_id) {
     const job = getDoc(db, d.source_id);
-    return job?.type === "jobcard" && job.status === "converted" ? `${job.number} goes back to Completed` : null;
+    if (job?.type !== "jobcard" || job.status !== "converted") return null;
+    return isIssuedInvoice(d) ? `${job.number} stays invoiced` : `${job.number} goes back to Completed`;
   }
   const other = pairOf(db, d);
   return other && !other.cancelled_at ? `${other.number} isn't cancelled with it` : null;
@@ -214,8 +219,9 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
     reconcileDocumentStock(db, d.id, user.id, { block: false });
     cancelRequests(db, d.id);
   }
-  if (d.type === "invoice" && d.source_id) {
-    // The job card it was made from can be invoiced again.
+  if (d.type === "invoice" && d.status === "draft" && d.source_id) {
+    // The job card a draft invoice was made from can be invoiced again. (An issued one's stays invoiced: its credit note
+    // put the parts back while the job card still holds them, so invoicing the job card again would take nothing.)
     db.run("UPDATE documents SET status = 'completed', updated_at = ? WHERE id = ? AND type = 'jobcard' AND status = 'converted'", [t, d.source_id]);
   }
   // The client's signing link stops working.

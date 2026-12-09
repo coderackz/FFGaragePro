@@ -332,7 +332,9 @@ export function documentRoutes(
 
   function checkVehicle(customerId: string, vehicleId: string | null | undefined, current?: { vehicleId: string | null }): void {
     if (!db.get("SELECT 1 FROM customers WHERE id = ?", [customerId])) throw notFound("Customer not found");
-    if (vehicleId && !db.get("SELECT 1 FROM vehicles WHERE id = ? AND customer_id = ?", [vehicleId, customerId])) {
+    // A document keeps the vehicle it already has, even once the vehicle has a new owner (the document stays with the old one).
+    const unchanged = current !== undefined && vehicleId === current.vehicleId;
+    if (vehicleId && !unchanged && !db.get("SELECT 1 FROM vehicles WHERE id = ? AND customer_id = ?", [vehicleId, customerId])) {
       throw badRequest("That vehicle doesn't belong to this customer");
     }
     // A document already on an archived customer or vehicle keeps it; a new one, or moving one onto an archived vehicle, is refused.
@@ -500,8 +502,13 @@ export function documentRoutes(
     const source = d.source_id
       ? db.get<{ id: string; number: string; type: string; issuedAt: string | null }>("SELECT id, number, type, issued_at AS issuedAt FROM documents WHERE id = ?", [d.source_id])
       : null;
-    // What was made from it (a cancelled one freed it for another).
-    const derived = db.get<{ id: string; number: string; type: string }>("SELECT id, number, type FROM documents WHERE source_id = ? AND type <> 'credit_note' AND cancelled_at IS NULL", [id]) ?? null;
+    // What was made from it (a cancelled one freed it for another). A job card still Converted whose invoice was
+    // cancelled once issued (credited, the job stays invoiced) shows that invoice.
+    const derived = db.get<{ id: string; number: string; type: string }>("SELECT id, number, type FROM documents WHERE source_id = ? AND type <> 'credit_note' AND cancelled_at IS NULL", [id])
+      ?? (d.type === "jobcard" && d.status === "converted"
+        ? db.get<{ id: string; number: string; type: string }>("SELECT id, number, type FROM documents WHERE source_id = ? AND type = 'invoice' ORDER BY created_at DESC, rowid DESC LIMIT 1", [id])
+        : undefined)
+      ?? null;
     const creditNotes = d.type === "invoice"
       ? db.all<{ id: string; number: string; gross_fils: number }>("SELECT id, number, gross_fils FROM documents WHERE source_id = ? AND type = 'credit_note' ORDER BY seq", [id])
           .map((c) => ({ id: c.id, number: c.number, grossFils: c.gross_fils }))
@@ -1534,7 +1541,7 @@ export function documentRoutes(
     assertCancellable(db, req.params.id, user);
     // (by quantity left on its lines, so free parts still go back on the shelf)
     const inv = getDoc(req.params.id)!;
-    const credit = inv.status !== "draft" && creditLeft(inv).length > 0;
+    const credit = inv.type === "invoice" && inv.status !== "draft" && creditLeft(inv).length > 0;
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
     db.tx(() => cancelDocument(db, req.params.id, input, user, () =>
       credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true }, user, reserved) : null));
