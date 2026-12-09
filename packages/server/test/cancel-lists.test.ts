@@ -107,4 +107,23 @@ describe("cancelled records leave open work", () => {
     expect(queueReminders(w.app.db, dubaiDate(new Date().toISOString()))).toBe(1);
     expect(w.app.db.all<{ dedupe_key: string }>("SELECT dedupe_key FROM messages").map((r) => r.dedupe_key.split(":")[1])).toEqual([live.id]);
   });
+
+  it("a request's job shows its live estimate, never a cancelled one", async () => {
+    const w = await world();
+    const job = await w.doc("jobcard", [{ kind: "part", description: "Wiper", qty: 1, unitPriceFils: 3000, discountPct: 0 }]);
+    const poId = (await call(w.app, "POST", "/api/purchase-requests", w.owner, { documentId: job.id, position: 0, qty: 1 })).body.document.lines[0].purchaseOrderId;
+    const estimateOf = async () => (await call(w.app, "GET", `/api/purchase-orders/${poId}`, w.owner)).body.purchaseOrder.job.estimate;
+    const made = async () => {
+      const r = await call(w.app, "POST", `/api/documents/${job.id}/estimate`, w.owner, {});
+      if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+      return r.body.document;
+    };
+    const first = await made();
+    expect(await estimateOf()).toMatchObject({ number: first.number });
+    await w.cancel(first.id);
+    expect(await estimateOf()).toBeNull();
+    const second = await made();
+    expect(second.id).not.toBe(first.id);
+    expect(await estimateOf()).toMatchObject({ number: second.number });
+  });
 });
