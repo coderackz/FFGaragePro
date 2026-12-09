@@ -14,7 +14,7 @@ describe("settings", () => {
     expect(DEFAULT_SETTINGS.numbering.invoicePrefix).toBe("INV");
     expect(DEFAULT_SETTINGS.security.idleLockMinutes).toBe(15);
     expect(DEFAULT_SETTINGS.inventory.belowZero).toBe("warn");
-    expect(DEFAULT_SETTINGS.pricing.maxDiscountAdvisorPct).toBe(100);
+    expect(DEFAULT_SETTINGS.pricing).not.toHaveProperty("maxDiscountAdvisorPct");
   });
 
   it("reads stored values and ignores what it doesn't know", () => {
@@ -28,6 +28,16 @@ describe("settings", () => {
     expect(s.pricing.labourRateFils).toBe(18000);
     expect(s.tax.returnPeriod).toBe("quarterly");
     expect(s.documents.terms).toBeNull();
+  });
+
+  it("old stored discount limits (moved into roles) are tolerated and ignored", () => {
+    const s = readSettings([
+      { key: "pricing.maxDiscountAccountantPct", value: "40" },
+      { key: "pricing.maxDiscountAdvisorPct", value: "10" },
+      { key: "pricing.labourRateFils", value: "18000" },
+    ]);
+    expect(s.pricing).toEqual({ ...DEFAULT_SETTINGS.pricing, labourRateFils: 18000 });
+    expect(settingsSchemas.pricing.safeParse({ maxDiscountAdvisorPct: 10, labourRateFils: 100 }).success).toBe(true);
   });
 
   it("sectionRows writes one row per field", () => {

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { audit } from "../audit";
 import { phoneHas, phoneSearch } from "../phones";
 import { checkNotLocked } from "../books/journals";
-import { LoginThrottle, requireAction, sessionUser, verifyPassword, type SessionUser } from "../auth";
+import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
@@ -106,14 +106,14 @@ export function documentRoutes(
   const blockStock = () => getSettings(db).inventory.belowZero === "block";
 
   /**
-   * Discounts above the user's limit (Settings -> Pricing) need the Owner's username and password. A line that
+   * Discounts above the user's role maximum (Users & roles) need approval from the Owner or anyone whose own maximum
+   * covers it, by username and password. A line that
    * was already on the document at the same position with the same or a bigger discount was approved before.
    * Returns what was approved (for the activity log), or null when nothing needed approving.
    */
   function checkDiscounts(user: SessionUser, docId: string | null, lines: LineInput[], approval: ApprovalInput | undefined) {
-    if (user.role === "owner") return null;
-    const pricing = getSettings(db).pricing;
-    const limit = user.role === "accountant" ? pricing.maxDiscountAccountantPct : pricing.maxDiscountAdvisorPct;
+    if (user.owner) return null;
+    const limit = user.maxDiscountPct;
     // Already approved: the very same line (same work or part, quantity and price) at the same place, with the
     // same or a smaller discount. Any other line over the limit, even in an approved line's place, needs approval.
     type Saved = { position: number; kind: string; description: string; qty: number; unit_price_fils: number; part_id: string | null; discount_pct: number };
@@ -128,28 +128,30 @@ export function documentRoutes(
     };
     const over = lines.filter((l, i) => l.discountPct > limit && !approvedBefore(l, i));
     if (!over.length) return null;
-    const approvedBy = ownerApproval(approval, () => new HttpError(403, `A discount over ${limit}% needs the Owner's approval`, "discount_approval"));
+    const max = Math.max(...over.map((l) => l.discountPct));
+    const approvedBy = approvalBy(approval, (u) => u.owner || u.maxDiscountPct >= max,
+      () => new HttpError(403, `A discount over ${limit}% needs approval from someone allowed ${max}%`, "discount_approval"));
     return { approvedBy, lines: over.map((l) => ({ description: l.description, discountPct: l.discountPct })) };
   }
 
   /**
-   * The Owner's username and password typed on the spot (same lockout as signing in). Returns the Owner's name, or
-   * throws `refuse()` when missing or wrong.
+   * An approver's username and password typed on the spot (same lockout as signing in). Any active user qualifies when
+   * `allowed` says so for their role as it stands now. Returns their name, or throws `refuse()` when missing, wrong
+   * or not allowed.
    */
-  function ownerApproval(approval: ApprovalInput | undefined, refuse: () => HttpError): string {
+  function approvalBy(approval: ApprovalInput | undefined, allowed: (u: SessionUser) => boolean, refuse: () => HttpError): string {
     if (!approval) throw refuse();
     const locked = auth.throttle.lockedMinutes(approval.username, auth.clock());
     if (locked) throw tooManyRequests(`Too many wrong passwords. This login is locked — try again in ${locked} minute${locked === 1 ? "" : "s"}.`);
-    const owner = db.get<{ name: string; password_hash: string }>(
-      "SELECT name, password_hash FROM users WHERE username = ? AND role = 'owner' AND active = 1",
-      [approval.username],
-    );
-    if (!owner || !verifyPassword(approval.password, owner.password_hash)) {
+    const row = db.get<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE username = ? AND active = 1", [approval.username]);
+    if (!row || !verifyPassword(approval.password, row.password_hash)) {
       auth.throttle.failed(approval.username, auth.clock());
       throw refuse();
     }
     auth.throttle.succeeded(approval.username);
-    return owner.name;
+    const approver = userById(db, row.id);
+    if (!approver || !allowed(approver)) throw refuse();
+    return approver.name;
   }
 
   interface CreditCustomer { credit_allowed: number; credit_limit_fils: number; terms_days: number | null; lpo_required: number }
@@ -158,7 +160,7 @@ export function documentRoutes(
 
   /**
    * Settings → Customers & credit: adding `addFils` to the customer's balance over their credit limit (0 = none)
-   * warns, is refused, or needs the Owner's approval. Owners pass themselves. Returns the warning to show and who
+   * warns, is refused, or needs approval. Anyone with the credit-override right passes themselves. Returns the warning to show and who
    * approved, if anyone.
    */
   function checkCreditLimit(user: SessionUser, customerId: string, addFils: number, approval: ApprovalInput | undefined): { warning?: string; approvedBy?: string } {
@@ -170,8 +172,8 @@ export function documentRoutes(
     const rule = getSettings(db).credit.overLimit;
     if (rule === "warn") return { warning: message };
     if (rule === "block") throw new HttpError(409, message, "over_limit");
-    if (user.role === "owner") return { warning: message };
-    return { approvedBy: ownerApproval(approval, () => new HttpError(403, `${message}. The Owner needs to approve it.`, "credit_approval")) };
+    if (can(user, "credit.override")) return { warning: message };
+    return { approvedBy: approvalBy(approval, (u) => can(u, "credit.override"), () => new HttpError(403, `${message}. Someone allowed to approve it needs to.`, "credit_approval")) };
   }
 
   function logApproval(user: SessionUser, docId: string, approved: ReturnType<typeof checkDiscounts>): void {

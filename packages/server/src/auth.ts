@@ -91,6 +91,14 @@ function withRole(db: Db, u: { id: string; name: string; username: string; role:
  * The signed-in user with their role's permissions. A user whose role is missing gets no access at all (403) unless
  * the route lets them in to learn that (`/api/me`, the settings every screen loads).
  */
+/** Any active user by id, with their role as it stands now (a missing role means no permissions, so they never qualify). */
+export function userById(db: Db, id: string): SessionUser | null {
+  const row = db.get<{ id: string; name: string; username: string; role: string; active: number }>(
+    "SELECT id, name, username, role, active FROM users WHERE id = ?", [id],
+  );
+  return row && row.active ? withRole(db, row) : null;
+}
+
 export function sessionUser(db: Db, req: FastifyRequest, opts: { roleless?: boolean } = {}): SessionUser {
   const token = bearer(req);
   if (!token) throw unauthorized();
