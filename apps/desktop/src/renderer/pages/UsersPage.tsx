@@ -2,33 +2,31 @@ import type { ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { BUILT_IN_ROLES, OWNER_ROLE_ID } from "@ffgp/shared";
+import { Segmented } from "../components/Segmented";
 import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Table } from "../components/ui";
 import { PasswordField, passwordsMatch } from "../components/fields";
 import { patch, post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatDate } from "../lib/format";
-import type { UserRow } from "../lib/types";
+import type { RoleRow, UserRow } from "../lib/types";
 import { useApi } from "../lib/useApi";
-
-/** The roles a user can be given: the Owner and the starter roles (the Roles tab comes later). */
-const ROLE_OPTIONS: readonly { id: string; name: string }[] = [{ id: OWNER_ROLE_ID, name: "Owner" }, ...BUILT_IN_ROLES.map((r) => ({ id: r.id, name: r.name }))];
-const roleName = (id: string) => ROLE_OPTIONS.find((r) => r.id === id)?.name ?? id;
-
-const ROLE_HELP: Record<string, string> = {
-  owner: "Everything, including users, settings and reports.",
-  accountant: "Invoices, payments and (soon) the accounts. Can see costs.",
-  advisor: "Customers, vehicles, estimates, job cards and issuing invoices.",
-};
+import { RolesTab } from "./roles/RolesTab";
+import { roleSummary } from "./roles/summary";
 
 export function UsersPage({ back }: { back?: ReactNode } = {}) {
   const { user: me } = useAuth();
   const { data, reload } = useApi<{ users: UserRow[] }>("/api/users");
+  const { data: roleData, reload: reloadRoles } = useApi<{ roles: RoleRow[] }>("/api/roles");
   const [editing, setEditing] = useState<UserRow | "new" | null>(null);
+  const [tab, setTab] = useState<"users" | "roles">("users");
+  const roles = roleData?.roles ?? [];
+  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? id;
 
   return (
     <>
-      <PageHeader title="Users & roles" subtitle="Everyone who signs in to this garage" back={back} actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add user</Button>} />
+      <PageHeader title="Users & roles" subtitle="Everyone who signs in to this garage" back={back} actions={tab === "users" ? <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add user</Button> : undefined} />
+      <div className="mb-3"><Segmented label="Users or roles" value={tab} onChange={setTab} options={[["users", "Users"], ["roles", "Roles"]]} /></div>
+      {tab === "roles" ? <RolesTab roles={roles} reload={() => { void reloadRoles(); void reload(); }} /> : (
       <Card padded={false}>
         <Table
           rows={data?.users ?? []}
@@ -43,18 +41,19 @@ export function UsersPage({ back }: { back?: ReactNode } = {}) {
           ]}
         />
       </Card>
-      <UserModal user={editing} onClose={() => setEditing(null)} onSaved={() => void reload()} />
+      )}
+      <UserModal user={editing} roles={roles} onClose={() => setEditing(null)} onSaved={() => { void reload(); void reloadRoles(); }} />
     </>
   );
 }
 
-function UserModal({ user, onClose, onSaved }: { user: UserRow | "new" | null; onClose: () => void; onSaved: () => void }) {
+function UserModal({ user, roles, onClose, onSaved }: { user: UserRow | "new" | null; roles: RoleRow[]; onClose: () => void; onSaved: () => void }) {
   const isNew = user === "new";
   const existing = user && user !== "new" ? user : null;
   const [form, setForm] = useState({ name: "", username: "", role: "advisor" as string, password: "", confirm: "", active: true });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (user) setForm(existing ? { name: existing.name, username: existing.username, role: existing.role, password: "", confirm: "", active: existing.active } : { name: "", username: "", role: "advisor", password: "", confirm: "", active: true });
+    if (user) setForm(existing ? { name: existing.name, username: existing.username, role: existing.role, password: "", confirm: "", active: existing.active } : { name: "", username: "", role: roles.some((r) => r.id === "advisor") ? "advisor" : (roles.find((r) => !r.owner)?.id ?? "advisor"), password: "", confirm: "", active: true });
   }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
@@ -85,9 +84,9 @@ function UserModal({ user, onClose, onSaved }: { user: UserRow | "new" | null; o
       <div className="grid grid-cols-2 gap-4">
         <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus /></Field>
         <Field label="Username"><Input value={form.username} disabled={!isNew} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
-        <Field label="Role" hint={ROLE_HELP[form.role]} className="col-span-2">
+        <Field label="Role" hint={roleSummary(roles.find((r) => r.id === form.role))} className="col-span-2">
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            {ROLE_OPTIONS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </Select>
         </Field>
         <PasswordField label={isNew ? "Password" : "New password"} hint={isNew ? "At least 8 characters." : "Leave blank to keep the current password."}

@@ -88,9 +88,9 @@ describe("settings tiles follow the role", () => {
 
 describe("Knowledge", () => {
   it("guides search", () => {
-    expect(GUIDES).toHaveLength(12);
+    expect(GUIDES).toHaveLength(13);
     expect(searchGuides("gratuity").map((g) => g.slug)).toContain("payroll");
-    expect(searchGuides("")).toHaveLength(12);
+    expect(searchGuides("")).toHaveLength(13);
   });
 });
 

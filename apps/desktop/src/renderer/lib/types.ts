@@ -1,4 +1,4 @@
-import type { Action, AddressParts, DocType, LineCondition, LineKind } from "@ffgp/shared";
+import type { Action, AddressParts, DocType, LineCondition, LineKind, RolePermissions } from "@ffgp/shared";
 export type { Contact } from "@ffgp/shared";
 
 /** The signed-in user, as `/api/me` gives them. */
@@ -251,3 +251,6 @@ export interface Message {
   /** To a vendor, about this order or request. */
   purchaseOrderId?: string | null; supplierId?: string | null;
 }
+
+/** A role as Users & roles lists it (`/api/roles`). */
+export interface RoleRow { id: string; name: string; permissions: RolePermissions; maxDiscountPct: number; builtIn: string | null; owner: boolean; userCount: number }
