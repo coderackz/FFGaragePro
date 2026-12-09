@@ -64,6 +64,14 @@ export const SCREENS = {
 } as const satisfies Record<string, Action>;
 export type ScreenPath = keyof typeof SCREENS;
 
+/** Screens that only change things (editors): they open only when the user may do it now, so not in a read-only garage. */
+const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>(["/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new"]);
+
+/** Whether the user may open this screen: see it, or for an editor, do what it does now. */
+export function opens(path: ScreenPath, auth: { can(a: Action): boolean; canSee(a: Action): boolean }): boolean {
+  return EDITORS.has(path) ? auth.can(SCREENS[path]) : auth.canSee(SCREENS[path]);
+}
+
 export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean }
 export interface NavGroup { section: string | null; items: NavItem[] }
 

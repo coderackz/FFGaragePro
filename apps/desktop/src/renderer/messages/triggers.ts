@@ -145,13 +145,14 @@ export async function logWhatsApp(r: SendRequest, to: Recipient, phone: string, 
 }
 
 /**
- * Runs an event's message after the action that causes it (issue, payment, job card opened or completed). Off:
- * nothing. Automatic: emails go now (with the PDF made here) and WhatsApp, if also chosen, is offered. Ask: a
- * notification offers "Send message", which opens the ready message: work is never interrupted by a pop-up.
+ * Runs an event's message after the action that causes it (issue, payment, job card opened or completed). Off, or a
+ * user whose role may not send messages now (`canSend`): nothing. Automatic: emails go now (with the PDF made here)
+ * and WhatsApp, if also chosen, is offered. Ask: a notification offers "Send message", which opens the ready message:
+ * work is never interrupted by a pop-up.
  */
-export async function afterAction(r: SendRequest, settings: Settings): Promise<void> {
+export async function afterAction(r: SendRequest, settings: Settings, canSend: boolean): Promise<void> {
   const ev = settings.messages[r.event];
-  if (!ev.on) return;
+  if (!ev.on || !canSend) return;
   try {
     const { customer, recipients } = await loadRecipients(r);
     if (!recipients.length) {

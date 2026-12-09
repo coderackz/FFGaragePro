@@ -51,7 +51,7 @@ export function BooksSection() {
             </Select>
           </Field>
         </div>
-        {b.startDate && <p className="mt-3 text-sm text-zinc-600">Next: enter the <Link to="/books/opening" className="font-medium text-brand-700 underline">opening balances</Link> as at the day before.</p>}
+        {b.startDate && can("books.post") && <p className="mt-3 text-sm text-zinc-600">Next: enter the <Link to="/books/opening" className="font-medium text-brand-700 underline">opening balances</Link> as at the day before.</p>}
       </Card>
       <Card title="Lock">
         <Field label="Books locked up to" hint="Nothing can be posted on or before this date (usually a finished month or VAT period). Late items post on the next open day." className="max-w-xs">

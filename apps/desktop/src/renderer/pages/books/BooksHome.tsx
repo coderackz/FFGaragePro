@@ -23,7 +23,7 @@ const CARDS: { to: string; title: string; blurb: string; icon: ReactNode }[] = [
 
 /** The Books area: what's in it, and a reminder when the books haven't started. */
 export function BooksHome() {
-  const { settings, canSee } = useAuth();
+  const { settings, can, canSee } = useAuth();
   const start = settings?.books.startDate ?? null;
   const health = useApi<{ checks: { ok: boolean }[] }>(start ? "/api/books/health" : null);
   const failing = health.data?.checks.filter((c) => !c.ok).length ?? 0;
@@ -41,7 +41,8 @@ export function BooksHome() {
         </div>
       )}
       <div className="grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
-        {CARDS.map((c) => (
+        {/* Opening balances is an editor: only for those who may post now. */}
+        {CARDS.filter((c) => c.to !== "/books/opening" || can("books.post")).map((c) => (
           <Link key={c.to} to={c.to} className="flex gap-3 rounded-xl bg-white p-4 ring-1 ring-zinc-200 transition hover:ring-brand-300">
             <span className="mt-0.5 text-brand-700">{c.icon}</span>
             <span>

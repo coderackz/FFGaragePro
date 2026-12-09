@@ -26,7 +26,7 @@ export function JournalsPage() {
         actions={can("books.post") && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/books/journals/new")}>New journal</Button>} />
       {!!drafts.data?.drafts.length && (
         <Card title="Drafts" className="mb-5" padded={false}>
-          <Table rows={drafts.data.drafts} rowKey={(d) => d.id} onRowClick={(d) => navigate(`/books/drafts/${d.id}`)}
+          <Table rows={drafts.data.drafts} rowKey={(d) => d.id} onRowClick={can("books.post") ? (d) => navigate(`/books/drafts/${d.id}`) : undefined}
             columns={[
               { header: "Date", cell: (d) => day(d.date) },
               { header: "Narration", cell: (d) => d.narration || "—" },

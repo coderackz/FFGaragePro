@@ -1,6 +1,7 @@
 import { actionsFor, BUILT_IN_ROLES, type Action, type RolePermissions } from "@ffgp/shared";
 import { describe, expect, it } from "vitest";
-import { navGroups, SCREENS } from "../src/renderer/components/nav";
+import { navGroups, opens, SCREENS } from "../src/renderer/components/nav";
+import { allowed, visible } from "../src/renderer/lib/permissions";
 import { GUIDES, searchGuides } from "../src/renderer/help/guides";
 import { TILES } from "../src/renderer/pages/settings/tiles";
 
@@ -90,5 +91,17 @@ describe("Knowledge", () => {
     expect(GUIDES).toHaveLength(12);
     expect(searchGuides("gratuity").map((g) => g.slug)).toContain("payroll");
     expect(searchGuides("")).toHaveLength(12);
+  });
+});
+
+describe("editors open only when the user may write now", () => {
+  it("a read-only garage opens Journals but not the journal editor or opening balances", () => {
+    const perms = actionsFor("owner", null);
+    const auth = (readOnly: boolean) => ({ can: (a: Action) => allowed(perms, a, readOnly), canSee: (a: Action) => visible(perms, a) });
+    expect(opens("/books/journals", auth(true))).toBe(true);
+    for (const editor of ["/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new"] as const) {
+      expect(opens(editor, auth(true)), editor).toBe(false);
+      expect(opens(editor, auth(false)), editor).toBe(true);
+    }
   });
 });

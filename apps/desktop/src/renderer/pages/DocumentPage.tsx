@@ -380,15 +380,15 @@ function DocumentScreen() {
 
   /** The event's message, if it's on (Settings → Messages): sent automatically or the Send dialog opens. */
   const message = (event: MessageEvent, d: DocumentFull) => {
-    if (garage) void afterAction(documentRequest(event, d, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
+    if (garage) void afterAction(documentRequest(event, d, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS, can("messages.send"));
   };
 
   /** A payment was just recorded: its receipt's message. */
   const paymentMessage = async (d: DocumentFull) => {
     const receiptId = d.payments.at(-1)?.receiptId;
-    if (!receiptId || !garage) return;
+    if (!receiptId || !garage || !can("messages.send")) return;
     const { receipt } = await get<{ receipt: Receipt }>(`/api/receipts/${receiptId}`);
-    await afterAction(receiptRequest(receipt, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
+    await afterAction(receiptRequest(receipt, garage, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS, true);
   };
 
   /** Send on the page: the message that fits the document now (an estimate sent before becomes "extra work"). */

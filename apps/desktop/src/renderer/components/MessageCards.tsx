@@ -15,6 +15,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Emails that didn't go after every retry: what, to whom, why, and Try again. Hidden when there are none. */
 export function FailedMessagesCard() {
+  const canSend = useAuth().can("messages.send");
   const { data, reload } = useApi<{ messages: Message[] }>("/api/messages?status=failed");
   useEffect(() => onMessagesChanged(() => void reload()), [reload]);
   const failed = data?.messages ?? [];
@@ -28,7 +29,7 @@ export function FailedMessagesCard() {
             <span>
               {eventLabel(m.event)} to <b>{m.recipient}</b>: {m.error ?? "unknown error"}
             </span>
-            <Button size="sm" onClick={() => void retry(m.id).then(() => reload())}>Try again</Button>
+            {canSend && <Button size="sm" onClick={() => void retry(m.id).then(() => reload())}>Try again</Button>}
           </li>
         ))}
       </ul>
@@ -44,7 +45,8 @@ interface DueCustomer { id: string; name: string; balanceFils: number; recipient
 
 /** This month's statements not sent yet: email them all, or send one (WhatsApp, or to check it first). */
 export function StatementsDueCard() {
-  const { garage, settings } = useAuth();
+  const { garage, settings, can } = useAuth();
+  const canSend = can("messages.send");
   const { data, reload } = useApi<{ customers: DueCustomer[] }>("/api/messages/statements-due");
   const [busy, setBusy] = useState(false);
   useEffect(() => onMessagesChanged(() => void reload()), [reload]);
@@ -80,7 +82,7 @@ export function StatementsDueCard() {
     <div className="mb-5 rounded-lg bg-white px-4 py-3 text-sm ring-1 ring-zinc-200" data-testid="statements-due">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium text-zinc-900">Statements to send ({due.length})</span>
-        {withEmail.length > 0 && <Button size="sm" variant="primary" busy={busy} onClick={() => void sendAll()}>Email all {withEmail.length}</Button>}
+        {canSend && withEmail.length > 0 && <Button size="sm" variant="primary" busy={busy} onClick={() => void sendAll()}>Email all {withEmail.length}</Button>}
       </div>
       <ul className="divide-y divide-zinc-100">
         {due.slice(0, 8).map((c) => (
@@ -88,7 +90,7 @@ export function StatementsDueCard() {
             <Link to={`/customers/${c.id}`} className="text-zinc-800 hover:underline">{c.name}</Link>
             <span className="flex items-center gap-3">
               <span className="tabular text-zinc-600">{formatAED(c.balanceFils)}</span>
-              <Button size="sm" variant="ghost" onClick={() => void sendOne(c)}>Send</Button>
+              {canSend && <Button size="sm" variant="ghost" onClick={() => void sendOne(c)}>Send</Button>}
             </span>
           </li>
         ))}

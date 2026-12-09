@@ -6,6 +6,7 @@ import { filsToInput, parseAED } from "@ffgp/shared";
 import { AskVendorsDialog } from "../components/AskVendorsDialog";
 import { Badge, Button, Card, Empty, Input, PageHeader } from "../components/ui";
 import { patch, post, put } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { formatAED, formatDateTime } from "../lib/format";
 import type { PurchaseOrder } from "../lib/types";
 import { vendorVehicle } from "../print/templates";
@@ -31,6 +32,8 @@ function cheapest(po: PurchaseOrder, prices: Record<string, string>): Record<str
  * the vendors chosen (the cheapest to start).
  */
 export function PartsRequestView({ po, onChange, onOrdered }: { po: PurchaseOrder; onChange: (po: PurchaseOrder) => void; onOrdered: (pos: PurchaseOrder[]) => void }) {
+  // Pricing, asking vendors, ordering and cancelling are Purchases' edit (PUT quote-prices, POST quotes/order, PATCH).
+  const manage = useAuth().can("purchases.manage");
   const quotes = po.quotes ?? [];
   const saved = useMemo(() => {
     const p: Record<string, string> = {};
@@ -118,7 +121,7 @@ export function PartsRequestView({ po, onChange, onOrdered }: { po: PurchaseOrde
         back={<Link to="/purchase-orders" className="mb-1 inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"><ArrowLeft className="size-3.5" /> Purchase orders</Link>}
         title={<span className="flex items-center gap-3"><span className="font-mono">{po.number}</span><Badge tone="amber">Request</Badge>{dirty && <span className="text-sm font-normal text-amber-700">Prices not saved</span>}</span>}
         subtitle={<>Vendor not chosen yet{po.job && <> · for <Link className="font-mono text-brand-700 hover:underline" to={`/documents/${po.job.id}`}>{po.job.number}</Link></>} · requested {formatDateTime(po.createdAt)}{po.createdBy ? ` by ${po.createdBy}` : ""}</>}
-        actions={<>
+        actions={manage && <>
           <Button variant="danger" icon={<Ban className="size-4" />} busy={busy === "cancel"} onClick={cancel}>Cancel request</Button>
           {dirty && <Button icon={<Save className="size-4" />} busy={busy === "save"} onClick={() => void run("save", async () => { await savePrices(); toast.success("Prices saved"); })}>Save prices</Button>}
           <Button variant={quotes.length ? "secondary" : "primary"} icon={<Users className="size-4" />} onClick={() => setAsking(true)}>Ask vendors for prices</Button>
@@ -168,9 +171,9 @@ export function PartsRequestView({ po, onChange, onOrdered }: { po: PurchaseOrde
                         return (
                           <td key={q.supplierId} className="px-2 py-1.5">
                             <div className="flex items-center gap-2">
-                              <input type="radio" name={`choice-${l.id}`} disabled={!has} checked={choices[l.id!] === q.supplierId}
+                              <input type="radio" name={`choice-${l.id}`} disabled={!has || !manage} checked={choices[l.id!] === q.supplierId}
                                 onChange={() => setPicked((c) => ({ ...c, [l.id!]: q.supplierId }))} aria-label={`Order ${l.description} from ${q.name}`} />
-                              <Input value={prices[k] ?? ""} placeholder="—" inputMode="decimal" className="h-8 text-right tabular" aria-label={`${q.name} price for ${l.description}`}
+                              <Input value={prices[k] ?? ""} placeholder="—" inputMode="decimal" className="h-8 text-right tabular" aria-label={`${q.name} price for ${l.description}`} disabled={!manage}
                                 onChange={(e) => setPrice(l.id!, q.supplierId, e.target.value)} />
                             </div>
                             {notSent && !has && <div className="mt-0.5 pl-6 text-[11px] text-amber-700">Not sent to them yet</div>}
@@ -178,7 +181,7 @@ export function PartsRequestView({ po, onChange, onOrdered }: { po: PurchaseOrde
                         );
                       })}
                       <td className="pt-2 pr-2">
-                        <button type="button" onClick={() => void removeLine(l.id!)} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${l.description}`}><Trash2 className="size-4" /></button>
+                        {manage && <button type="button" onClick={() => void removeLine(l.id!)} className="rounded p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${l.description}`}><Trash2 className="size-4" /></button>}
                       </td>
                     </tr>
                   ))}

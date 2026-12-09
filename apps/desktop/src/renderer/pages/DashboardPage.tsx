@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth";
 import { formatAED, formatDate } from "../lib/format";
 import type { BackupStatus, DocumentSummary, Part, BuyerList } from "../lib/types";
 import { useApi } from "../lib/useApi";
+import { dashboardParts } from "./dashboardParts";
 
 /** PC holding the garage: a red notice when backups have stopped (folder gone, or nothing for over 3 days). */
 function BackupWarning() {
@@ -30,15 +31,15 @@ function BackupWarning() {
 }
 
 export function DashboardPage() {
-  const { user, can, canSee } = useAuth();
+  const auth = useAuth();
+  const { user } = auth;
   const navigate = useNavigate();
   // Only what the user's role opens is asked for (the server refuses the rest).
-  const seesJobs = canSee("jobs.view");
-  const seesInvoices = canSee("invoices.view");
-  const estimates = useApi<{ documents: DocumentSummary[] }>(seesJobs ? "/api/documents?type=estimate" : null);
-  const jobs = useApi<{ documents: DocumentSummary[] }>(seesJobs ? "/api/documents?type=jobcard" : null);
-  const invoices = useApi<{ documents: DocumentSummary[] }>(seesInvoices ? "/api/documents?type=invoice" : null);
-  const lowStock = useApi<{ parts: Part[] }>(canSee("inventory.view") ? "/api/parts?lowStock=1&active=1" : null);
+  const show = dashboardParts(auth);
+  const estimates = useApi<{ documents: DocumentSummary[] }>(show.jobs ? "/api/documents?type=estimate" : null);
+  const jobs = useApi<{ documents: DocumentSummary[] }>(show.jobs ? "/api/documents?type=jobcard" : null);
+  const invoices = useApi<{ documents: DocumentSummary[] }>(show.invoices ? "/api/documents?type=invoice" : null);
+  const lowStock = useApi<{ parts: Part[] }>(show.lowStock ? "/api/parts?lowStock=1&active=1" : null);
   const lowCount = lowStock.data?.parts.length ?? 0;
 
   const stats = useMemo(() => {
@@ -66,7 +67,7 @@ export function DashboardPage() {
       <PageHeader
         title={`${greeting}, ${user?.name.split(" ")[0]}`}
         subtitle={formatDate(new Date().toISOString())}
-        actions={can("jobs.edit") && (
+        actions={show.newDocuments && (
           <>
             <Button icon={<FileText className="size-4" />} onClick={() => navigate("/documents/new/estimate")}>New estimate</Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/documents/new/jobcard")}>New job card</Button>
@@ -74,16 +75,18 @@ export function DashboardPage() {
         )}
       />
       <BackupWarning />
-      {/* Failed messages offer Try again; statements due are there to be sent. */}
-      {canSee("messages.send") && <FailedMessagesCard />}
-      {canSee("payments.view") && canSee("messages.send") && <StatementsDueCard />}
-      {(seesJobs || seesInvoices) && (
+      {show.failedMessages && <FailedMessagesCard />}
+      {show.statementsDue && <StatementsDueCard />}
+      {show.tiles.length > 0 && (
         <div className="mb-5 grid grid-cols-4 gap-4">
-          {seesJobs && <Stat to="/estimates" label="Estimates awaiting reply" value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />}
-          {seesJobs && <Stat to="/jobcards" label="Jobs in the workshop" value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />}
-          {seesInvoices && <Stat to="/invoices" label="Unpaid invoices" value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />}
-          {/* Money totals are the Reports area's. */}
-          {seesInvoices && canSee("reports.view") && <Stat to="/invoices" label="Outstanding" value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />}
+          {show.tiles.map((tile) => {
+            switch (tile) {
+              case "Estimates awaiting reply": return <Stat key={tile} to="/estimates" label={tile} value={stats.pendingEstimates} note={`${stats.approvedEstimates} approved, not started`} />;
+              case "Jobs in the workshop": return <Stat key={tile} to="/jobcards" label={tile} value={stats.openJobs.length} note={`${stats.awaitingApproval ? `${stats.awaitingApproval} waiting for approval · ` : ""}${stats.readyToInvoice} ready to invoice`} accent />;
+              case "Unpaid invoices": return <Stat key={tile} to="/invoices" label={tile} value={stats.unpaidCount} note={`${stats.draftInvoices} drafts not issued`} />;
+              case "Outstanding": return <Stat key={tile} to="/invoices" label={tile} value={formatAED(stats.unpaidFils)} note="Balance across unpaid invoices" />;
+            }
+          })}
         </div>
       )}
       {lowCount > 0 && (
@@ -93,9 +96,9 @@ export function DashboardPage() {
           <span className="ml-auto font-medium">View</span>
         </Link>
       )}
-      {canSee("purchases.view") && <RequestsWaiting />}
-      {canSee("payroll.view") && <ExpiringDocuments />}
-      {seesJobs && <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
+      {show.partsRequests && <RequestsWaiting />}
+      {show.expiringDocuments && <ExpiringDocuments />}
+      {show.jobs && <Card title="Workshop now" padded={false} actions={<Link to="/jobcards" className="text-sm text-brand-700 hover:underline">All job cards</Link>}>
         <Table
           rows={stats.openJobs.slice(0, 12)}
           rowKey={(d) => d.id}

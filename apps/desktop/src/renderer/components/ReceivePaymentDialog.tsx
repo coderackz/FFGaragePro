@@ -28,7 +28,7 @@ async function openInvoices(customerId: string): Promise<Open[]> {
 export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
   customer: Customer; mode: Mode | null; onClose: () => void; onDone: () => void;
 }) {
-  const { garage, settings } = useAuth();
+  const { garage, settings, can } = useAuth();
   const [invoices, setInvoices] = useState<Open[] | null>(null);
   const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState<string>("bank_transfer");
@@ -74,7 +74,7 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
           receivedAt: timeForDay(day || today, new Date().toISOString()),
         });
         toast.success(`${receipt.number} saved`, { action: { label: "Print", onClick: () => void printReceipt(receipt, garage!, settings ?? DEFAULT_SETTINGS, "print") } });
-        void afterAction(receiptRequest(receipt, garage!, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS);
+        void afterAction(receiptRequest(receipt, garage!, settings ?? DEFAULT_SETTINGS), settings ?? DEFAULT_SETTINGS, can("messages.send"));
       } else if (mode === "refund") {
         const { receipt } = await post<{ receipt: Receipt }>("/api/receipts", {
           customerId: customer.id, amountFils: -amount, method, reference, receivedAt: timeForDay(day || today, new Date().toISOString()),

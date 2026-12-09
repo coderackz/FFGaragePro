@@ -5,7 +5,7 @@ import { StockReportsPage } from "./pages/inventory/StockReportsPage";
 import { Navigate, Route, Routes } from "react-router";
 import { Button, Spinner } from "./components/ui";
 import { Layout } from "./components/Layout";
-import { SCREENS, type ScreenPath } from "./components/nav";
+import { opens, type ScreenPath } from "./components/nav";
 import { useAuth } from "./lib/auth";
 import { ConnectPage } from "./pages/ConnectPage";
 import { CustomerPage } from "./pages/CustomerPage";
@@ -51,7 +51,8 @@ import { SupplierPage } from "./pages/payables/SupplierPage";
 import { ReceiptsPage } from "./pages/ReceiptsPage";
 
 export function App() {
-  const { state, canSee, roleless, retry, startConnect } = useAuth();
+  const auth = useAuth();
+  const { state, roleless, retry, startConnect } = auth;
   const main = window.ffgp?.mainComputer;
 
   if (state.phase === "loading") {
@@ -102,7 +103,7 @@ export function App() {
   }
 
   /** A screen the user's role opens; otherwise the refusal (the menu doesn't offer it, but a link or address might). */
-  const screen = (path: ScreenPath, element: ReactElement) => <Route path={path} element={canSee(SCREENS[path]) ? element : <NoAccessPage />} />;
+  const screen = (path: ScreenPath, element: ReactElement) => <Route path={path} element={opens(path, auth) ? element : <NoAccessPage />} />;
 
   return (
     <Layout>

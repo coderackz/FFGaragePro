@@ -3,6 +3,7 @@ import { Mail, MessageCircle } from "lucide-react";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { post } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/format";
 import type { Message } from "../lib/types";
 import { useApi } from "../lib/useApi";
@@ -34,6 +35,8 @@ export async function retry(id: string): Promise<void> {
 /** Messages about a customer or a document: what went, to whom, and how it went. Refreshes while any are queued. */
 export function MessageLog({ customerId, documentId }: { customerId?: string; documentId?: string }) {
   const query = customerId ? `customerId=${customerId}` : `documentId=${documentId}`;
+  // Sending again is a send (POST /api/messages/:id/retry); a read-only garage sends nothing.
+  const canRetry = useAuth().can("messages.send");
   const { data, reload } = useApi<{ messages: Message[] }>(`/api/messages?${query}`);
   const messages = data?.messages ?? [];
   const pending = messages.some((m) => m.status === "queued" || m.status === "sending");
@@ -72,7 +75,7 @@ export function MessageLog({ customerId, documentId }: { customerId?: string; do
               </span>
             ),
           },
-          { header: "", cell: (m) => (m.status === "failed" ? <Button size="sm" variant="ghost" onClick={() => void retry(m.id)}>Try again</Button> : null) },
+          { header: "", cell: (m) => (m.status === "failed" && canRetry ? <Button size="sm" variant="ghost" onClick={() => void retry(m.id)}>Try again</Button> : null) },
         ]}
       />
     </div>
