@@ -16,6 +16,11 @@ describe("activity log in plain words", () => {
       .toBe("Changed Garage details — Garage name: A → B; Phone: not set → 04");
   });
 
+  it("a cancelled document says which and why", () => {
+    expect(describeAudit(entry({ action: "document.cancel", entity: "document", after: { number: "JC-00001", remark: "Customer took the car away" } })))
+      .toBe("Cancelled JC-00001: Customer took the car away");
+  });
+
   it("images say so", () => {
     expect(describeAudit(entry({ entityId: "documents", before: { logo: null }, after: { logo: "(image)" } })))
       .toBe("Changed Documents & printing — Logo: not set → new image");

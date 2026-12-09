@@ -25,12 +25,15 @@ export interface Customer {
   address: string | null; addressParts?: AddressParts; notes: string | null; createdAt: string; plates?: string[];
   creditAllowed?: boolean; creditLimitFils?: number; termsDays?: number | null; discountPct?: number; lpoRequired?: boolean;
   openingBalanceFils?: number; openingBalanceDate?: string | null;
+  /** Archived (hidden from lists and pickers, history kept); on the customer's own page: whether it has history, and the open estimates and job cards. */
+  archivedAt?: string | null; hasHistory?: boolean; openWork?: string[];
   /** Where the account stands: owed (negative = in credit), past due, unallocated payments, over the credit limit. */
   balanceFils?: number; overdueFils?: number; creditFils?: number; openingDueFils?: number; overLimit?: boolean;
 }
 export interface Vehicle {
   id: string; customerId: string; plate: string; make: string | null; model: string | null; year: number | null; vin: string | null;
   engine?: string | null; colour: string | null; odometer: number | null; createdAt: string; customerName?: string;
+  archivedAt?: string | null; hasHistory?: boolean; openWork?: string[];
   /** Which Mulkiya photos are saved. */
   mulkiya?: { front: boolean; back: boolean };
 }
@@ -77,7 +80,22 @@ export interface StockUnit {
 export interface Payment { id: string; amountFils: number; method: string; reference: string | null; paidAt: string; createdBy: string | null; receiptNumber?: string; receiptId?: string }
 export interface DocRef { id: string; number: string; type: DocType; issuedAt?: string | null }
 
+export interface Cancelled { at: string; byName: string | null; remark: string }
+/** What cancelling a document would do (GET /api/documents/:id/cancel-check). */
+export interface CancelCheck {
+  allowed: boolean; reason: string | null;
+  parts: { lineId: string; description: string; qty: number }[];
+  ordered: { poNumber: string; supplier: string; description: string; qty: number }[];
+  requestsToCancel: number; linked: string | null;
+  creditNote: { creditFils: number; paidFils: number; leavesCreditFils: number } | null;
+  writeOff: { fils: number; bought: { description: string; qty: number }[] } | null;
+}
+
 export interface DocumentFull {
+  /** Set once it's cancelled: when, by whom and why. A cancelled document is read-only. */
+  cancelled?: Cancelled | null;
+  /** A note on a cancelled document about its linked record; the credit note that cancelled an invoice. */
+  linkedCancelled?: string | null; cancelledBy?: { creditNote: string } | null;
   id: string; type: DocType; number: string; status: string; odometer: number | null; notes: string | null; issuedAt: string | null;
   createdAt: string; updatedAt: string; createdBy: string | null; editable: boolean;
   /** Dates the garage chose (YYYY-MM-DD): its own date (a draft invoice's is blank: the day it's issued), a job card's promised date, an estimate's valid-until. */
@@ -120,7 +138,7 @@ export interface DocumentFull {
 export interface DocumentSummary {
   id: string; type: DocType; number: string; status: string; customerName: string; plate: string | null; grossFils: number;
   paidFils: number; balanceFils: number; createdAt: string; issuedAt: string | null; dueDate?: string | null; creditedFils?: number;
-  docDate?: string | null;
+  docDate?: string | null; cancelled?: Cancelled | null;
 }
 
 // ---- Inventory ----

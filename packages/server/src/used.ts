@@ -7,7 +7,7 @@ export function usedPartsToBuy(db: Db) {
   return db.all<{ documentId: string; documentNumber: string; position: number; description: string; qty: number; customerName: string; plate: string | null }>(
     `SELECT d.id AS documentId, d.number AS documentNumber, l.position, l.description, l.qty, c.name AS customerName, v.plate
      FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id
-     WHERE l.condition = 'used' AND l.po_line_id IS NULL AND d.type = 'jobcard' AND d.status <> 'converted'
+     WHERE l.condition = 'used' AND l.po_line_id IS NULL AND d.type = 'jobcard' AND d.status <> 'converted' AND d.cancelled_at IS NULL
      ORDER BY d.created_at, d.seq, l.position`,
   );
 }

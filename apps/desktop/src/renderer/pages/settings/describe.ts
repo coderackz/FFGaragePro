@@ -96,6 +96,8 @@ export function describeAudit(e: AuditEntry): string {
       return `Gave a ${after.pct}% discount on ${after.document ?? "a document"}: ${after.remark ?? ""}`;
     case "document.dated":
       return `Issued ${after.document ?? "an invoice"} dated ${after.date ? formatDay(String(after.date)) : "earlier"}`;
+    case "document.cancel":
+      return `Cancelled ${after.number ?? "a document"}: ${after.remark ?? ""}`;
     case "credit.override":
       return `Approved going over the credit limit on ${after.document ?? "a document"}`;
     case "receipt.create": {

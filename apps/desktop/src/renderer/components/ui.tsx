@@ -178,13 +178,14 @@ const statusTone: Record<string, string> = {
   paid: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   part_received: "bg-amber-50 text-amber-800 ring-amber-200",
   received: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  cancelled: "bg-zinc-100 text-zinc-500 ring-zinc-200 line-through",
+  cancelled: "bg-zinc-100 text-zinc-500 ring-zinc-200",
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, cancelled }: { status: string; cancelled?: boolean }) {
+  const shown = cancelled ? "cancelled" : status;
   return (
-    <span className={clsx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", statusTone[status] ?? statusTone.draft)}>
-      {STATUS_LABELS[status] ?? status}
+    <span className={clsx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", statusTone[shown] ?? statusTone.draft)}>
+      {STATUS_LABELS[shown] ?? shown}
     </span>
   );
 }

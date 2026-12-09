@@ -63,6 +63,20 @@ export const DOC_STATUSES = {
 
 export type DocStatus = (typeof DOC_STATUSES)[DocType][number];
 
+/** The statuses a document can be cancelled from; a credit note is never cancelled. */
+export const CANCELLABLE_FROM: Record<DocType, readonly string[]> = {
+  estimate: ["draft", "sent", "approved"],
+  jobcard: ["open", "approved", "in_progress", "qc"],
+  invoice: ["draft", "issued", "part_paid", "paid"],
+  credit_note: [],
+};
+
+/** The right needed to cancel a document in this status: a draft invoice by editing invoices, an issued one by issuing credit notes. */
+export function cancelAction(type: DocType, status: string): Action {
+  if (type !== "invoice") return "jobs.edit";
+  return status === "draft" ? "invoices.edit" : "credit_notes.issue";
+}
+
 export const STATUS_LABELS: Record<string, string> = {
   draft: "Draft",
   sent: "Sent",

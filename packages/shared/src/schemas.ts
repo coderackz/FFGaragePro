@@ -495,3 +495,10 @@ export const vehicleFileSchema = z.object({
   fileName: z.string().trim().min(1).max(150).regex(/\.(jpe?g|png)$/i, "Choose a JPEG or PNG photo"),
   base64: z.string().min(1).max(4_000_000, "The photo is over 3 MB").regex(/^[A-Za-z0-9+/]*={0,2}$/, "That isn't a photo"),
 });
+
+/** Cancelling a document: why, and (for a job card) which fitted or used part lines stay taken. */
+export const cancelSchema = z.object({
+  remark: z.string().trim().min(1, "Say why it's being cancelled").max(500),
+  keepLineIds: z.array(z.string().max(100)).max(500).default([]),
+});
+export type CancelInput = z.infer<typeof cancelSchema>;

@@ -20,8 +20,9 @@ export function DocumentsPage({ type }: { type: DocType }) {
   const { can } = useAuth();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<string>("");
+  const [showCancelled, setShowCancelled] = useState(false);
   const query = useDebounced(q);
-  const { data, loading } = useApi<{ documents: DocumentSummary[] }>(`/api/documents?type=${type}&q=${encodeURIComponent(query)}${status ? `&status=${status}` : ""}`);
+  const { data, loading } = useApi<{ documents: DocumentSummary[] }>(`/api/documents?type=${type}&q=${encodeURIComponent(query)}${status ? `&status=${status}` : ""}${showCancelled || query ? "&cancelled=show" : ""}`);
   const navigate = useNavigate();
   const label = DOC_LABELS[type];
 
@@ -36,6 +37,7 @@ export function DocumentsPage({ type }: { type: DocType }) {
         <div className="flex items-center gap-3">
           <SearchInput value={q} onChange={setQ} placeholder="Search number, customer, phone or plate" />
           {loading && <Spinner className="size-4 text-zinc-400" />}
+          <label className="flex items-center gap-2 text-[13px] text-zinc-600"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} className="size-4 accent-zinc-900" /> Show cancelled</label>
         </div>
         <div className="flex rounded-md border border-zinc-300 bg-white p-0.5 shadow-xs">
           {["", ...DOC_STATUSES[type]].map((s) => (
@@ -61,7 +63,7 @@ export function DocumentsPage({ type }: { type: DocType }) {
             { header: "Date", cell: (d) => formatDate(d.docDate ? `${d.docDate}T00:00:00Z` : d.issuedAt ?? d.createdAt) },
             { header: "Customer", cell: (d) => d.customerName },
             { header: "Vehicle", cell: (d) => <span className="font-mono text-[13px]">{d.plate ?? "—"}</span> },
-            { header: "Status", cell: (d) => <StatusBadge status={d.status} /> },
+            { header: "Status", cell: (d) => <StatusBadge status={d.status} cancelled={!!d.cancelled} /> },
             { header: "Total", cell: (d) => formatAED(d.grossFils), align: "right" },
             ...(type === "invoice" ? [{ header: "Balance", cell: (d: DocumentSummary) => <span className={d.balanceFils > 0 && d.status !== "draft" ? "font-medium text-red-700" : "text-zinc-400"}>{formatAED(d.balanceFils)}</span>, align: "right" as const }] : []),
           ]}

@@ -6,6 +6,7 @@ import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { page, pageLimit } from "../paging";
 import { badRequest, conflict, notFound } from "../errors";
+import { refuseCancelled } from "../cancel";
 import { addUnits, checkIncomingCodes } from "../units";
 import { checkSeller, resolveSeller, usedPartsToBuy } from "../used";
 import { postMovement, round3 } from "../stock";
@@ -40,8 +41,8 @@ const poLineNet = (l: Pick<PoLineRow, "qty" | "unit_cost_fils" | "pack_size" | "
 const withPackCost = (line: PoLineInput): PoLineInput =>
   line.packCostFils !== null && line.packSize ? { ...line, unitCostFils: Math.round(line.packCostFils / line.packSize) } : { ...line, packCostFils: null };
 
-/** Documents that may still change. Issued invoices and converted job cards are never touched. */
-const EDITABLE_DOCS = `SELECT id FROM documents WHERE NOT ((type = 'jobcard' AND status = 'converted') OR (type = 'invoice' AND status <> 'draft'))`;
+/** Documents that may still change. Issued invoices, converted job cards and cancelled documents are never touched. */
+const EDITABLE_DOCS = `SELECT id FROM documents WHERE cancelled_at IS NULL AND NOT ((type = 'jobcard' AND status = 'converted') OR (type = 'invoice' AND status <> 'draft'))`;
 
 export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: DocumentOut }, numbers?: NumberSource, onQueued: () => void = () => {}): void {
   const getPo = (id: string) => db.get<PoRow>("SELECT * FROM purchase_orders WHERE id = ?", [id]);
@@ -420,9 +421,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   /** A job card that parts can be requested for: open, not converted. */
   function requestableJob(documentId: string) {
-    const doc = db.get<{ id: string; type: string; status: string }>("SELECT id, type, status FROM documents WHERE id = ?", [documentId]);
+    const doc = db.get<{ id: string; type: string; status: string; number: string; cancelled_at: string | null }>(
+      "SELECT id, type, status, number, cancelled_at FROM documents WHERE id = ?", [documentId],
+    );
     if (!doc) throw notFound("Document not found");
     if (doc.type !== "jobcard" || doc.status === "converted") throw badRequest("Parts can only be requested from an open job card");
+    refuseCancelled(doc);
     return doc;
   }
 
@@ -721,9 +725,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     const purchasedOn = purchaseDay(input.purchasedOn);
     // Everything that can refuse it runs before a number is taken (on a linked PC, from the cloud's series) and again inside.
     const usedLine = () => {
-      const doc = db.get<{ id: string; type: string; status: string }>("SELECT id, type, status FROM documents WHERE id = ?", [input.documentId]);
+      const doc = db.get<{ id: string; type: string; status: string; number: string; cancelled_at: string | null }>(
+        "SELECT id, type, status, number, cancelled_at FROM documents WHERE id = ?", [input.documentId],
+      );
       if (!doc) throw notFound("Document not found");
       if (doc.type !== "jobcard" || doc.status === "converted") throw badRequest("Used parts are bought for an open job card");
+      refuseCancelled(doc);
       const line = db.get<{ id: string; qty: number; description: string; condition: string; po_line_id: string | null }>(
         "SELECT id, qty, description, condition, po_line_id FROM document_lines WHERE document_id = ? AND position = ?", [doc.id, input.position],
       );

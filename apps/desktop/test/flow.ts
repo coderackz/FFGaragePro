@@ -36,7 +36,7 @@ export async function garageDay(page: Page, shot: (name: string) => Promise<unkn
   await page.getByLabel("Model").fill("Hiace");
   await page.getByLabel("Year").fill("2021");
   await page.getByRole("button", { name: "Save vehicle" }).click();
-  await expect(page.getByRole("cell", { name: "DXB K 48213" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "DXB K 48213", exact: true })).toBeVisible();
   await shot("03-customer");
 
   // Estimate with labour + part.
