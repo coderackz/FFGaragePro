@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { Db } from "../src/db";
+import { SCHEMA_VERSION } from "../src/migrations";
 import { tempDir } from "./helpers";
 
 const T = "2026-12-01T08:00:00.000Z";
@@ -17,6 +18,9 @@ function garageAt35(): string {
     [T, T],
   );
   db.run("INSERT INTO document_lines (id, document_id, position, kind, description, qty, unit_price_fils, net_fils, vat_fils, gross_fils) VALUES ('l1', 'd1', 0, 'part', 'Filter', 1, 100, 100, 5, 105)");
+  db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, post_key, created_at) VALUES ('e1', '', 1, 'JV-00001', '2026-12-01', 'x', 'manual', 'k1', ?)", [T]);
+  db.run("INSERT INTO journal_lines (id, entry_id, position, account_id, debit_fils, credit_fils, document_id) VALUES ('jl1', 'e1', 0, ?, 100, 0, 'd1')", [SYSTEM_ACCOUNTS.wip.id]);
+  expect(() => db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T])).toThrow(/CHECK/);
   for (const [rowid, id] of [[5, "i5"], [9, "i9"]] as const) {
     db.run("INSERT INTO sync_issues (rowid, id, at, kind, table_name, row_id, message) VALUES (?, ?, ?, 'apply_failed', 'documents', 'd1', 'x')", [rowid, id, T]);
   }
@@ -45,6 +49,17 @@ describe("migration 36: cancel and archive", () => {
     db.close();
   });
 
+  it("keeps the journal and takes entries for cancelled job cards (job_cancel)", () => {
+    const db = new Db(garageAt35());
+    expect(db.get("SELECT id, number, source_type, post_key FROM journal_entries")).toEqual({ id: "e1", number: "JV-00001", source_type: "manual", post_key: "k1" });
+    expect(db.get("SELECT id, entry_id, debit_fils, document_id FROM journal_lines")).toEqual({ id: "jl1", entry_id: "e1", debit_fils: 100, document_id: "d1" });
+    db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T]);
+    expect(db.all("SELECT name FROM pragma_index_list('journal_entries') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: "journal_entries_date" }, { name: "journal_entries_source" }]);
+    expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 36 });
+    expect(SCHEMA_VERSION).toBe(36);
+    db.close();
+  });
+
   it("lets a cancelled document free its source for another conversion", () => {
     const db = new Db(garageAt35());
     invoice(db, "a", 2, "d1", null);
@@ -53,23 +68,6 @@ describe("migration 36: cancel and archive", () => {
     db.run("UPDATE documents SET cancelled_at = ? WHERE id = 'a'", [T]);
     invoice(db, "e", 5, "d1", null);
     expect(() => invoice(db, "f", 6, "d1", null)).toThrow(/UNIQUE/);
-    db.close();
-  });
-});
-
-describe("migration 37: books for cancelled job cards", () => {
-  it("keeps the journal and lets an entry come from a cancelled job card", () => {
-    const file = join(tempDir(), "garage.db");
-    const old = new Db(file, { migrateTo: 36 });
-    old.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, post_key, created_at) VALUES ('e1', '', 1, 'JV-00001', '2026-12-01', 'x', 'manual', 'k1', ?)", [T]);
-    old.run("INSERT INTO journal_lines (id, entry_id, position, account_id, debit_fils, credit_fils) VALUES ('l1', 'e1', 0, ?, 100, 0)", [SYSTEM_ACCOUNTS.wip.id]);
-    expect(() => old.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T])).toThrow(/CHECK/);
-    old.close();
-    const db = new Db(file);
-    expect(db.get("SELECT id, number, source_type, post_key FROM journal_entries")).toEqual({ id: "e1", number: "JV-00001", source_type: "manual", post_key: "k1" });
-    expect(db.get("SELECT entry_id, debit_fils FROM journal_lines")).toEqual({ entry_id: "e1", debit_fils: 100 });
-    db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T]);
-    expect(db.all("SELECT name FROM pragma_index_list('journal_entries') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: "journal_entries_date" }, { name: "journal_entries_source" }]);
     db.close();
   });
 });

@@ -95,6 +95,24 @@ export interface CancelCheck {
   requestsToCancel: number;
   linked: string | null;
   creditNote: { creditFils: number; paidFils: number; leavesCreditFils: number } | null;
+  /** A job card: what the books write off when it's cancelled with every shelf part going back (more if some are kept). */
+  writeOff: { fils: number; bought: { description: string; qty: number }[] } | null;
+}
+
+/**
+ * What a cancelled job card leaves in work in progress when its shelf parts all go back: the parts bought and received
+ * for this job that don't go on the shelf (their delivery cost went straight to the job, as postGoodsReceipts posts it).
+ * The books write it off (postCancelledJobs), so the cancel window says so first.
+ */
+function writeOffOf(db: Db, jobId: string): NonNullable<CancelCheck["writeOff"]> {
+  const rows = db.all<{ description: string; qty: number; fils: number }>(
+    `SELECT pl.description, SUM(gl.qty) AS qty, SUM(ROUND(gl.qty * gl.unit_cost_fils)) AS fils
+     FROM goods_receipt_lines gl JOIN po_lines pl ON pl.id = gl.po_line_id LEFT JOIN parts p ON p.id = pl.part_id
+     WHERE pl.job_document_id = ? AND NOT (pl.part_id IS NOT NULL AND COALESCE(p.stocked, 0) = 1)
+     GROUP BY pl.id HAVING SUM(gl.qty) > 0 ORDER BY MIN(gl.rowid)`,
+    [jobId],
+  );
+  return { fils: rows.reduce((s, r) => s + r.fils, 0), bought: rows.map((r) => ({ description: r.description, qty: r.qty })) };
 }
 
 /** What the cancel window shows: whether this user may cancel the document, and what cancelling it will do. */
@@ -121,6 +139,7 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
     requestsToCancel: job ? openRequests(db, d.id).length : 0,
     linked: d.cancelled_at ? null : linkedNote(db, d),
     creditNote: null,
+    writeOff: job ? writeOffOf(db, d.id) : null,
   };
 }
 

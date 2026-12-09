@@ -103,7 +103,7 @@ describe("cancelling a document", () => {
     await w.step(job.id, "start");
     const [, a, b] = job.lines;
     const check = await w.check(job.id);
-    expect(check).toMatchObject({ allowed: true, reason: null, needs: "jobs.edit", ordered: [], requestsToCancel: 0, creditNote: null });
+    expect(check).toMatchObject({ allowed: true, reason: null, needs: "jobs.edit", ordered: [], requestsToCancel: 0, creditNote: null, writeOff: { fils: 0, bought: [] } });
     expect(check.parts).toEqual([{ lineId: a.id, description: "Oil filter", qty: 1 }, { lineId: b.id, description: "Brake pads", qty: 2 }]);
     // A line that isn't one of the job's parts can't be kept.
     expect((await w.cancel(job.id, { keepLineIds: [job.lines[0].id] })).status).toBe(400);
@@ -188,6 +188,35 @@ describe("cancelling a document", () => {
     expect(w.app.db.all("SELECT description FROM po_lines WHERE po_id = ?", [req.id])).toEqual([{ description: "Bulb" }]);
   });
 
+  it("parts bought for the job are shown as written off before cancelling, and the books write them off", async () => {
+    const w = await world();
+    const vendor = (await call(w.app, "POST", "/api/suppliers", w.owner, { name: "Gulf Parts" })).body.supplier;
+    const job = await w.doc("jobcard", [
+      { kind: "part", description: "Front brake pads", qty: 2, unitPriceFils: 30000, discountPct: 0 },
+      part(w.filter.id, 1, { description: "Oil filter" }),
+    ]);
+    await approveJob(w.app, w.owner, job.id);
+    expect((await call(w.app, "POST", "/api/purchase-requests", w.owner, { documentId: job.id, position: 0, qty: 2 })).status).toBe(200);
+    const req = w.app.db.get<{ id: string }>("SELECT id FROM purchase_orders WHERE job_document_id = ?", [job.id])!;
+    const po = await orderRequest(w.app, w.owner, req.id, vendor.id, 12000);
+    expect((await w.check(job.id)).writeOff).toEqual({ fils: 0, bought: [] });
+    await call(w.app, "PATCH", `/api/purchase-orders/${po.id}`, w.owner, { status: "sent" });
+    const got = await call(w.app, "POST", `/api/purchase-orders/${po.id}/receive`, w.owner, { supplierInvoiceNo: "GP-1", vatFils: 1200, lines: [{ poLineId: po.lines[0].id, qty: 2, unitCostFils: 12000 }] });
+    expect(got.status).toBe(200);
+    // The shelf part goes back; the pads bought for this job can't, so their cost is written off.
+    expect((await w.check(job.id)).writeOff).toEqual({ fils: 24000, bought: [{ description: "Front brake pads", qty: 2 }] });
+    expect((await w.check((await w.doc("estimate", [LABOUR])).id)).writeOff).toBeNull();
+    expect((await w.cancel(job.id)).status).toBe(200);
+    expect(await w.stock(w.filter.id)).toBe(5);
+    postPending(w.app.db);
+    const written = w.app.db.get<{ n: number }>(
+      `SELECT SUM(l.debit_fils) AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+       WHERE e.source_type = 'job_cancel' AND e.source_id = ? AND l.account_id = ?`, [job.id, A.stock_adjustments.id],
+    )!.n;
+    expect(written).toBe(24000);
+    expect(wip(w.app, job.id)).toBe(0);
+  });
+
   it("converted job card and completed job card can't be cancelled", async () => {
     const w = await world();
     const done = await w.doc("jobcard", [LABOUR]);
@@ -214,7 +243,7 @@ describe("cancelling a document", () => {
     expect(res.body.error).toBe("A credit note can't be cancelled");
     expect((await w.check(cn.id)).allowed).toBe(false);
     // An issued invoice is credited instead: its cancel needs the credit note right.
-    expect(await w.check(inv.id)).toMatchObject({ needs: "credit_notes.issue", creditNote: null });
+    expect(await w.check(inv.id)).toMatchObject({ needs: "credit_notes.issue", creditNote: null, writeOff: null });
   });
 
   it("cancelled document is read-only", async () => {

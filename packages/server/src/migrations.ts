@@ -1857,8 +1857,11 @@ CREATE INDEX sync_issues_device ON sync_issues(for_device);
     // Cancel and archive. A document is cancelled (not deleted) with a remark, and from which status; a cancelled
     // document frees its source for another conversion. A line fitted or used stays taken when its job card is cancelled
     // (cancel_keep). Customers and vehicles are archived (archived_at) instead of deleted. Sync issues gain "a cancel
-    // was dropped" and "a delete lost to an archive". The sync triggers of the tables altered go first (the app puts
-    // them back, with the new columns, when it starts), as migration 33.
+    // was dropped" and "a delete lost to an archive". Journal entries gain the source "job_cancel" (a cancelled job card's
+    // parts kept as used, written off; SQLite can't change a CHECK in place: rebuilt as migration 24 did, foreign keys
+    // off). The sync triggers of the tables altered go first (the app puts them back, with the new columns, when it
+    // starts), as migration 33.
+    foreignKeysOff: ["journal_entries", "journal_lines", "vat_returns"],
     sql: `
 DROP TRIGGER IF EXISTS sync_documents_ins;
 DROP TRIGGER IF EXISTS sync_documents_upd;
@@ -1898,14 +1901,6 @@ INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, d
 DROP TABLE sync_issues;
 ALTER TABLE sync_issues_new RENAME TO sync_issues;
 CREATE INDEX sync_issues_device ON sync_issues(for_device);
-`,
-  },
-  {
-    id: 37,
-    // Cancel and archive, the books: a cancelled job card's parts kept as used are written off (job_cancel). Journal
-    // entries gain the source (SQLite can't change a CHECK in place: rebuilt as migration 24 did). Ships with 36.
-    foreignKeysOff: ["journal_entries", "journal_lines", "vat_returns"],
-    sql: `
 DROP TRIGGER IF EXISTS sync_journal_entries_ins;
 DROP TRIGGER IF EXISTS sync_journal_entries_upd;
 DROP TRIGGER IF EXISTS sync_journal_entries_del;
