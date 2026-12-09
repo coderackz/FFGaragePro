@@ -77,7 +77,7 @@ function backupStatus(c: TileContext): TileStatus {
   return now - Date.parse(b.last) > 3 * DAY ? alert(text) : ok(text);
 }
 
-const OVER_LIMIT = { warn: "warn", block: "block", approve: "Owner approves" } as const;
+const OVER_LIMIT = { warn: "warn", block: "block", approve: "approval needed" } as const;
 
 export const TILES: Tile[] = [
   {

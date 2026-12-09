@@ -36,7 +36,7 @@ export function useOwnerApproval() {
       } catch (err) {
         // Any "…_approval" refusal: a discount over the limit, going over a credit limit.
         if (!(err instanceof ApiError) || !err.code?.endsWith("_approval")) throw err;
-        message = approval ? "That username or password isn't right. Ask the person approving to try again." : err.message;
+        message = !approval || err.code === "not_allowed_approval" ? err.message : "That username or password isn't right. Ask the person approving to try again.";
         const given = await request(message);
         if (!given) throw new Error("Not done: it needs approval.");
         approval = given;
@@ -52,14 +52,14 @@ export function useOwnerApproval() {
   const dialog = (
     <Modal
       open={!!ask}
-      title="Owner approval"
+      title="Approval"
       onClose={() => finish(null)}
-      footer={<><Button onClick={() => finish(null)}>Cancel</Button><Button variant="primary" type="submit" form="owner-approval">Approve</Button></>}
+      footer={<><Button onClick={() => finish(null)}>Cancel</Button><Button variant="primary" type="submit" form="approval">Approve</Button></>}
     >
-      <form id="owner-approval" onSubmit={submit} className="space-y-3">
+      <form id="approval" onSubmit={submit} className="space-y-3">
         <p className="text-sm text-zinc-700">{ask?.message.replace(/\.?$/, ".")} Someone allowed to approve: username and password.</p>
-        <Field label="Owner's username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" autoFocus required /></Field>
-        <PasswordField label="Owner's password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" required />
+        <Field label="Username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" autoFocus required /></Field>
+        <PasswordField label="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" required />
       </form>
     </Modal>
   );

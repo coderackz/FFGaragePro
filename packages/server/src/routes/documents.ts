@@ -130,7 +130,7 @@ export function documentRoutes(
     if (!over.length) return null;
     const max = Math.max(...over.map((l) => l.discountPct));
     const approvedBy = approvalBy(approval, (u) => u.owner || u.maxDiscountPct >= max,
-      () => new HttpError(403, `A discount over ${limit}% needs approval from someone allowed ${max}%`, "discount_approval"));
+      () => new HttpError(403, `A discount over ${limit}% needs approval from someone allowed to give ${max}%`, "discount_approval"));
     return { approvedBy, lines: over.map((l) => ({ description: l.description, discountPct: l.discountPct })) };
   }
 
@@ -150,7 +150,9 @@ export function documentRoutes(
     }
     auth.throttle.succeeded(approval.username);
     const approver = userById(db, row.id);
-    if (!approver || !allowed(approver)) throw refuse();
+    if (!approver) throw refuse();
+    // The password was right, so say what's wrong: this person can't approve it (the box still reopens).
+    if (!allowed(approver)) throw new HttpError(403, `${approver.name} isn't allowed to approve this`, "not_allowed_approval");
     return approver.name;
   }
 

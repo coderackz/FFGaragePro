@@ -22,7 +22,7 @@ describe("discount limits", () => {
     const body = { type: "estimate", customerId: customer.id, lines: [line("Service", 15)] };
     const refused = await call(app, "POST", "/api/documents", advisor, body);
     expect(refused.status).toBe(403);
-    expect(refused.body).toMatchObject({ code: "discount_approval", error: "A discount over 5% needs approval from someone allowed 15%" });
+    expect(refused.body).toMatchObject({ code: "discount_approval", error: "A discount over 5% needs approval from someone allowed to give 15%" });
     const ok = await call(app, "POST", "/api/documents", advisor, { ...body, approval: OWNER_OK });
     expect(ok.status).toBe(200);
     const [entry] = await audits();
@@ -36,8 +36,12 @@ describe("discount limits", () => {
     const body = { type: "estimate", customerId: customer.id, lines: [line("Service", 15)] };
     expect((await call(app, "POST", "/api/documents", advisor, { ...body, approval: { username: "owner", password: "nope" } })).body.code).toBe("discount_approval");
     // Right password, but their own maximum (8%) doesn't cover 15%.
-    expect((await call(app, "POST", "/api/documents", advisor, { ...body, approval: { username: "accountant", password: "accountant-pass-1" } })).body.code)
-      .toBe("discount_approval");
+    const notAllowed = await call(app, "POST", "/api/documents", advisor, { ...body, approval: { username: "accountant", password: "accountant-pass-1" } });
+    expect(notAllowed.status).toBe(403);
+    expect(notAllowed.body).toMatchObject({ code: "not_allowed_approval", error: "accountant user isn't allowed to approve this" });
+    // A wrong password stays the plain refusal.
+    expect((await call(app, "POST", "/api/documents", advisor, { ...body, approval: { username: "accountant", password: "nope" } })).body)
+      .toMatchObject({ code: "discount_approval" });
   });
 
   it("a user whose own maximum covers it can approve, and is the one logged", async () => {
@@ -56,7 +60,7 @@ describe("discount limits", () => {
     await addUser(app, owner, "accountant");
     app.db.run("UPDATE users SET role = 'gone' WHERE username = 'accountant'");
     const res = await call(app, "POST", "/api/documents", advisor, { type: "estimate", customerId: customer.id, lines: [line("Service", 10)], approval: { username: "accountant", password: "accountant-pass-1" } });
-    expect(res.body.code).toBe("discount_approval");
+    expect(res.body.code).toBe("not_allowed_approval");
   });
 
   it("an approved discount isn't asked again", async () => {
