@@ -59,8 +59,35 @@ Use one PC as the main computer, or link the garage to Fleetfix Cloud: every PC 
 - A car that isn't on the list is kept as typed and suggested from then on.
 - Owner: Vehicles → Makes & models lists the names your vehicles use. "Looks like Toyota" marks a likely misspelling; Rename or Change to merges it, on every vehicle and part.
 
+## Cancelling
+- **Cancel** is on estimates, job cards (until completed), draft invoices and issued invoices. A remark is required.
+- A cancelled document keeps its number and shows **Cancelled**. It can't be changed, but you can still print it.
+- Lists hide cancelled documents. Tick **Show cancelled** or search for the number to see them.
+- Job card: tick the parts that go back to the shelf. Parts you leave unticked stay as used and their cost is written off. Parts bought for the job stay as a cost. Open parts requests are cancelled.
+- Draft invoice: the job card goes back to Completed.
+- Issued invoice: a full credit note is issued with your remark as its reason ("Cancelled — credited by CN-…"). If the invoice was paid, the customer is left in credit.
+- You need the right to edit jobs or invoices, or to issue credit notes, for the document you cancel.
+- If one PC cancels and another PC finishes the same document, the finishing action wins and a notice tells you.
+
 ## Tips
 - Parts supplied by Fleet Fix print at no charge and touch no stock.`,
+  },
+  {
+    slug: "customers-vehicles", title: "Customers and vehicles: archive, delete, new owner", area: "Operations",
+    body: `## Archive
+- Open the customer or vehicle and press **Archive**. Its history is kept, but it's hidden from lists and pickers and can't be used for new work until you **Restore** it.
+- Archiving a customer archives their vehicles too. Restoring a customer leaves the vehicles archived: restore each one you want back.
+- Archive is refused while the customer or vehicle has open estimates or job cards. Finish or cancel them first.
+
+## Delete
+- **Delete** is only for records with no history, such as one added by mistake. Otherwise it says "archive it instead".
+- If another PC adds work for a customer you delete, the customer is archived instead and a notice tells you.
+
+## A car with a new owner
+- Open the vehicle, press Edit and change **Owner (customer)**.
+- Past documents stay with the old owner. The vehicle's History shows every document, whoever owned it then.
+
+All of this needs the right to edit customers.`,
   },
   {
     slug: "getting-paid", title: "Getting paid", area: "Finance",
