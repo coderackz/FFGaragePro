@@ -3,7 +3,7 @@ import { resolveAddress, saveAddress, sentAddress, shownAddress, type AddressRow
 import { adjustmentSchema, can, categorySchema, fitmentMatches, kitAvailable, normalizeNumber, parseAED, partSchema, supplierSchema, type PartInput } from "@ffgp/shared";
 import { addFitment, categoryOut, chainFrom, fitmentsOf, getCategory, kitComponentsOf, saveKit, matchedBy, numbersOf, packsOf, saveCatalogue, supersede, type CategoryRow, type VehicleFit } from "../catalogue";
 import { z } from "zod";
-import { requireAction, sessionUser } from "../auth";
+import { requireAction, requireAnyAction, sessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { parseCsv } from "../csv";
 import { badRequest, conflict, HttpError, notFound } from "../errors";
@@ -534,7 +534,7 @@ export function partRoutes(app: FastifyInstance, db: Db): void {
 
   // Vendors are for those who buy: advisors never see them.
   app.get("/api/suppliers", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.manage");
+    requireAnyAction(sessionUser(db, req), ["purchases.view", "payables.view"]);
     const rows = db.all<SupplierRow>("SELECT * FROM suppliers ORDER BY is_fleetfix DESC, name COLLATE NOCASE");
     return { suppliers: rows.map(supplierOut) };
   });

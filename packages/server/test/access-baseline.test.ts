@@ -20,7 +20,9 @@ describe("access baseline", () => {
 
     const actual: Record<string, { accountant: boolean; advisor: boolean }> = {};
     for (const key of routes) {
-      const [method = "GET", url = "/"] = key.split(" ");
+      const space = key.indexOf(" ");
+      const method = key.slice(0, space);
+      const url = key.slice(space + 1);
       const path = url.replace(/:[A-Za-z0-9_]+/g, "x").replace(/\*/g, "x");
       if (NOT_PROBED.has(key)) {
         actual[key] = { accountant: false, advisor: false };

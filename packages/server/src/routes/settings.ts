@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { garageEmirate, recomposeAddress, resolveAddress, saveAddress, sentAddress } from "../address";
-import { garageSchema, SETTINGS_SECTIONS, type SettingsSection } from "@ffgp/shared";
+import { can, garageSchema, SETTINGS_SECTIONS, type SettingsSection } from "@ffgp/shared";
 import { z } from "zod";
 import { audit } from "../audit";
 import { requireAction, sessionUser } from "../auth";
@@ -25,9 +25,12 @@ interface AuditRow {
 
 export function settingsRoutes(app: FastifyInstance, db: Db): void {
   app.get("/api/settings", async (req) => {
-    sessionUser(db, req, { roleless: true });
+    const user = sessionUser(db, req, { roleless: true });
     const g = garage(db);
-    return { garage: g ? garageOut(db, g) : null, settings: getSettings(db) };
+    // Every screen reads these (documents, printing, VAT); how pay is worked out only HR and Settings see.
+    const { payroll, ...rest } = getSettings(db);
+    const settings = can(user, "payroll.view") || can(user, "settings.manage") ? { ...rest, payroll } : rest;
+    return { garage: g ? garageOut(db, g) : null, settings };
   });
 
   app.patch("/api/settings", async (req) => {

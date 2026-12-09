@@ -16,7 +16,7 @@ export const providerOf = (p: string): Provider => {
 /** Settings → Integrations. Only where integrations run (`o`); elsewhere the page is told they're not available. */
 export function integrationRoutes(app: FastifyInstance, db: Db, o: IntegrationOptions | undefined): void {
   app.get("/api/integrations", async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     if (!o) return { available: false, status: statusOf(db), failures: [] };
     return { available: true, hookBase: hookBase(o), status: statusOf(db), failures: failuresOf(db) };
   });
@@ -32,14 +32,14 @@ export function integrationRoutes(app: FastifyInstance, db: Db, o: IntegrationOp
   accountingRoutes(app, db, o, quickbooksAdapter);
   app.post<{ Params: { provider: string } }>("/api/integrations/:provider/disconnect", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "settings.manage");
+    requireAction(user, "integrations.manage");
     const p = providerOf(req.params.provider);
     saveConfig(db, user.id, p, null);
     clearFailures(db, p);
     return { status: statusOf(db) };
   });
   app.post<{ Params: { provider: string } }>("/api/integrations/:provider/retry", async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     retryAll(db, providerOf(req.params.provider));
     return { failures: failuresOf(db) };
   });

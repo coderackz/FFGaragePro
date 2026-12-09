@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { can, coreWriteoffSchema, dubaiDate, supplierReturnSchema, warrantyClaimSchema, warrantyResolveSchema } from "@ffgp/shared";
-import { requireAction, sessionUser } from "../auth";
+import { requireAction, requireAnyAction, sessionUser } from "../auth";
 import type { Db } from "../db";
 import { badRequest, notFound } from "../errors";
 import { cancelBill, createBill, getBill, listBills } from "../payables/bills";
@@ -31,20 +31,20 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
 
   app.get<{ Params: { id: string } }>("/api/suppliers/:id", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
+    requireAnyAction(user, ["purchases.view", "payables.view"]);
     const s = supplierOut(supplier(req.params.id));
     // Balances are for those who look after paying suppliers.
-    return { supplier: can(user, "payables.manage") ? { ...s, ...supplierBalance(db, s.id) } : s };
+    return { supplier: can(user, "payables.view") ? { ...s, ...supplierBalance(db, s.id) } : s };
   });
 
   app.get<{ Params: { id: string } }>("/api/suppliers/:id/open-items", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     supplier(req.params.id);
     return { items: supplierOpenItems(db, req.params.id) };
   });
 
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/suppliers/:id/statement", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     supplier(req.params.id);
     const to = req.query.to && YMD.test(req.query.to) ? req.query.to : today();
     const from = req.query.from && YMD.test(req.query.from) ? req.query.from : `${to.slice(0, 8)}01`;
@@ -53,17 +53,17 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
 
   app.get<{ Querystring: { asOf?: string } }>("/api/reports/payables-aging", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return payablesAging(db, req.query.asOf && YMD.test(req.query.asOf) ? req.query.asOf : today());
   });
 
   // ── Bills ──
   app.get<{ Querystring: { supplierId?: string; status?: string } }>("/api/bills", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { bills: listBills(db, req.query) };
   });
   app.get<{ Params: { id: string } }>("/api/bills/:id", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     const bill = getBill(db, req.params.id);
     if (!bill) throw notFound("Bill not found");
     return { bill };
@@ -81,11 +81,11 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
 
   // ── Debit notes: parts and cores returned, cores written off (warranty credits come from claims) ──
   app.get<{ Querystring: { supplierId?: string } }>("/api/supplier-returns", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { supplierReturns: listReturns(db, req.query.supplierId || null) };
   });
   app.get<{ Params: { id: string } }>("/api/supplier-returns/:id", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { supplierReturn: returnOut(db, req.params.id) };
   });
   app.post("/api/supplier-returns", async (req) => {
@@ -99,7 +99,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     return { supplierReturn: returnOut(db, id) };
   });
   app.get<{ Querystring: { supplierId?: string } }>("/api/cores", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { cores: coresOwed(db, req.query.supplierId || null) };
   });
   app.post("/api/cores/write-offs", async (req) => {
@@ -112,11 +112,11 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
 
   // ── Warranty claims ──
   app.get<{ Querystring: { status?: string; supplierId?: string } }>("/api/warranty-claims", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { warrantyClaims: listClaims(db, { status: req.query.status || null, supplierId: req.query.supplierId || null }) };
   });
   app.get<{ Params: { id: string } }>("/api/warranty-claims/:id", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { warrantyClaim: claimOut(db, req.params.id) };
   });
   app.post("/api/warranty-claims", async (req) => {
@@ -139,7 +139,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
 
   // ── Paying suppliers ──
   app.get<{ Querystring: { supplierId?: string } }>("/api/supplier-payments", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { payments: listPayments(db, req.query.supplierId) };
   });
   app.post("/api/supplier-payments", async (req) => {
@@ -155,11 +155,11 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
 
   // ── Expenses, transfers, cheques, money accounts ──
   app.get<{ Querystring: { from?: string; to?: string } }>("/api/expenses", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { expenses: listExpenses(db, req.query) };
   });
   app.get<{ Params: { id: string } }>("/api/expenses/:id/photo", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { photo: expensePhoto(db, req.params.id) };
   });
   app.post("/api/expenses", async (req) => {
@@ -173,7 +173,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     return { transfer: createTransfer(db, req.body, user.id) };
   });
   app.get("/api/cheques/in-hand", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { cheques: chequesInHand(db) };
   });
   app.post("/api/cheques/deposits", async (req) => {
@@ -182,7 +182,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     return { deposits: depositCheques(db, req.body, user.id) };
   });
   app.get("/api/cheques/issued", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     return { cheques: chequesIssued(db) };
   });
   app.post("/api/cheques/clearances", async (req) => {
@@ -190,8 +190,9 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     requireAction(user, "payables.manage");
     return { clearances: clearCheques(db, req.body, user.id) };
   });
+  // Also where salaries, advances, settlements and fixed assets are paid from.
   app.get("/api/money-accounts", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAnyAction(sessionUser(db, req), ["payables.view", "books.view", "payroll.manage"]);
     if (o.posts) postPending(db);
     return { accounts: moneyAccounts(db) };
   });
@@ -207,7 +208,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     return importStatement(db, req.params.id, req.body, user.id);
   });
   app.get<{ Params: { id: string }; Querystring: { to?: string } }>("/api/money-accounts/:id/reconcile", async (req) => {
-    requireAction(sessionUser(db, req), "payables.manage");
+    requireAction(sessionUser(db, req), "payables.view");
     if (o.posts) postPending(db);
     return reconcileView(db, req.params.id, req.query.to && YMD.test(req.query.to) ? req.query.to : undefined);
   });

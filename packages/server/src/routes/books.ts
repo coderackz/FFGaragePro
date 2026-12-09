@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { requireAction, sessionUser } from "../auth";
+import { requireAction, requireAnyAction, sessionUser } from "../auth";
 import type { Db } from "../db";
 import { dubaiDate } from "@ffgp/shared";
 import { z } from "zod";
@@ -33,8 +33,9 @@ export function bookRoutes(app: FastifyInstance, db: Db, o: BooksRouteOptions): 
     }
   };
 
+  // Also the account pickers on bills, expenses and reconciling.
   app.get("/api/books/accounts", async (req) => {
-    requireAction(sessionUser(db, req), "books.view");
+    requireAnyAction(sessionUser(db, req), ["books.view", "payables.view"]);
     return { accounts: listAccounts(db) };
   });
 

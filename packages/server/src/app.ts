@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { ZodError } from "zod";
+import { installAccess } from "./access";
 import { LoginThrottle } from "./auth";
 import { Db } from "./db";
 import { HttpError } from "./errors";
@@ -92,6 +93,8 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   app.addHook("onRoute", (route) => {
     for (const method of [route.method].flat()) if (method !== "OPTIONS" && method !== "HEAD") routeList.push(`${method} ${route.url}`);
   });
+  // Before any route: each one gets its rule from ROUTE_ACCESS, and one without a rule stops the app here.
+  installAccess(app, db);
   const now = options.now ?? Date.now;
   if (!options.cloud) {
     // The screens load from file:// (Electron) or a dev server; web pages from anywhere else get no access.

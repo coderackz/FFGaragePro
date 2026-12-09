@@ -292,7 +292,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   app.get<{ Querystring: { status?: string; supplierId?: string; limit?: string } }>("/api/purchase-orders", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
+    requireAction(user, "purchases.view");
     const limit = pageLimit(req.query.limit);
     const fetched = db.all<PoRow & { supplier_name: string | null; line_count: number; used_count: number }>(
       `SELECT po.*, s.name AS supplier_name, (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
@@ -316,7 +316,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   app.get<{ Params: { id: string } }>("/api/purchase-orders/:id", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "purchases.manage");
+    requireAction(user, "purchases.view");
     return { purchaseOrder: full(req.params.id, user) };
   });
 
@@ -560,7 +560,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
 
   /** Requests waiting for a vendor, oldest first: nothing requested is forgotten. */
   app.get("/api/parts-requests", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.manage");
+    requireAction(sessionUser(db, req), "purchases.view");
     return { requests: openRequests(db), unsent: unsentOrders(db), late: lateParts(db) };
   });
 
@@ -709,7 +709,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
   });
 
   app.get("/api/used-parts-to-buy", async (req) => {
-    requireAction(sessionUser(db, req), "purchases.manage");
+    requireAction(sessionUser(db, req), "purchases.view");
     return { items: usedPartsToBuy(db) };
   });
 

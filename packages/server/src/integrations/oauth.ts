@@ -124,7 +124,7 @@ export function accountingRoutes(app: FastifyInstance, db: Db, o: IntegrationOpt
 
   app.post(`${base}/connect`, async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "settings.manage");
+    requireAction(user, "integrations.manage");
     const input = z.object({
       clientId: z.string().trim().min(4, "Paste the client ID").max(200),
       clientSecret: z.string().trim().min(4, "Paste the client secret").max(400),
@@ -171,7 +171,7 @@ export function accountingRoutes(app: FastifyInstance, db: Db, o: IntegrationOpt
     return cfg;
   };
   app.get(`${base}/options`, async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     const cfg = connected();
     try {
       return {
@@ -184,7 +184,7 @@ export function accountingRoutes(app: FastifyInstance, db: Db, o: IntegrationOpt
   });
   app.put(`${base}/mapping`, async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "settings.manage");
+    requireAction(user, "integrations.manage");
     const cfg = connected();
     // Zoho with several organizations: the organization first, then (with its taxes and items listed) the rest.
     const only = z.object({ organizationId: z.string().trim().min(1) }).strict().safeParse(req.body);
@@ -214,7 +214,7 @@ export function accountingRoutes(app: FastifyInstance, db: Db, o: IntegrationOpt
     return { status: statusOf(db) };
   });
   app.post(`${base}/push`, async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     connected();
     await pushProvider(db, a, o, new Date());
     return { lastPush: getConfig<AccountingConfig>(db, a.provider)?.lastPush ?? null };

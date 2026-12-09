@@ -142,13 +142,13 @@ const same = (a: string, b: string) => {
 export function whatsappRoutes(app: FastifyInstance, db: Db, o: IntegrationOptions): void {
   const webhookUrl = () => `${hookBase(o)}/whatsapp/webhook`;
   app.get("/api/integrations/whatsapp", async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     const cfg = getConfig<WhatsAppConfig>(db, "whatsapp");
     return { webhookUrl: webhookUrl(), verifyToken: cfg?.verifyToken ?? null, phoneNumberId: cfg?.phoneNumberId ?? null, businessAccountId: cfg?.businessAccountId ?? null };
   });
   app.post("/api/integrations/whatsapp/connect", async (req) => {
     const user = sessionUser(db, req);
-    requireAction(user, "settings.manage");
+    requireAction(user, "integrations.manage");
     const input = connectSchema.parse(req.body);
     let label: string;
     try {
@@ -161,7 +161,7 @@ export function whatsappRoutes(app: FastifyInstance, db: Db, o: IntegrationOptio
     return { status: statusOf(db), webhookUrl: webhookUrl() };
   });
   app.post("/api/integrations/whatsapp/test", async (req) => {
-    requireAction(sessionUser(db, req), "settings.manage");
+    requireAction(sessionUser(db, req), "integrations.manage");
     const input = z.object({ to: z.string().trim().min(8).max(30), templateName: z.string().trim().min(1).max(512), language: z.string().trim().min(2).max(15) }).parse(req.body);
     const client = whatsappFor(db, o);
     if (!client) throw badRequest(NOT_CONNECTED);

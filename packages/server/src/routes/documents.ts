@@ -84,6 +84,18 @@ function requireSomeDocEdit(user: SessionUser): void {
   if (!can(user, "jobs.edit") && !can(user, "invoices.edit")) throw forbidden();
 }
 
+/**
+ * Whether the user may open documents of this type: its area's View. Invoices and credit notes also open from Customer
+ * payments (receiving a payment lists the customer's invoices).
+ */
+function seesDocType(user: SessionUser, type: DocType): boolean {
+  return can(user, docAction(type, "view")) || ((type === "invoice" || type === "credit_note") && can(user, "payments.view"));
+}
+
+function requireDocView(user: SessionUser, type: DocType): void {
+  if (!seesDocType(user, type)) throw forbidden();
+}
+
 export function documentRoutes(
   app: FastifyInstance,
   db: Db,
@@ -519,18 +531,22 @@ export function documentRoutes(
   }
 
   app.get<{ Querystring: { type?: string; status?: string; q?: string; customerId?: string; vehicleId?: string } }>("/api/documents", async (req) => {
-    sessionUser(db, req);
+    const user = sessionUser(db, req);
     const { type, status, customerId, vehicleId } = req.query;
     if (type && !DOC_TYPES.includes(type as DocType)) throw badRequest("Unknown document type");
+    // Only the types the user may open: asking for another is refused, and so is a role that opens none.
+    const seen = DOC_TYPES.filter((t) => seesDocType(user, t));
+    if (type ? !seen.includes(type as DocType) : !seen.length) throw forbidden();
     const q = req.query.q?.trim() || null;
     const rows = db.all<DocRow & { customer_name: string; plate: string | null }>(
       `SELECT d.*, c.name AS customer_name, v.plate FROM documents d
        JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id
        WHERE (:type IS NULL OR d.type = :type) AND (:status IS NULL OR d.status = :status)
          AND (:customer IS NULL OR d.customer_id = :customer) AND (:vehicle IS NULL OR d.vehicle_id = :vehicle)
+         AND d.type IN (SELECT value FROM json_each(:seen))
          AND (:q IS NULL OR d.number LIKE :like OR c.name LIKE :like OR v.plate LIKE :like OR c.phone LIKE :like OR ${phoneHas("c.phone")})
        ORDER BY d.created_at DESC, d.seq DESC LIMIT 500`,
-      { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, q, like: `%${q ?? ""}%`, digits: phoneSearch(q) },
+      { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, seen: JSON.stringify(seen), q, like: `%${q ?? ""}%`, digits: phoneSearch(q) },
     );
     return {
       documents: rows.map((d) => ({
@@ -543,6 +559,9 @@ export function documentRoutes(
 
   app.get<{ Params: { id: string } }>("/api/documents/:id", async (req) => {
     const user = sessionUser(db, req);
+    const d = getDoc(req.params.id);
+    if (!d) throw notFound("Document not found");
+    requireDocView(user, d.type as DocType);
     return { document: full(req.params.id, user) };
   });
 
@@ -792,7 +811,8 @@ export function documentRoutes(
 
   /** An earlier version of an estimate, as it was (to view or print). */
   app.get<{ Params: { id: string; revision: string } }>("/api/documents/:id/versions/:revision", async (req) => {
-    sessionUser(db, req);
+    // Only estimates keep versions.
+    requireAction(sessionUser(db, req), docAction("estimate", "view"));
     const v = db.get<{ snapshot_json: string }>("SELECT snapshot_json FROM document_versions WHERE document_id = ? AND revision = ?", [req.params.id, Number(req.params.revision)]);
     if (!v) throw notFound("No such version");
     return { document: JSON.parse(v.snapshot_json) };
@@ -1033,8 +1053,11 @@ export function documentRoutes(
     const before = getDoc(req.params.id);
     const convertsTo = before && CONVERTS_TO[before.type as DocType];
     // Converting makes the next document: an estimate into a job card needs Job cards Edit, a job card into an invoice
-    // Invoices Edit.
-    if (before) requireAction(user, docAction(convertsTo || (before.type as DocType), "edit"));
+    // Invoices Edit (and seeing the job card it comes from).
+    if (before) {
+      requireAction(user, docAction(before.type as DocType, "view"));
+      requireAction(user, docAction(convertsTo || (before.type as DocType), "edit"));
+    }
     // A job card from an approved estimate starts Approved and takes its stock; from one not approved, Open (none).
     if (before && convertsTo === "jobcard" && before.status === "approved" && blockStock()) {
       const lines = db.all<{ kind: string; part_id: string | null; qty: number; supplied_by: string }>(
@@ -1270,6 +1293,7 @@ export function documentRoutes(
     return db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
+      requireDocView(user, d.type as DocType);
       if (!((d.type === "invoice" && d.status !== "draft") || d.type === "credit_note")) return { count: 0 };
       db.run("INSERT INTO document_prints (id, document_id, user_id, printed_at) VALUES (?, ?, ?, ?)", [newId(), d.id, user.id, now()]);
       return { count: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM document_prints WHERE document_id = ?", [d.id])!.n };

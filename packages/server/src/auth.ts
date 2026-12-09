@@ -109,6 +109,11 @@ export function requireAction(user: SessionUser, action: Action): void {
   if (!can(user, action)) throw forbidden();
 }
 
+/** Any one of these actions will do (a screen of another area that needs this read). */
+export function requireAnyAction(user: SessionUser, actions: readonly Action[]): void {
+  if (!actions.some((a) => can(user, a))) throw forbidden();
+}
+
 const LOCK_AFTER = 5;
 const LOCK_MINUTES = 5;
 
