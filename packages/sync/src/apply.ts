@@ -5,7 +5,7 @@ import { recomputeDocument, recomputePart, recomputePurchaseOrder } from "./reco
 import { numState, setState } from "./state";
 import { tableInfo, type SyncTable } from "./tables";
 
-export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing";
+export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing" | "cancel_dropped" | "delete_archived";
 
 export interface SyncIssue {
   id: string;
