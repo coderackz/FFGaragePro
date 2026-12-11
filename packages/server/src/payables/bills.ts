@@ -52,9 +52,11 @@ export function createBill(db: Db, input: unknown, userId: string): BillOut {
   const t = now();
   db.tx(() => {
     db.run(
-      `INSERT INTO supplier_bills (id, supplier_id, supplier_invoice_no, bill_date, due_date, notes, net_fils, vat_fils, gross_fils, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?)`,
-      [id, b.supplierId, b.supplierInvoiceNo, b.billDate, b.dueDate, b.notes, totals.netFils, totals.vatFils, totals.grossFils, userId, t, t],
+      `INSERT INTO supplier_bills (id, supplier_id, supplier_invoice_no, bill_date, due_date, notes, net_fils, vat_fils, gross_fils, status, created_by, created_at, updated_at,
+         lines_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?)`,
+      [id, b.supplierId, b.supplierInvoiceNo, b.billDate, b.dueDate, b.notes, totals.netFils, totals.vatFils, totals.grossFils, userId, t, t,
+        JSON.stringify(b.lines.map((l) => ({ accountId: l.accountId, description: l.description, netFils: l.netFils, vat: l.vat, vatFils: lineVat(l) })))],
     );
     b.lines.forEach((l, i) => {
       db.run("INSERT INTO supplier_bill_lines (id, bill_id, position, account_id, description, net_fils, vat, vat_fils) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [

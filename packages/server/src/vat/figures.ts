@@ -31,7 +31,7 @@ const EXPENSE_DOCS = new Set(["goods_receipt", "supplier_bill", "bill_cancel", "
 
 interface LineRow {
   entry_id: string; number: string; date: string; original_date: string | null; narration: string; source_type: string; source_id: string | null;
-  account_id: string; type: string; debit_fils: number; credit_fils: number; vat_box: VatTag | null;
+  vat_net_fils: number | null; account_id: string; type: string; debit_fils: number; credit_fils: number; vat_box: VatTag | null;
 }
 
 /**
@@ -52,7 +52,10 @@ export function vatFigures(db: Db, from: string, to: string): VatFigures {
   const notInBox = new Map<string, VatLooseRow>();
 
   const lines = db.all<LineRow>(
-    `SELECT e.id AS entry_id, e.number, e.date, e.original_date, e.narration, e.source_type, e.source_id, l.account_id, a.type, l.debit_fils, l.credit_fils, l.vat_box
+    // An edit's reversal counts as the kind of entry it reverses (minus its box 9 net, which it carries).
+    `SELECT e.id AS entry_id, e.number, e.date, e.original_date, e.narration,
+       COALESCE((SELECT o.source_type FROM journal_entries o WHERE o.id = e.reverses_id AND e.edit_reversal = 1), e.source_type) AS source_type,
+       e.source_id, e.vat_net_fils, l.account_id, a.type, l.debit_fils, l.credit_fils, l.vat_box
      FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id JOIN accounts a ON a.id = l.account_id
      WHERE e.date >= ? AND e.date <= ? AND e.source_type <> 'vat_return' ORDER BY e.date, e.seq, l.position`,
     [countedFrom, to],
@@ -71,7 +74,9 @@ export function vatFigures(db: Db, from: string, to: string): VatFigures {
   };
 
   // The net of box 9 from each document: only what carries VAT.
-  const expenseNet = (sourceType: string, id: string | null): number => {
+  const expenseNet = (sourceType: string, id: string | null, posted: number | null): number => {
+    // What the entry itself says it posted (bills and expenses since they could be edited).
+    if (posted !== null) return posted;
     if (!id) return 0;
     if (sourceType === "goods_receipt") {
       const g = db.get<{ net_fils: number; vat_fils: number }>("SELECT net_fils, vat_fils FROM goods_receipts WHERE id = ?", [id]);
@@ -112,7 +117,7 @@ export function vatFigures(db: Db, from: string, to: string): VatFigures {
       if (isInput) add("9", l, { vatFils: -credit });
       if (!counted.has(l.entry_id)) {
         counted.add(l.entry_id);
-        const net = expenseNet(l.source_type, l.source_id);
+        const net = expenseNet(l.source_type, l.source_id, l.vat_net_fils);
         if (net) add("9", l, { amountFils: net });
       }
       continue;

@@ -79,7 +79,8 @@ describe("supplier bills and payments", () => {
     const cancelled = await call(app, "POST", `/api/bills/${unpaid.id}/cancel`, owner, { reason: "Entered twice" });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.bill.status).toBe("cancelled");
-    expect(byCode(app, `bill_cancel:${unpaid.id}`)).toEqual({ "6010": -2000, "1300": -100, "2000": 2100 });
+    // A void reverses the bill on its own date (an edit reversal), not with a cancel entry of its own.
+    expect(byCode(app, `supplier_bill:${unpaid.id}:rev1`)).toEqual({ "6010": -2000, "1300": -100, "2000": 2100 });
     expect((await balance()).balanceFils).toBe(10500 - 5000);
   });
 

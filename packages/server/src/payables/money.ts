@@ -62,9 +62,9 @@ export async function createExpense(db: Db, input: unknown, userId: string, numb
     const expenseId = newId();
     db.run(
       `INSERT INTO expenses (id, series, seq, number, date, account_id, description, net_fils, vat, vat_fils, gross_fils, paid_from_account_id, payee, reference, photo,
-         created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         created_by, created_at, updated_at, lines_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [expenseId, series, seq, number, x.date, x.accountId, x.description, x.netFils, x.vat, vatFils, x.netFils + vatFils, x.paidFromAccountId, x.payee, x.reference,
-        x.photo, userId, now()],
+        x.photo, userId, now(), now(), JSON.stringify([{ accountId: x.accountId, description: x.description, netFils: x.netFils, vat: x.vat, vatFils }])],
     );
     return expenseId;
   });

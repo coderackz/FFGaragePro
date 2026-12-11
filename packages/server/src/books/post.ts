@@ -44,6 +44,8 @@ export interface PostInput {
   editReversal?: boolean;
   /** What an editable item posted (books/revisable). */
   fingerprint?: string | null;
+  /** Box 9 of the VAT return: the VAT-bearing net (bills and expenses). */
+  vatNetFils?: number | null;
 }
 
 /** The id of a system account (receivables, inventory…): fixed ids, the same in every garage. */
@@ -82,10 +84,10 @@ export function postEntry(db: Db, e: PostInput): string | null {
     const id = newId();
     db.run(
       `INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at,
-         edit_reversal, fingerprint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         edit_reversal, fingerprint, vat_net_fils)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, series, seq, number, date, narration, e.sourceType, e.sourceId ?? null, e.postKey ?? null, e.reversesId ?? null, late ? e.date : null, e.userId, now(),
-        e.editReversal ? 1 : 0, e.fingerprint ?? null],
+        e.editReversal ? 1 : 0, e.fingerprint ?? null, e.vatNetFils ?? null],
     );
     lines.forEach((l, i) => {
       db.run(

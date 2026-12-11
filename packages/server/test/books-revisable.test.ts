@@ -50,7 +50,7 @@ describe("reverse-and-repost core", () => {
     const { app, run, entries } = await books();
     expect(run(rent(500))).toBe(1);
     const [e] = entries();
-    expect(e!.post_key).toBe("expense:x1:0");
+    expect(e!.post_key).toBe("expense:x1");
     expect(app.db.get("SELECT fingerprint FROM journal_entries WHERE id = ?", [e!.id])).toEqual({ fingerprint: fingerprint(rent(500)) });
     expect(liveEntry(app.db, "expense", "x1")?.id).toBe(e!.id);
   });
@@ -94,7 +94,7 @@ describe("reverse-and-repost core", () => {
   it("a legacy entry (no fingerprint, key without a counter) counts as posted", async () => {
     const { app, run, entries } = await books();
     run(rent(500));
-    app.db.run("UPDATE journal_entries SET fingerprint = NULL, post_key = 'expense:x1' WHERE post_key = 'expense:x1:0'");
+    app.db.run("UPDATE journal_entries SET fingerprint = NULL WHERE post_key = 'expense:x1'");
     expect(run(rent(500))).toBe(0);
     expect(run(rent(600))).toBe(2);
     expect(entries().map((e) => e.post_key)).toEqual(["expense:x1", "expense:x1:rev1", "expense:x1:1"]);
@@ -116,7 +116,7 @@ describe("reverse-and-repost core", () => {
     expect(run(rent(700, d(-10)))).toBe(2);
     const shown = app.db.all<{ post_key: string; date: string }>(`SELECT e.post_key, e.date FROM journal_entries e WHERE ${hideEditHistory("e")} ORDER BY e.rowid`);
     expect(shown).toEqual([
-      { post_key: "expense:x1:0", date: d(-30) },
+      { post_key: "expense:x1", date: d(-30) },
       { post_key: "expense:x1:rev1", date: d(-19) },
       { post_key: "expense:x1:1", date: d(-10) },
     ]);

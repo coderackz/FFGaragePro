@@ -2017,6 +2017,13 @@ UPDATE supplier_payments SET updated_at = created_at;
 
 ALTER TABLE journal_entries ADD COLUMN edit_reversal INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE journal_entries ADD COLUMN fingerprint TEXT;
+-- Box 9 of the VAT return: the VAT-bearing net an editable item's entry posted (an edit reversal: minus its original's),
+-- so an item edited later doesn't change what its earlier entries count. Filled now from the items as they stand.
+ALTER TABLE journal_entries ADD COLUMN vat_net_fils INTEGER;
+UPDATE journal_entries SET vat_net_fils = (SELECT COALESCE(SUM(l.net_fils), 0) FROM supplier_bill_lines l WHERE l.bill_id = journal_entries.source_id AND l.vat = 'standard')
+  WHERE source_type = 'supplier_bill';
+UPDATE journal_entries SET vat_net_fils = (SELECT CASE WHEN x.vat = 'standard' THEN x.net_fils ELSE 0 END FROM expenses x WHERE x.id = journal_entries.source_id)
+  WHERE source_type = 'expense';
 
 CREATE TABLE manual_journals (
   id TEXT PRIMARY KEY,
@@ -2038,6 +2045,7 @@ CREATE TABLE manual_journals (
   UNIQUE (series, seq)
 );
 CREATE INDEX manual_journals_date ON manual_journals(date);
+CREATE TRIGGER books_dirty_manual_journals AFTER UPDATE ON manual_journals BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('manual:' || NEW.id); END;
 INSERT INTO manual_journals (id, date, narration, lines_json, status, created_by, created_at, updated_at)
   SELECT id, date, narration, lines_json, 'draft', created_by, created_at, updated_at FROM journal_drafts WHERE kind = 'manual';
 DELETE FROM journal_drafts WHERE kind = 'manual';
@@ -2051,6 +2059,13 @@ INSERT INTO manual_journals (id, series, seq, number, date, narration, lines_jso
   FROM journal_entries e
   WHERE e.source_type = 'manual' AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id);
 UPDATE journal_entries SET source_id = id WHERE source_type = 'manual' AND source_id IS NULL;
+
+-- This database's own list of editable items changed since the books last looked (not synced): the posting place
+-- brings each one's books in line, then forgets it. Filled by triggers, so changes arriving by sync count too.
+CREATE TABLE books_dirty (key TEXT PRIMARY KEY);
+CREATE TRIGGER books_dirty_supplier_bills AFTER UPDATE ON supplier_bills BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('supplier_bill:' || NEW.id); END;
+CREATE TRIGGER books_dirty_expenses AFTER UPDATE ON expenses BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('expense:' || NEW.id); END;
+CREATE TRIGGER books_dirty_supplier_payments AFTER UPDATE ON supplier_payments BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('supplier_payment:' || NEW.id); END;
 
 CREATE TABLE attachments (
   id TEXT PRIMARY KEY,

@@ -31,13 +31,14 @@ export interface LiveEntry {
   /** The item's own date it was posted for. */
   forDate: string;
   fingerprint: string | null;
+  vatNetFils: number | null;
   lines: PostLine[];
 }
 
 /** The entry this item last posted that nothing has reversed, or null. */
 export function liveEntry(db: Db, sourceType: SourceType, sourceId: string): LiveEntry | null {
-  const e = db.get<{ id: string; date: string; original_date: string | null; fingerprint: string | null }>(
-    `SELECT e.id, e.date, e.original_date, e.fingerprint FROM journal_entries e
+  const e = db.get<{ id: string; date: string; original_date: string | null; fingerprint: string | null; vat_net_fils: number | null }>(
+    `SELECT e.id, e.date, e.original_date, e.fingerprint, e.vat_net_fils FROM journal_entries e
      WHERE e.source_type = ? AND e.source_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id)
      ORDER BY e.rowid DESC LIMIT 1`,
     [sourceType, sourceId],
@@ -50,7 +51,7 @@ export function liveEntry(db: Db, sourceType: SourceType, sourceId: string): Liv
     accountId: l.account_id, debitFils: l.debit_fils, creditFils: l.credit_fils, customerId: l.customer_id, supplierId: l.supplier_id, documentId: l.document_id,
     memo: l.memo, vatBox: l.vat_box as PostLine["vatBox"], assetId: l.asset_id,
   }));
-  return { id: e.id, date: e.date, forDate: e.original_date ?? e.date, fingerprint: e.fingerprint, lines };
+  return { id: e.id, date: e.date, forDate: e.original_date ?? e.date, fingerprint: e.fingerprint, vatNetFils: e.vat_net_fils, lines };
 }
 
 export interface RevisableItem {
@@ -63,6 +64,8 @@ export interface RevisableItem {
   wanted: Wanted | null;
   /** More that counts as a change besides date and lines (a manual journal's narration). */
   extra?: string;
+  /** Box 9 of the VAT return (bills and expenses): the VAT-bearing net it posts now. */
+  vatNetFils?: number;
 }
 
 /** Brings one item's books in line with it. Returns the number of entries posted (0, 1 or 2). */
@@ -80,7 +83,7 @@ export function postRevisable(c: PostCtx, item: RevisableItem): number {
   if (live) {
     const ok = c.post({
       date: live.date, narration: `Changed: ${item.narration}`, sourceType: "reversal", sourceId: item.sourceId, reversesId: live.id, editReversal: true,
-      postKey: `${item.keyBase}:rev${n}`, userId: null,
+      postKey: `${item.keyBase}:rev${n}`, userId: null, vatNetFils: live.vatNetFils === null ? null : -live.vatNetFils,
       lines: live.lines.map((l) => ({ ...l, debitFils: l.creditFils, creditFils: l.debitFils })),
     });
     // The reversal couldn't post (recorded for Books health): leave the item as it stands until it can.
@@ -88,8 +91,17 @@ export function postRevisable(c: PostCtx, item: RevisableItem): number {
     posted++;
   }
   if (want && c.post({
-    date: want.date, narration: item.narration, sourceType: item.sourceType, sourceId: item.sourceId, postKey: `${item.keyBase}:${live ? n : 0}`, userId: null,
-    lines: want.lines, fingerprint: fp!,
+    date: want.date, narration: item.narration, sourceType: item.sourceType, sourceId: item.sourceId, postKey: n === 0 ? item.keyBase : `${item.keyBase}:${n}`, userId: null,
+    lines: want.lines, fingerprint: fp!, vatNetFils: item.vatNetFils ?? null,
   })) posted++;
   return posted;
+}
+
+/** Whether an item's books now say what it wants (so it needn't be looked at again). */
+export function inLine(db: Db, item: RevisableItem): boolean {
+  const live = liveEntry(db, item.sourceType, item.sourceId);
+  const want = item.wanted && item.wanted.lines.some((l) => l.debitFils !== 0 || l.creditFils !== 0) ? item.wanted : null;
+  if (!live) return !want;
+  if (!want) return false;
+  return (live.fingerprint ?? fingerprint({ date: live.forDate, lines: live.lines }, item.extra)) === fingerprint(want, item.extra);
 }
