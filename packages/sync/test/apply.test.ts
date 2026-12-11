@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { applyAtCloud, applyAtPc, changesFor, forgetPushed, getState, installCapture, localChanges, maxSeq, PUSH_PAGE_BYTES, setState } from "../src/index";
+import { applyAtCloud, applyAtPc, changesFor, forgetPushed, getState, installCapture, localChanges, maxSeq, moreAfter, PUSH_PAGE_BYTES, setState } from "../src/index";
 import { customerBalance, Db, legacyPaymentReceipt } from "@ffgp/server";
 import { call, createPart, garageApp, onHand, setUp, twin, type App } from "./helpers";
 
@@ -409,6 +409,28 @@ describe("review fixes: attachments and secrets", () => {
       pages++;
       expect(JSON.stringify(page).length).toBeLessThanOrEqual(PUSH_PAGE_BYTES + 2 * big.length);
       files += page.filter((e) => e.table === "message_files").length;
+      after = page.at(-1)!.seq;
+    }
+    expect(files).toBe(30);
+    expect(pages).toBeGreaterThan(2);
+  });
+
+  it("a pull page stays under the size cap too, and says when more is waiting", async () => {
+    const { C } = await pair();
+    const t = new Date().toISOString();
+    for (let i = 0; i < 30; i++) {
+      C.db.run("INSERT INTO attachments (id, owner_type, owner_id, file_name, mime, data_base64, created_at) VALUES (?, 'expense', 'x1', 'r.jpg', 'image/jpeg', ?, ?)", [`a${i}`, big, t]);
+    }
+    let after = 0;
+    let pages = 0;
+    let files = 0;
+    for (;;) {
+      const page = changesFor(C.db, after, "P1");
+      if (!page.length) break;
+      pages++;
+      expect(JSON.stringify(page).length).toBeLessThanOrEqual(PUSH_PAGE_BYTES + 2 * big.length);
+      files += page.filter((e) => e.table === "attachments").length;
+      expect(moreAfter(C.db, page.at(-1)!.seq, "P1")).toBe(files < 30);
       after = page.at(-1)!.seq;
     }
     expect(files).toBe(30);
