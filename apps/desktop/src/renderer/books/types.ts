@@ -14,6 +14,12 @@ export interface Entry {
 export type EntrySummary = Omit<Entry, "lines"> & { totalFils: number };
 export interface DraftLine { accountId: string; debitFils: number; creditFils: number; customerId?: string | null; supplierId?: string | null; documentId?: string | null; memo?: string | null; vatBox?: VatTag | null }
 export interface Draft { id: string; kind: "manual" | "opening"; date: string; narration: string; lines: DraftLine[]; updatedAt: string }
+/** A manual journal: a draft (no number, not in the books) or published (posted; edited and deleted like a bill). */
+export interface ManualJournal {
+  id: string; number: string | null; date: string; narration: string; status: "draft" | "published";
+  lines: (DraftLine & { code: string; name: string })[]; totalFils: number; revision: number; reversesJournalId: string | null;
+  reversedBy: { id: string; number: string | null }[]; attachmentCount: number; createdBy: string | null; updatedAt: string;
+}
 
 export const SOURCE_LABELS: Record<string, string> = {
   invoice: "Invoice", credit_note: "Credit note", receipt: "Receipt", goods_receipt: "Parts received", stock: "Stock", cogs: "Parts cost",

@@ -3,9 +3,10 @@ import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
+import { Attachments, PendingFiles, uploadPending } from "../../components/Attachments";
 import { Button, Card, Field, Input, PageHeader, Select, Spinner } from "../../components/ui";
-import { money, toFils, type Account, type Draft, type DraftLine, type Entry } from "../../books/types";
-import { del, get, patch, post } from "../../lib/api";
+import { money, toFils, type Account, type Draft, type DraftLine, type Entry, type ManualJournal } from "../../books/types";
+import { del, get, patch, post, put } from "../../lib/api";
 import type { Customer } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
 import { BackToBooks } from "./ReportPage";
@@ -25,7 +26,8 @@ const toDraft = (l: EditLine): DraftLine => ({
 
 /**
  * A journal (or the opening balances) being written: date, narration and lines. Totals and the difference show as you
- * type; Save keeps a draft; Post checks it and posts it.
+ * type. A manual journal is saved as a draft or published (it takes its MJ number), and a published one can be changed
+ * the same way (the books follow). The opening balances: Save keeps a draft; Post checks it and posts it.
  */
 export function JournalEditor({ opening = false }: { opening?: boolean }) {
   const { id } = useParams();
@@ -40,9 +42,19 @@ export function JournalEditor({ opening = false }: { opening?: boolean }) {
   const [lines, setLines] = useState<EditLine[]>(prefill ? prefill.lines.map(fromDraft) : [blank(), blank()]);
   const [loaded, setLoaded] = useState(!id && !opening);
   const [busy, setBusy] = useState<"save" | "post" | null>(null);
+  // A manual journal (kept with its own status and files); the opening balances stay a draft until posted.
+  const manual = !opening;
+  const [status, setStatus] = useState<"draft" | "published">("draft");
+  const [number, setNumber] = useState<string | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
 
   useEffect(() => {
-    if (id) {
+    if (id && manual) {
+      void get<{ journal: ManualJournal }>(`/api/manual-journals/${id}`).then(({ journal: j }) => {
+        setStatus(j.status); setNumber(j.number); setDate(j.date); setNarration(j.narration);
+        setLines(j.lines.length ? [...j.lines.map(fromDraft), ...(j.lines.length < 2 ? [blank()] : [])] : [blank(), blank()]); setLoaded(true);
+      }, (err: Error) => toast.error(err.message));
+    } else if (id) {
       void get<{ drafts: Draft[] }>("/api/books/drafts").then(({ drafts }) => {
         const d = drafts.find((x) => x.id === id);
         if (!d) return toast.error("Draft not found");
@@ -86,14 +98,40 @@ export function JournalEditor({ opening = false }: { opening?: boolean }) {
   const onDelete = () => run("save", async () => {
     if (draftId && window.confirm("Delete this draft?")) { await del(`/api/books/drafts/${draftId}`); navigate("/books/journals"); }
   });
+  /** A manual journal: saved as a draft (stays here) or published (back to the list, on it). */
+  const saveManual = (to: "draft" | "published") => run(to === "draft" ? "save" : "post", async () => {
+    const body = {
+      status: to, date, narration,
+      lines: lines.filter((l) => l.accountId && (to === "published" || toFils(l.debit) || toFils(l.credit))).map(toDraft),
+    };
+    const { journal } = id ? await put<{ journal: ManualJournal }>(`/api/manual-journals/${id}`, body) : await post<{ journal: ManualJournal }>("/api/manual-journals", body);
+    if (files.length) { await uploadPending("manual_journal", journal.id, files); setFiles([]); }
+    if (to === "draft") {
+      toast.success("Draft saved");
+      if (!id) navigate(`/books/manual/${journal.id}/edit`, { replace: true });
+      return;
+    }
+    toast.success(status === "published" ? `${journal.number} saved` : `${journal.number} published`);
+    navigate(`/books/journals?id=${journal.id}`, { replace: true });
+  });
+  const onDeleteManual = () => run("save", async () => {
+    if (id && window.confirm("Delete this draft?")) { await del(`/api/manual-journals/${id}`); navigate("/books/journals"); }
+  });
 
   if (!loaded || !accounts.data) return <Spinner />;
   const active = accounts.data.accounts.filter((a) => a.active);
   return (
     <>
-      <PageHeader back={<BackToBooks />} title={kind === "opening" ? "Opening balances" : draftId ? "Draft journal" : "New journal"}
-        subtitle={kind === "opening" ? "The day before the books start. Filled from what the app knows; add the rest. Any difference goes to Opening balance equity." : undefined}
-        actions={<>
+      <PageHeader back={<BackToBooks />}
+        title={kind === "opening" ? "Opening balances" : number ? `Journal ${number}` : id ? "Draft journal" : "New journal"}
+        subtitle={kind === "opening" ? "The day before the books start. Filled from what the app knows; add the rest. Any difference goes to Opening balance equity."
+          : status === "published" ? "Published: saving changes it in the books (the old version is reversed and the new one posted)." : undefined}
+        actions={manual ? <>
+          <Button onClick={() => navigate(id ? `/books/journals?id=${id}` : "/books/journals")}>Cancel</Button>
+          {id && status === "draft" && <Button variant="ghost" onClick={() => void onDeleteManual()}>Delete draft</Button>}
+          {status === "draft" && <Button busy={busy === "save"} onClick={() => void saveManual("draft")}>Save draft</Button>}
+          <Button variant="primary" busy={busy === "post"} onClick={() => void saveManual("published")}>{status === "published" ? "Save" : "Publish"}</Button>
+        </> : <>
           {draftId && <Button variant="ghost" onClick={() => void onDelete()}>Delete draft</Button>}
           <Button busy={busy === "save"} onClick={() => void onSave()}>Save draft</Button>
           <Button variant="primary" busy={busy === "post"} onClick={() => void onPost()}>Post</Button>
@@ -149,6 +187,12 @@ export function JournalEditor({ opening = false }: { opening?: boolean }) {
             </tr>
           </tfoot>
         </table>
+        {manual && (
+          <div className="mt-4">
+            <div className="mb-1 text-xs font-medium text-zinc-600">Files</div>
+            {id ? <Attachments ownerType="manual_journal" ownerId={id} canEdit /> : <PendingFiles files={files} onChange={setFiles} />}
+          </div>
+        )}
       </Card>
     </>
   );

@@ -151,7 +151,8 @@ export function App() {
         {screen("/books/journals", <JournalsPage />)}
         {screen("/books/journals/new", <JournalEditor key="new" />)}
         {screen("/books/journals/:id", <JournalView />)}
-        {screen("/books/drafts/:id", <JournalEditor key="draft" />)}
+        {screen("/books/drafts/:id", <JournalEditor key="draft" opening />)}
+        {screen("/books/manual/:id/edit", <JournalEditor key="manual" />)}
         {screen("/books/opening", <JournalEditor key="opening" opening />)}
         {screen("/books/accounts", <AccountsPage />)}
         {screen("/books/health", <HealthPage />)}

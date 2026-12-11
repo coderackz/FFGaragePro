@@ -40,6 +40,7 @@ export const SCREENS = {
   // Writing journals (the editor also picks customers, which the books' View doesn't open).
   "/books/journals/new": "books.post",
   "/books/drafts/:id": "books.post",
+  "/books/manual/:id/edit": "books.post",
   "/books/opening": "books.post",
   "/books/accounts": "books.view",
   "/books/health": "books.view",
@@ -71,7 +72,7 @@ export type ScreenPath = keyof typeof SCREENS;
 
 /** Screens that only change things (editors): they open only when the user may do it now, so not in a read-only garage. */
 const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>([
-  "/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new", "/bills/new", "/bills/:id/edit", "/expenses/new", "/expenses/:id/edit",
+  "/books/journals/new", "/books/drafts/:id", "/books/manual/:id/edit", "/books/opening", "/purchase-orders/new", "/bills/new", "/bills/:id/edit", "/expenses/new", "/expenses/:id/edit",
 ]);
 
 /** Whether the user may open this screen: see it, or for an editor, do what it does now. */
