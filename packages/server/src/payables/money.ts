@@ -242,7 +242,7 @@ export function depositCheques(db: Db, input: unknown, userId: string) {
 export const chequesIssued = (db: Db) =>
   db.all<{ id: string; number: string; supplier: string; amount_fils: number; cheque_no: string | null; cheque_date: string | null; paid_at: string }>(
     `SELECT p.id, p.number, s.name AS supplier, p.amount_fils, p.cheque_no, p.cheque_date, p.paid_at FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id
-     WHERE p.method = 'cheque' AND NOT EXISTS (SELECT 1 FROM cheque_clearances c WHERE c.payment_id = p.id) ORDER BY p.paid_at`,
+     WHERE p.method = 'cheque' AND p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM cheque_clearances c WHERE c.payment_id = p.id) ORDER BY p.paid_at`,
   ).map((p) => ({ paymentId: p.id, number: p.number, supplierName: p.supplier, amountFils: p.amount_fils, chequeNo: p.cheque_no, chequeDate: p.cheque_date, paidAt: p.paid_at }));
 
 export function clearCheques(db: Db, input: unknown, userId: string) {
@@ -250,7 +250,7 @@ export function clearCheques(db: Db, input: unknown, userId: string) {
   checkNotLocked(db, c.date);
   return db.tx(() =>
     c.paymentIds.map((paymentId) => {
-      const p = db.get<{ number: string; method: string; paid_at: string }>("SELECT number, method, paid_at FROM supplier_payments WHERE id = ?", [paymentId]);
+      const p = db.get<{ number: string; method: string; paid_at: string }>("SELECT number, method, paid_at FROM supplier_payments WHERE id = ? AND deleted_at IS NULL", [paymentId]);
       if (!p || p.method !== "cheque") throw badRequest("That isn't a cheque we issued");
       if (db.get("SELECT 1 FROM cheque_clearances WHERE payment_id = ?", [paymentId])) throw conflict(`${p.number} is already cleared`);
       if (c.date < p.paid_at) throw badRequest(`${p.number} was written on ${formatDay(p.paid_at)}: it can't clear before that`);

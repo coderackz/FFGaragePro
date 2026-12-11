@@ -1,8 +1,10 @@
-import { dubaiDate, formatAED, formatNumberOf, payableTargetSchema, prefixOf, supplierPaymentSchema, type PayableTarget } from "@ffgp/shared";
+import { dubaiDate, formatAED, formatNumberOf, payableTargetSchema, prefixOf, supplierPaymentEditSchema, supplierPaymentSchema, type PayableTarget } from "@ffgp/shared";
+import { audit } from "../audit";
 import { z } from "zod";
 import { checkNotLocked } from "../books/journals";
 import { newId, now, type Db } from "../db";
-import { badRequest, notFound } from "../errors";
+import { badRequest, conflict, notFound } from "../errors";
+import { isReconciled } from "./money";
 import { reserveNumber, takeNumber, type NumberSource } from "../numbering";
 import { getSettings } from "../settings";
 import { supplierItems, supplierOpenItems } from "./ledger";
@@ -10,6 +12,7 @@ import { supplierItems, supplierOpenItems } from "./ledger";
 interface PaymentRow {
   id: string; number: string; supplier_id: string; supplier_name: string; amount_fils: number; method: string; paid_from_account_id: string;
   reference: string | null; cheque_no: string | null; cheque_date: string | null; paid_at: string; created_at: string; cleared_at: string | null;
+  updated_at: string | null; revision: number; keep_advance: number;
 }
 
 const SELECT = `SELECT p.*, s.name AS supplier_name, (SELECT date FROM cheque_clearances c WHERE c.payment_id = p.id) AS cleared_at
@@ -24,7 +27,7 @@ export function paymentOut(db: Db, p: PaymentRow) {
   return {
     id: p.id, number: p.number, supplierId: p.supplier_id, supplierName: p.supplier_name, amountFils: p.amount_fils, method: p.method,
     paidFromAccountId: p.paid_from_account_id, reference: p.reference, chequeNo: p.cheque_no, chequeDate: p.cheque_date, paidAt: p.paid_at,
-    clearedAt: p.cleared_at, createdAt: p.created_at,
+    clearedAt: p.cleared_at, createdAt: p.created_at, updatedAt: p.updated_at ?? p.created_at, revision: p.revision,
     allocations: allocations.map((a) => ({ allocationId: a.id, target: a.target as PayableTarget["target"], id: a.target_id, amountFils: a.amount_fils })),
     unallocatedFils: p.amount_fils - allocated,
   };
@@ -32,16 +35,30 @@ export function paymentOut(db: Db, p: PaymentRow) {
 export type PaymentOut = ReturnType<typeof paymentOut>;
 
 export function getPayment(db: Db, id: string): PaymentOut | null {
-  const p = db.get<PaymentRow>(`${SELECT} WHERE p.id = ?`, [id]);
+  const p = db.get<PaymentRow>(`${SELECT} WHERE p.id = ? AND p.deleted_at IS NULL`, [id]);
   return p ? paymentOut(db, p) : null;
 }
-export const listPayments = (db: Db, supplierId?: string) =>
-  db.all<PaymentRow>(`${SELECT} WHERE (:s IS NULL OR p.supplier_id = :s) ORDER BY p.paid_at DESC, p.seq DESC LIMIT 500`, { s: supplierId ?? null })
-    .map((p) => paymentOut(db, p));
+export interface PaymentQuery { supplierId?: string; q?: string; from?: string; to?: string }
+/** Payments not deleted, newest first: one supplier's or everyone's, searched by number, reference, cheque or supplier. */
+export const listPayments = (db: Db, query: PaymentQuery | string = {}) => {
+  const q = typeof query === "string" ? { supplierId: query } : query;
+  const search = q.q?.trim() ? `%${q.q.trim().toLowerCase()}%` : null;
+  return db.all<PaymentRow>(
+    `${SELECT} WHERE p.deleted_at IS NULL AND (:s IS NULL OR p.supplier_id = :s) AND (:from IS NULL OR p.paid_at >= :from) AND (:to IS NULL OR p.paid_at <= :to)
+       AND (:q IS NULL OR lower(p.number) LIKE :q OR lower(COALESCE(p.reference, '')) LIKE :q OR lower(COALESCE(p.cheque_no, '')) LIKE :q OR lower(s.name) LIKE :q)
+     ORDER BY p.paid_at DESC, p.seq DESC LIMIT 500`,
+    { s: q.supplierId || null, from: q.from || null, to: q.to || null, q: search },
+  ).map((p) => paymentOut(db, p));
+};
 
 /** Allocations checked against what each item still owes (this supplier's, not more than owed, not more than `left`). */
-function checkAllocations(db: Db, supplierId: string, allocations: PayableTarget[], left: number): void {
-  const items = new Map(supplierItems(db, supplierId).map((i) => [`${i.target}:${i.id}`, i]));
+function checkAllocations(db: Db, supplierId: string, allocations: PayableTarget[], left: number, own: { target: string; id: string; amountFils: number }[] = []): void {
+  const items = new Map(supplierItems(db, supplierId).map((i) => [`${i.target}:${i.id}`, { ...i }]));
+  // What this payment already puts against an item is owed again when its allocations are replaced.
+  for (const a of own) {
+    const item = items.get(`${a.target}:${a.id}`);
+    if (item) item.owedFils += a.amountFils;
+  }
   const per = new Map<string, number>();
   for (const a of allocations) per.set(`${a.target}:${a.id}`, (per.get(`${a.target}:${a.id}`) ?? 0) + a.amountFils);
   for (const [key, amount] of per) {
@@ -111,6 +128,76 @@ export function allocatePayment(db: Db, id: string, input: unknown, userId: stri
     if (!p) throw notFound("Payment not found");
     checkAllocations(db, p.supplierId, allocations, p.unallocatedFils);
     insertAllocations(db, id, allocations, userId);
+    if (allocations.reduce((s, a) => s + a.amountFils, 0) === p.unallocatedFils) db.run("UPDATE supplier_payments SET keep_advance = 0 WHERE id = ? AND keep_advance = 1", [id]);
+    return getPayment(db, id)!;
+  });
+}
+
+const REFUSE_RECONCILED = "This is matched in bank reconciliation: unmatch it first";
+
+/** A payment that can change: not deleted, not in a locked period, its cheque not cleared, not matched to a bank statement. */
+function forChange(db: Db, id: string): PaymentOut {
+  const p = getPayment(db, id);
+  if (!p) throw notFound("Payment not found");
+  checkNotLocked(db, p.paidAt);
+  if (p.clearedAt) throw conflict("This cheque has cleared: it can't be changed");
+  if (isReconciled(db, "supplier_payment", id)) throw conflict(REFUSE_RECONCILED);
+  return p;
+}
+const snapshot = (p: PaymentOut) => ({ amountFils: p.amountFils, method: p.method, paidFromAccountId: p.paidFromAccountId, reference: p.reference, chequeNo: p.chequeNo, chequeDate: p.chequeDate, paidAt: p.paidAt });
+
+/** Changes a payment (not its supplier or allocations): the amount can't go below what's applied to bills. The books follow. */
+export function updatePayment(db: Db, id: string, input: unknown, userId: string): PaymentOut {
+  const was = forChange(db, id);
+  const p = supplierPaymentEditSchema.parse(input);
+  const from = db.get<{ money_kind: string | null; active: number }>("SELECT money_kind, active FROM accounts WHERE id = ?", [p.paidFromAccountId]);
+  if (!from?.money_kind || !from.active) throw badRequest("Pay from a bank or cash account");
+  if (p.method === "cheque" && from.money_kind !== "bank") throw badRequest("A cheque is paid from a bank account");
+  const paidAt = p.paidAt ?? was.paidAt;
+  checkNotLocked(db, paidAt);
+  const allocated = was.amountFils - was.unallocatedFils;
+  if (p.amountFils < allocated) throw conflict(`${formatAED(allocated)} of this payment is applied to bills: remove those first`);
+  return db.tx(() => {
+    db.run(
+      `UPDATE supplier_payments SET amount_fils = ?, method = ?, paid_from_account_id = ?, reference = ?, cheque_no = ?, cheque_date = ?, paid_at = ?,
+         revision = revision + 1, updated_by = ?, updated_at = ? WHERE id = ?`,
+      [p.amountFils, p.method, p.paidFromAccountId, p.reference, p.chequeNo, p.chequeDate, paidAt, userId, now(), id],
+    );
+    const after = getPayment(db, id)!;
+    audit(db, { action: "item.edit", entity: "supplier_payment", entityId: id, before: snapshot(was), after: snapshot(after), userId });
+    return after;
+  });
+}
+
+/** Deletes a payment: its allocations go (what it paid is owed again), it leaves the lists, and its entry is reversed. */
+export function deletePayment(db: Db, id: string, userId: string): void {
+  const was = forChange(db, id);
+  db.tx(() => {
+    db.run("DELETE FROM supplier_allocations WHERE payment_id = ?", [id]);
+    db.run("UPDATE supplier_payments SET deleted_at = ?, deleted_by = ?, updated_by = ?, updated_at = ? WHERE id = ?", [now(), userId, userId, now(), id]);
+    audit(db, { action: "item.delete", entity: "supplier_payment", entityId: id, before: { number: was.number, ...snapshot(was), allocations: was.allocations }, after: null, userId });
+  });
+}
+
+const replaceInput = z.object({ allocations: z.array(payableTargetSchema).max(200) });
+
+/**
+ * Replaces what a payment is put against. Taking some off leaves it as an advance that stays put (it isn't applied
+ * to the next bill on its own) until it's all put to work again.
+ */
+export function setAllocations(db: Db, id: string, input: unknown, userId: string): PaymentOut {
+  const { allocations } = replaceInput.parse(input);
+  return db.tx(() => {
+    const p = getPayment(db, id);
+    if (!p) throw notFound("Payment not found");
+    checkAllocations(db, p.supplierId, allocations, p.amountFils, p.allocations);
+    const before = p.amountFils - p.unallocatedFils;
+    const total = allocations.reduce((s, a) => s + a.amountFils, 0);
+    db.run("DELETE FROM supplier_allocations WHERE payment_id = ?", [id]);
+    insertAllocations(db, id, allocations, userId);
+    const keep = total < before ? 1 : total === p.amountFils ? 0 : null;
+    db.run("UPDATE supplier_payments SET keep_advance = COALESCE(?, keep_advance), updated_by = ?, updated_at = ? WHERE id = ?", [keep, userId, now(), id]);
+    audit(db, { action: "item.edit", entity: "supplier_payment", entityId: id, before: { allocations: p.allocations }, after: { allocations }, userId });
     return getPayment(db, id)!;
   });
 }
@@ -122,7 +209,8 @@ export function allocatePayment(db: Db, id: string, input: unknown, userId: stri
 export function applyAdvances(db: Db, supplierId: string, userId: string | null): number {
   return db.tx(() => {
     let applied = 0;
-    for (const p of listPayments(db, supplierId).filter((x) => x.unallocatedFils > 0).sort((a, b) => a.paidAt.localeCompare(b.paidAt))) {
+    const kept = new Set(db.all<{ id: string }>("SELECT id FROM supplier_payments WHERE supplier_id = ? AND keep_advance = 1", [supplierId]).map((r) => r.id));
+    for (const p of listPayments(db, { supplierId }).filter((x) => x.unallocatedFils > 0 && !kept.has(x.id)).sort((a, b) => a.paidAt.localeCompare(b.paidAt))) {
       const allocations = oldestFirst(db, supplierId, p.unallocatedFils);
       if (!allocations.length) break;
       insertAllocations(db, p.id, allocations, userId);

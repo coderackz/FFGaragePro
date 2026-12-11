@@ -56,7 +56,7 @@ export function openingProposal(db: Db): { date: string; lines: ProposalLine[] }
   )!.v ?? 0;
   if (inHand) lines.push(line(A.cheques_in_hand.id, inHand, "Customers' cheques not yet paid in"));
   const issued = db.get<{ v: number | null }>(
-    `SELECT SUM(p.amount_fils) AS v FROM supplier_payments p WHERE p.method = 'cheque' AND p.paid_at < ?
+    `SELECT SUM(p.amount_fils) AS v FROM supplier_payments p WHERE p.method = 'cheque' AND p.deleted_at IS NULL AND p.paid_at < ?
        AND NOT EXISTS (SELECT 1 FROM cheque_clearances c WHERE c.payment_id = p.id AND c.date < ?)`,
     [startDate, startDate],
   )!.v ?? 0;

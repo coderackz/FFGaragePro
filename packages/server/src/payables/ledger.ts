@@ -20,7 +20,7 @@ export function supplierItems(db: Db, supplierId: string, asOf: string = today()
   if (!s) return [];
   const allocated = (target: string, id: string) =>
     db.get<{ a: number | null }>(
-      `SELECT SUM(a.amount_fils) AS a FROM supplier_allocations a JOIN supplier_payments p ON p.id = a.payment_id WHERE a.target = ? AND a.target_id = ? AND p.paid_at <= ?`,
+      `SELECT SUM(a.amount_fils) AS a FROM supplier_allocations a JOIN supplier_payments p ON p.id = a.payment_id WHERE a.target = ? AND a.target_id = ? AND p.paid_at <= ? AND p.deleted_at IS NULL`,
       [target, id, asOf],
     )!.a ?? 0;
   const items: OpenItem[] = [];
@@ -72,7 +72,7 @@ export function supplierBalance(db: Db, supplierId: string, asOf: string = today
   // A positive opening balance is one of the items; a negative one (they owed us) counts here.
   const opening = s.opening_balance_fils < 0 && (!s.opening_balance_date || s.opening_balance_date <= asOf) ? s.opening_balance_fils : 0;
   const items = supplierItems(db, supplierId, asOf);
-  const paid = db.get<{ p: number | null }>("SELECT SUM(amount_fils) AS p FROM supplier_payments WHERE supplier_id = ? AND paid_at <= ?", [supplierId, asOf])!.p ?? 0;
+  const paid = db.get<{ p: number | null }>("SELECT SUM(amount_fils) AS p FROM supplier_payments WHERE supplier_id = ? AND paid_at <= ? AND deleted_at IS NULL", [supplierId, asOf])!.p ?? 0;
   const balanceFils = opening + items.reduce((t, i) => t + i.grossFils, 0) - paid - debitNotes(db, supplierId, asOf);
   const overdueFils = items.filter((i) => i.owedFils > 0 && i.dueDate < asOf).reduce((t, i) => t + i.owedFils, 0);
   return { balanceFils, overdueFils, advanceFils: Math.max(0, -balanceFils) };
@@ -93,7 +93,7 @@ export function supplierStatement(db: Db, supplierId: string, from: string, to: 
     rows.push({ date: i.date, kind: i.target, number: i.number, description: `${i.target === "bill" ? "Bill" : "Parts received"}, due ${i.dueDate}`, debitFils: 0, creditFils: i.grossFils });
   }
   for (const p of db.all<{ paid_at: string; number: string; amount_fils: number; method: string; reference: string | null }>(
-    "SELECT paid_at, number, amount_fils, method, reference FROM supplier_payments WHERE supplier_id = ? AND paid_at BETWEEN ? AND ?",
+    "SELECT paid_at, number, amount_fils, method, reference FROM supplier_payments WHERE supplier_id = ? AND paid_at BETWEEN ? AND ? AND deleted_at IS NULL",
     [supplierId, from, to],
   )) {
     rows.push({ date: p.paid_at, kind: "payment", number: p.number, description: `Payment (${p.method.replace("_", " ")}${p.reference ? `, ${p.reference}` : ""})`, debitFils: p.amount_fils, creditFils: 0 });

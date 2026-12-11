@@ -7,7 +7,7 @@ import { bulkBills, cloneBill, createBill, deleteBill, getBill, listBills, saveB
 import { postPending } from "../books/pending";
 import { expenseFromLine, importStatement, matchLine, reconcileView, setMapping, unmatchLine } from "../payables/reconcile";
 import { payablesAging, supplierBalance, supplierOpenItems, supplierStatement } from "../payables/ledger";
-import { allocatePayment, createPayment, listPayments } from "../payables/payments";
+import { allocatePayment, createPayment, deletePayment, getPayment, listPayments, setAllocations, updatePayment, type PaymentQuery } from "../payables/payments";
 import {
   bulkExpenses, chequesInHand, chequesIssued, clearCheques, cloneExpense, createExpense, createTransfer, deleteExpense, depositCheques, expensePhoto, getExpense,
   listExpenses, moneyAccounts, updateExpense,
@@ -172,9 +172,32 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
 
   // ── Paying suppliers ──
-  app.get<{ Querystring: { supplierId?: string } }>("/api/supplier-payments", async (req) => {
+  app.get<{ Querystring: PaymentQuery }>("/api/supplier-payments", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
-    return { payments: listPayments(db, req.query.supplierId) };
+    return { payments: listPayments(db, req.query) };
+  });
+  app.get<{ Params: { id: string } }>("/api/supplier-payments/:id", async (req) => {
+    requireAction(sessionUser(db, req), "payables.view");
+    const payment = getPayment(db, req.params.id);
+    if (!payment) throw notFound("Payment not found");
+    return { payment };
+  });
+  app.put<{ Params: { id: string } }>("/api/supplier-payments/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    return { payment: updatePayment(db, req.params.id, req.body, user.id) };
+  });
+  app.put<{ Params: { id: string } }>("/api/supplier-payments/:id/allocations", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    return { payment: setAllocations(db, req.params.id, req.body, user.id) };
+  });
+  app.delete<{ Params: { id: string } }>("/api/supplier-payments/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    requireAction(user, "books.delete");
+    deletePayment(db, req.params.id, user.id);
+    return { ok: true };
   });
   app.post("/api/supplier-payments", async (req) => {
     const user = sessionUser(db, req);

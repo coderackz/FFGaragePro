@@ -35,6 +35,10 @@
     "accountant": true,
     "advisor": true
   },
+  "DELETE /api/supplier-payments/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/vehicles/:id": {
     "accountant": false,
     "advisor": false
@@ -348,6 +352,10 @@
     "advisor": false
   },
   "GET /api/supplier-payments": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/supplier-payments/:id": {
     "accountant": false,
     "advisor": true
   },
@@ -929,6 +937,14 @@
   },
   "PUT /api/settings/messages/password": {
     "accountant": true,
+    "advisor": true
+  },
+  "PUT /api/supplier-payments/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/supplier-payments/:id/allocations": {
+    "accountant": false,
     "advisor": true
   },
   "PUT /api/vehicles/:id/files/:kind": {
