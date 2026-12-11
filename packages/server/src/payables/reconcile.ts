@@ -149,14 +149,15 @@ export function reconcileView(db: Db, accountId: string, to = dubaiDate(new Date
   return { to, start, mapping: getMapping(db, accountId), lines, suggestions, unmatchedBookLines, earlierBookLines, bookBalanceFils, statementBalanceFils, reconciled };
 }
 
-/** Statement lines entered as expenses: matched once their entry is in the books (on a linked PC, after sync). */
+/** Statement lines entered as expenses: matched to the expense's live entry once it's in the books (on a linked PC, after sync; after an edit, the new one). */
 function autoMatchExpenses(db: Db, accountId: string): void {
   for (const b of db.all<{ id: string; expense_id: string; amount_fils: number }>(
     "SELECT id, expense_id, amount_fils FROM bank_lines WHERE account_id = ? AND expense_id IS NOT NULL AND matched_line_id IS NULL", [accountId])) {
     const line = db.get<{ id: string }>(
       `SELECT l.id FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-       WHERE e.post_key = ? AND l.account_id = ? AND l.debit_fils - l.credit_fils = ? AND NOT EXISTS (SELECT 1 FROM bank_lines x WHERE x.matched_line_id = l.id)`,
-      [`expense:${b.expense_id}`, accountId, b.amount_fils],
+       WHERE e.source_type = 'expense' AND e.source_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id)
+         AND l.account_id = ? AND l.debit_fils - l.credit_fils = ? AND NOT EXISTS (SELECT 1 FROM bank_lines x WHERE x.matched_line_id = l.id)`,
+      [b.expense_id, accountId, b.amount_fils],
     );
     if (line) db.run("UPDATE bank_lines SET matched_line_id = ?, matched_at = ?, updated_at = ? WHERE id = ?", [line.id, now(), now(), b.id]);
   }

@@ -9,7 +9,8 @@ import { expenseFromLine, importStatement, matchLine, reconcileView, setMapping,
 import { payablesAging, supplierBalance, supplierOpenItems, supplierStatement } from "../payables/ledger";
 import { allocatePayment, createPayment, listPayments } from "../payables/payments";
 import {
-  chequesInHand, chequesIssued, clearCheques, createExpense, createTransfer, depositCheques, expensePhoto, listExpenses, moneyAccounts,
+  bulkExpenses, chequesInHand, chequesIssued, clearCheques, cloneExpense, createExpense, createTransfer, deleteExpense, depositCheques, expensePhoto, getExpense,
+  listExpenses, moneyAccounts, updateExpense,
 } from "../payables/money";
 import { reserveNumber, type NumberSource } from "../numbering";
 import { bookDay, coresOwed, createSupplierReturn, listReturns, returnOut, writeOffCores } from "../payables/returns";
@@ -187,7 +188,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
 
   // ── Expenses, transfers, cheques, money accounts ──
-  app.get<{ Querystring: { from?: string; to?: string } }>("/api/expenses", async (req) => {
+  app.get<{ Querystring: { from?: string; to?: string; q?: string } }>("/api/expenses", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
     return { expenses: listExpenses(db, req.query) };
   });
@@ -199,6 +200,35 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     const user = sessionUser(db, req);
     requireAction(user, "payables.manage");
     return { expense: await createExpense(db, req.body, user.id, o.numbers) };
+  });
+  app.get<{ Params: { id: string } }>("/api/expenses/:id", async (req) => {
+    requireAction(sessionUser(db, req), "payables.view");
+    const expense = getExpense(db, req.params.id);
+    if (!expense) throw notFound("Expense not found");
+    return { expense };
+  });
+  app.put<{ Params: { id: string } }>("/api/expenses/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    return { expense: updateExpense(db, req.params.id, req.body, user.id) };
+  });
+  app.post<{ Params: { id: string } }>("/api/expenses/:id/clone", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    return { expense: await cloneExpense(db, req.params.id, user.id, o.numbers) };
+  });
+  app.delete<{ Params: { id: string } }>("/api/expenses/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    requireAction(user, "books.delete");
+    deleteExpense(db, req.params.id, user.id);
+    return { ok: true };
+  });
+  app.post("/api/expenses/bulk", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    requireAction(user, "books.delete");
+    return bulkExpenses(db, req.body, user.id);
   });
   app.post("/api/transfers", async (req) => {
     const user = sessionUser(db, req);

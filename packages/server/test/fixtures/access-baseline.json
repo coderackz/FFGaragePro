@@ -23,6 +23,10 @@
     "accountant": false,
     "advisor": false
   },
+  "DELETE /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/network/devices/:id": {
     "accountant": true,
     "advisor": true
@@ -156,6 +160,10 @@
     "advisor": true
   },
   "GET /api/expenses": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/expenses/:id": {
     "accountant": false,
     "advisor": true
   },
@@ -671,6 +679,14 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/expenses/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/expenses/bulk": {
+    "accountant": false,
+    "advisor": true
+  },
   "POST /api/inventory/levels": {
     "accountant": true,
     "advisor": true
@@ -890,6 +906,10 @@
   "PUT /api/documents/:id/lines": {
     "accountant": false,
     "advisor": false
+  },
+  "PUT /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
   },
   "PUT /api/money-accounts/:id/mapping": {
     "accountant": false,
