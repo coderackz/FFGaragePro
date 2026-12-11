@@ -6,7 +6,8 @@ export type AuditAction =
   | "payroll.approve" | "payroll.paid" | "settlement.approve" | "settlement.paid" | "promo.override" | "discount.confirm"
   | "job.start" | "job.ready_for_qc" | "job.qc_passed" | "job.qc_failed" | "job.reopen" | "estimate.link" | "estimate.signed"
   | "document.dated" | "document.cancel"
-  | "customer.archive" | "customer.restore" | "customer.delete" | "vehicle.archive" | "vehicle.restore" | "vehicle.delete" | "vehicle.transfer";
+  | "customer.archive" | "customer.restore" | "customer.delete" | "vehicle.archive" | "vehicle.restore" | "vehicle.delete" | "vehicle.transfer"
+  | "item.create" | "item.edit" | "item.void" | "item.delete";
 
 export interface AuditEntry {
   action: AuditAction;

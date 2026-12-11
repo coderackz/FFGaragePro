@@ -1,4 +1,8 @@
 {
+  "DELETE /api/bills/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/books/drafts/:id": {
     "accountant": false,
     "advisor": true
@@ -519,6 +523,18 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/bills/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/:id/void": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/bulk": {
+    "accountant": false,
+    "advisor": true
+  },
   "POST /api/books/accounts": {
     "accountant": false,
     "advisor": true
@@ -860,6 +876,10 @@
     "advisor": true
   },
   "POST /api/warranty-claims/:id/resolve": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/bills/:id": {
     "accountant": false,
     "advisor": true
   },

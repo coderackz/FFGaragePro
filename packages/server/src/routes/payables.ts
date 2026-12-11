@@ -3,7 +3,7 @@ import { can, coreWriteoffSchema, dubaiDate, supplierReturnSchema, warrantyClaim
 import { requireAction, requireAnyAction, sessionUser } from "../auth";
 import type { Db } from "../db";
 import { badRequest, notFound } from "../errors";
-import { cancelBill, createBill, getBill, listBills } from "../payables/bills";
+import { bulkBills, cloneBill, createBill, deleteBill, getBill, listBills, saveBill, voidBill, type BillQuery } from "../payables/bills";
 import { postPending } from "../books/pending";
 import { expenseFromLine, importStatement, matchLine, reconcileView, setMapping, unmatchLine } from "../payables/reconcile";
 import { payablesAging, supplierBalance, supplierOpenItems, supplierStatement } from "../payables/ledger";
@@ -58,7 +58,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
 
   // ── Bills ──
-  app.get<{ Querystring: { supplierId?: string; status?: string } }>("/api/bills", async (req) => {
+  app.get<{ Querystring: BillQuery }>("/api/bills", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
     return { bills: listBills(db, req.query) };
   });
@@ -73,10 +73,37 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
     requireAction(user, "payables.manage");
     return { bill: createBill(db, req.body, user.id) };
   });
-  app.post<{ Params: { id: string }; Body: { reason?: string } }>("/api/bills/:id/cancel", async (req) => {
+  app.put<{ Params: { id: string } }>("/api/bills/:id", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, "payables.manage");
-    return { bill: cancelBill(db, req.params.id, req.body?.reason ?? "", user.id) };
+    return { bill: saveBill(db, req.body, user.id, req.params.id) };
+  });
+  app.post<{ Params: { id: string } }>("/api/bills/:id/clone", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    return { bill: cloneBill(db, req.params.id, user.id) };
+  });
+  // Void and delete also need "Delete & void in Books". Cancel is the old name of void.
+  for (const path of ["/api/bills/:id/void", "/api/bills/:id/cancel"]) {
+    app.post<{ Params: { id: string }; Body: { reason?: string } }>(path, async (req) => {
+      const user = sessionUser(db, req);
+      requireAction(user, "payables.manage");
+      requireAction(user, "books.delete");
+      return { bill: voidBill(db, req.params.id, req.body?.reason ?? "", user.id) };
+    });
+  }
+  app.delete<{ Params: { id: string } }>("/api/bills/:id", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    requireAction(user, "books.delete");
+    deleteBill(db, req.params.id, user.id);
+    return { ok: true };
+  });
+  app.post("/api/bills/bulk", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "payables.manage");
+    requireAction(user, "books.delete");
+    return bulkBills(db, req.body, user.id);
   });
 
   // ── Returns & claims (Purchases & suppliers) ──

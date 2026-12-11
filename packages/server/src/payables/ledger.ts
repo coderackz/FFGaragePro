@@ -37,7 +37,7 @@ export function supplierItems(db: Db, supplierId: string, asOf: string = today()
     items.push({ target: "goods_receipt", id: g.id, number: g.invoice_no ?? "Parts received", date: g.day, dueDate: addDays(g.day, s.terms_days), grossFils: g.gross_fils, owedFils: g.gross_fils - allocated("goods_receipt", g.id) });
   }
   for (const b of db.all<{ id: string; supplier_invoice_no: string; bill_date: string; due_date: string | null; gross_fils: number }>(
-    "SELECT id, supplier_invoice_no, bill_date, due_date, gross_fils FROM supplier_bills WHERE supplier_id = ? AND status = 'posted' AND bill_date <= ?",
+    "SELECT id, supplier_invoice_no, bill_date, due_date, gross_fils FROM supplier_bills WHERE supplier_id = ? AND status = 'posted' AND deleted_at IS NULL AND bill_date <= ?",
     [supplierId, asOf],
   )) {
     items.push({ target: "bill", id: b.id, number: b.supplier_invoice_no, date: b.bill_date, dueDate: b.due_date ?? addDays(b.bill_date, s.terms_days), grossFils: b.gross_fils, owedFils: b.gross_fils - allocated("bill", b.id) });
