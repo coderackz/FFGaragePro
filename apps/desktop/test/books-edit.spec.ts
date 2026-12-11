@@ -90,6 +90,13 @@ test("bills, expenses, payments made and journals are changed like Zoho", async 
   await page.getByRole("button", { name: "Save expense" }).click();
   await expect(page.getByTestId("detail-title")).toHaveText(/^EX-\d+/);
   await expect(listRow(page, /Diesel for the recovery truck/)).toContainText("126.00");
+  // Clone opens a copy to check, not saved until Save: leaving it adds nothing.
+  await more(page, "Clone");
+  await expect(page.getByRole("heading", { name: "New expense" })).toBeVisible();
+  await expect(page.getByLabel("Description, line 2")).toHaveValue("Printer paper");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(listRow(page, /Diesel for the recovery truck/)).toHaveCount(1);
+  await listRow(page, /Diesel for the recovery truck/).click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Net, line 2").fill("40");
   await page.getByRole("button", { name: "Save expense" }).click();

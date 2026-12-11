@@ -34,19 +34,12 @@ export function ExpensesPage() {
       void reload();
     },
   }] : [];
-  const clone = async (x: Expense) => {
-    try {
-      const { expense } = await post<{ expense: Expense }>(`/api/expenses/${x.id}/clone`);
-      toast.success(`Copied as ${expense.number}`);
-      navigate(`/expenses/${expense.id}/edit`);
-    } catch (err) {
-      toast.error((err as Error).message);
-    }
-  };
+  // A copy to check and save, like Zoho: nothing is entered (or numbered) until Save.
+  const clone = (x: Expense) => navigate(`/expenses/new?from=${x.id}`);
 
   const detail = (x: Expense) => {
     const menu: MenuItem[] = [];
-    if (manage) menu.push({ label: "Clone", onClick: () => void clone(x) });
+    if (manage) menu.push({ label: "Clone", onClick: () => clone(x) });
     if (canDelete) menu.push({ label: "Delete", danger: true, onClick: () => setDeleting(x) });
     return (
       <DetailPane title={<span className="font-mono">{x.number}</span>} owner={{ type: "expense", id: x.id }} canAttach={manage} onClose={() => select(null)} menu={menu}

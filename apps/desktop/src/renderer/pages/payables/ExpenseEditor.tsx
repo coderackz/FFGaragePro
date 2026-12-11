@@ -1,7 +1,7 @@
 import { dubaiDate, filsToInput, lineVat, type BillVat } from "@ffgp/shared";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Attachments, PendingFiles, uploadPending } from "../../components/Attachments";
 import { Button, Card, Field, Input, PageHeader, Select, Spinner } from "../../components/ui";
@@ -19,7 +19,9 @@ const blank = (): Line => ({ accountId: "", description: "", net: "", vat: "stan
 export function ExpenseEditorPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const existing = useApi<{ expense: Expense }>(id ? `/api/expenses/${id}` : null);
+  // Editing one, or a new one copied from another ("Clone": filled in, dated today, saved only on Save).
+  const copyOf = useSearchParams()[0].get("from");
+  const existing = useApi<{ expense: Expense }>(id ? `/api/expenses/${id}` : copyOf ? `/api/expenses/${copyOf}` : null);
   const accounts = useApi<{ accounts: Account[] }>("/api/books/accounts");
   const money = useApi<{ accounts: MoneyAccount[] }>("/api/money-accounts");
   const [v, setV] = useState({ date: dubaiDate(new Date().toISOString()), paidFrom: "", payee: "", reference: "" });
@@ -27,14 +29,17 @@ export function ExpenseEditorPage() {
   const [lines, setLines] = useState<Line[]>([blank()]);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
-  const expense = existing.data?.expense;
+  const source = existing.data?.expense;
+  /** The expense being changed (none for a new one, copied or not). */
+  const expense = id ? source : undefined;
 
   useEffect(() => {
+    const expense = source;
     if (!expense) return;
-    setV({ date: expense.date, paidFrom: expense.paidFromAccountId, payee: expense.payee ?? "", reference: expense.reference ?? "" });
+    setV({ date: id ? expense.date : dubaiDate(new Date().toISOString()), paidFrom: expense.paidFromAccountId, payee: expense.payee ?? "", reference: id ? expense.reference ?? "" : "" });
     setLines(expense.lines.map((l) => ({ accountId: l.accountId, description: l.description, net: filsToInput(l.netFils), vat: l.vat })));
     setItemise(expense.lines.length > 1);
-  }, [expense]);
+  }, [source, id]);
 
   const setLine = (i: number, p: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const used = itemise ? lines : lines.slice(0, 1);
