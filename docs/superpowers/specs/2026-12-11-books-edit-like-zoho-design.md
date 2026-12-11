@@ -41,7 +41,7 @@ and the books stay trustworthy for the owner and an auditor.
 **Manual journals**
 - **Draft** or **Published**. A published journal can be **edited** and **deleted**. **Clone**, **attachments**.
 - A manual journal keeps **one number for life** (JV-…), whatever edits it goes through.
-- The existing **Reverse** action stays (useful for accruals).
+- The existing **Reverse** action stays (useful for accruals); it now makes a new journal (decision 2).
 - The opening balances journal keeps its own rules (posted once, dated the day before the start); editing it is out
   of scope.
 
@@ -60,12 +60,12 @@ Bills  [All ▾]  [Search…]                    [+ New]
   edit.
 
 ## How the books follow (the core of approach A)
-- Every editable item carries a **revision** number. Each save of a published item bumps it.
+- Every editable item carries a **revision** number for people to see ("edited 3 times"); posting goes by content (decision 8).
 - Posting stays where it is today: the **catch-up step at the one posting place** (cloud when linked, else the main
   computer or single PC). It compares each item's current revision with the revision it last posted:
   - **changed** → post a **reversal** of the last posted entry, dated that entry's date, and a **new entry** for the
-    item as it now stands, dated the item's date. Post keys carry the revision (`supplier_bill:<id>:r3`); today's keys
-    count as revision 0.
+    item as it now stands, dated the item's date. Post keys carry a posting counter (`supplier_bill:<id>:r3`); today's keys
+    count as 0.
   - **deleted or voided** → post a reversal of the last posted entry, dated that entry's date.
   - Several edits between catch-ups post once, from the final state.
 - Posted entries are still never changed or removed: an edit is always "reverse + new".
@@ -92,6 +92,40 @@ Bills  [All ▾]  [Search…]                    [+ New]
   **Books & VAT** (`books`) for manual journals. Edit access = create and edit.
 - New special right **"Delete & void in Books"** (`books.delete`, needs `payables` or `books`), given to the Owner and
   the starter Admin / Accountant roles. Without it, Delete and Void are hidden.
+
+## Decisions after the builder check (my calls, for checking)
+1. **Manual journals become their own item.** A published journal is a synced row with lines, status
+   (draft / published / deleted), revision and a lifelong JV number, like a bill. The checks run **when you save**
+   (balanced, accounts allowed, VAT tags, not locked), so the accountant sees a problem at once. The posting place
+   then posts it through the catch-up step like bills. That means a **linked PC can now create, edit and delete
+   journals offline**: today it can't publish one at all.
+2. **Reverse makes a new journal.** Reverse creates a new published journal: the mirror of this one, dated as you
+   choose, linked both ways ("Reversed by JV-…" / "Reverses JV-…"). It's an ordinary journal: it shows in the lists,
+   not as edit history, and either side can be edited or deleted like any other. There are no special guards, so a
+   double reversal is just two visible journals the accountant can see and delete.
+3. **Void works like Zoho's.** Void and delete both cancel the bill's entry **as of the bill's own date** (hidden as edit
+   history), so the bill drops out of that month's figures. A voided bill stays in the bill list marked Void. Bills
+   already cancelled before this release keep their existing entries and show as Void.
+4. **Offline clashes between items** (settled at the cloud):
+   - An allocation that would take a bill or a payment past what it has left is cut to what fits. The rest stays on the
+     payment as an advance, and the person who made it gets a sync issue.
+   - A bill voided or deleted on one PC while another PC paid it comes back as Open. The payment stands, and the
+     person who voided or deleted it gets a sync issue. (This matches how a deleted customer who got new work comes
+     back.)
+   - So a bill never shows paid without a payment, and a payment is never allocated beyond its amount.
+5. **Lock moved before an edit arrives.** The usual late rule applies: the reversal and the new entry post on the first
+   open day, the narration says so, and books health lists it. Such a pair is **not** hidden, because its halves sit
+   in different periods. Only pairs on the same date are hidden as edit history, so hiding never changes a total.
+6. **Advances auto-apply only until someone touches them.** A payment's unused amount still applies itself to the
+   supplier's next bill, as today. Once someone removes or edits a payment's allocations by hand, that payment is
+   left alone ("kept as advance") until it is allocated by hand. A bill's paid status always follows its allocations.
+7. **Drafts count nowhere.** A draft bill can't be paid, and isn't in supplier ledgers, ageing, "owed", overdue, books
+   health or the duplicate supplier-invoice check.
+8. **Detecting changes doesn't trust a counter.** The posting place records what it last posted for each item (a
+   fingerprint of the item's content) and reposts whenever the content differs. A revision count shown to people
+   ("edited 3 times") can't cause a missed or doubled posting after a merge.
+9. **Roles.** Migration 37 gives "Delete & void in Books" to each garage's existing Admin / Accountant and Admin roles.
+   The Owner always has it. Edit access means editing anyone's items, as in Zoho.
 
 ## Constraints
 - Money in integer fils; every entry balances; the "books agree with the workshop" checks (books health) keep passing.
