@@ -54,7 +54,7 @@ describe("migration 36: cancel and archive", () => {
     expect(db.get("SELECT id, number, source_type, post_key FROM journal_entries")).toEqual({ id: "e1", number: "JV-00001", source_type: "manual", post_key: "k1" });
     expect(db.get("SELECT id, entry_id, debit_fils, document_id FROM journal_lines")).toEqual({ id: "jl1", entry_id: "e1", debit_fils: 100, document_id: "d1" });
     db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e2', '', 2, 'JV-00002', '2026-12-01', 'x', 'job_cancel', ?)", [T]);
-    expect(db.all("SELECT name FROM pragma_index_list('journal_entries') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: "journal_entries_date" }, { name: "journal_entries_source" }]);
+    expect(db.all("SELECT name FROM pragma_index_list('journal_entries') WHERE origin = 'c' ORDER BY name")).toEqual([{ name: "journal_entries_date" }, { name: "journal_entries_reverses" }, { name: "journal_entries_source" }]); // journal_entries_reverses comes with migration 37
     expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 37 });
     expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(36);
     db.close();
