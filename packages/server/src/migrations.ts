@@ -2082,6 +2082,24 @@ INSERT INTO attachments (id, owner_type, owner_id, file_name, mime, data_base64,
   SELECT 'photo-' || id, 'expense', id, CASE WHEN photo LIKE 'data:image/png%' THEN 'receipt.png' ELSE 'receipt.jpg' END,
     CASE WHEN photo LIKE 'data:image/png%' THEN 'image/png' ELSE 'image/jpeg' END, substr(photo, instr(photo, ',') + 1), created_by, created_at
   FROM expenses WHERE photo IS NOT NULL;
+-- The cloud's referee for Books items: allocations cut back, a void undone, an edit to a deleted item.
+CREATE TABLE sync_issues_new (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing','cancel_dropped','delete_archived',
+    'allocation_trimmed','void_undone','edit_on_deleted')),
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail TEXT,
+  dismissed_at TEXT,
+  for_device TEXT
+);
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+DROP TABLE sync_issues;
+ALTER TABLE sync_issues_new RENAME TO sync_issues;
+CREATE INDEX sync_issues_device ON sync_issues(for_device);
 `,
     run(db) {
       // Changes a linked PC logged before this (not yet pushed, or kept to know what's unpushed) are told the new

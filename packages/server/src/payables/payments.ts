@@ -7,6 +7,7 @@ import { badRequest, conflict, notFound } from "../errors";
 import { isReconciled } from "./money";
 import { reserveNumber, takeNumber, type NumberSource } from "../numbering";
 import { getSettings } from "../settings";
+import { parseLines, type StoredLine } from "./bills";
 import { supplierItems, supplierOpenItems } from "./ledger";
 
 interface PaymentRow {
@@ -220,3 +221,61 @@ export function applyAdvances(db: Db, supplierId: string, userId: string | null)
   });
 }
 
+
+export interface SupplierSettlement {
+  /** Allocations cut back because a bill or a payment had more put against it than it has (two places, offline). */
+  trimmed: { allocationId: string; paymentId: string; target: string; id: string; fils: number }[];
+  /** Bills voided or deleted in one place while paid in another: open again. */
+  revived: string[];
+}
+
+/**
+ * The cloud's referee for one supplier after changes from two places: bill totals follow their lines; a bill voided
+ * or deleted that a payment was put against elsewhere is open again; allocations over what a bill or a payment has
+ * are cut back, newest first (what's cut stays on the payment as an advance). Changes are the caller's own.
+ */
+export function settleSupplier(db: Db, supplierId: string): SupplierSettlement {
+  const t = now();
+  for (const b of db.all<{ id: string; lines_json: string; net_fils: number; vat_fils: number; gross_fils: number }>(
+    "SELECT id, lines_json, net_fils, vat_fils, gross_fils FROM supplier_bills WHERE supplier_id = ?", [supplierId])) {
+    const lines = parseLines<StoredLine>(b.lines_json);
+    if (!lines.length) continue;
+    const net = lines.reduce((s, l) => s + l.netFils, 0);
+    const vat = lines.reduce((s, l) => s + l.vatFils, 0);
+    if (net !== b.net_fils || vat !== b.vat_fils || net + vat !== b.gross_fils) {
+      db.run("UPDATE supplier_bills SET net_fils = ?, vat_fils = ?, gross_fils = ?, updated_at = ? WHERE id = ?", [net, vat, net + vat, t, b.id]);
+    }
+  }
+  // A deleted payment's allocations go with it (one may have been added elsewhere before the delete was known).
+  db.run(
+    "DELETE FROM supplier_allocations WHERE payment_id IN (SELECT id FROM supplier_payments WHERE supplier_id = ? AND deleted_at IS NOT NULL)", [supplierId]);
+  const revived = db.all<{ id: string }>(
+    `SELECT b.id FROM supplier_bills b WHERE b.supplier_id = ? AND (b.status = 'cancelled' OR b.deleted_at IS NOT NULL)
+       AND EXISTS (SELECT 1 FROM supplier_allocations a WHERE a.target = 'bill' AND a.target_id = b.id)`, [supplierId]).map((r) => r.id);
+  for (const id of revived) {
+    db.run(
+      "UPDATE supplier_bills SET status = 'posted', cancel_reason = NULL, cancelled_at = NULL, deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?", [t, id]);
+  }
+  const trimmed: SupplierSettlement["trimmed"] = [];
+  const cut = (where: string, args: string[], limit: number) => {
+    const rows = db.all<{ id: string; payment_id: string; target: string; target_id: string; amount_fils: number }>(
+      `SELECT a.id, a.payment_id, a.target, a.target_id, a.amount_fils FROM supplier_allocations a WHERE ${where} ORDER BY a.created_at DESC, a.rowid DESC`, args);
+    let excess = rows.reduce((s, r) => s + r.amount_fils, 0) - limit;
+    for (const r of rows) {
+      if (excess <= 0) break;
+      const take = Math.min(excess, r.amount_fils);
+      if (take === r.amount_fils) db.run("DELETE FROM supplier_allocations WHERE id = ?", [r.id]);
+      else db.run("UPDATE supplier_allocations SET amount_fils = ? WHERE id = ?", [r.amount_fils - take, r.id]);
+      trimmed.push({ allocationId: r.id, paymentId: r.payment_id, target: r.target, id: r.target_id, fils: take });
+      excess -= take;
+    }
+  };
+  for (const b of db.all<{ id: string; gross_fils: number }>(
+    "SELECT id, gross_fils FROM supplier_bills WHERE supplier_id = ? AND status = 'posted' AND deleted_at IS NULL", [supplierId])) {
+    cut("a.target = 'bill' AND a.target_id = ?", [b.id], b.gross_fils);
+  }
+  for (const p of db.all<{ id: string; amount_fils: number }>("SELECT id, amount_fils FROM supplier_payments WHERE supplier_id = ? AND deleted_at IS NULL", [supplierId])) {
+    cut("a.payment_id = ?", [p.id], p.amount_fils);
+  }
+  return { trimmed, revived };
+}

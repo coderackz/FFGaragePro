@@ -179,6 +179,23 @@ export async function cloneExpense(db: Db, id: string, userId: string, numbers?:
   }, userId, numbers);
 }
 
+/** An expense's totals (and its first line, which older screens show) made to follow its lines: after changes from two places. */
+export function retotalExpense(db: Db, id: string): boolean {
+  const e = db.get<{ lines_json: string; net_fils: number; vat_fils: number; gross_fils: number; account_id: string; description: string; vat: string }>(
+    "SELECT lines_json, net_fils, vat_fils, gross_fils, account_id, description, vat FROM expenses WHERE id = ?", [id]);
+  const lines = e ? parseLines<StoredLine>(e.lines_json) : [];
+  if (!e || !lines.length) return false;
+  const net = lines.reduce((s, l) => s + l.netFils, 0);
+  const vat = lines.reduce((s, l) => s + l.vatFils, 0);
+  const anyVat = lines.some((l) => l.vat === "standard") ? "standard" : "none";
+  const first = lines[0]!;
+  if (net === e.net_fils && vat === e.vat_fils && net + vat === e.gross_fils && first.accountId === e.account_id && first.description === e.description && anyVat === e.vat) return false;
+  db.run("UPDATE expenses SET net_fils = ?, vat_fils = ?, gross_fils = ?, account_id = ?, description = ?, vat = ?, updated_at = ? WHERE id = ?", [
+    net, vat, net + vat, first.accountId, first.description, anyVat, now(), id,
+  ]);
+  return true;
+}
+
 /** Deletes several expenses, each on its own: what was done, and what wasn't with why. */
 export function bulkExpenses(db: Db, input: unknown, userId: string) {
   const { ids } = z.object({ action: z.literal("delete"), ids: z.array(z.string().min(1)).min(1).max(200) }).parse(input);
