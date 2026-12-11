@@ -7,7 +7,7 @@ import { numState, setState } from "./state";
 import { tableInfo, type SyncTable } from "./tables";
 
 export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing" | "cancel_dropped" | "delete_archived"
-  | "allocation_trimmed" | "void_undone" | "edit_on_deleted";
+  | "allocation_trimmed" | "void_undone" | "edit_on_deleted" | "delete_refused";
 
 export interface SyncIssue {
   id: string;
@@ -517,6 +517,13 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     if (!current) return false;
     if ((t.name === "customers" || t.name === "vehicles") && hasWork(c.db, t.name, e.rowId)) {
       archiveInstead(c, t, e.rowId, current);
+      return false;
+    }
+    // Only a draft bill or journal is deleted for good. One another place has since entered (opened, published, paid)
+    // stays: the cloud sends its copy back to the place that deleted the draft.
+    if (c.mode === "cloud" && (t.name === "supplier_bills" || t.name === "manual_journals") && current.status !== "draft") {
+      logOwn(c, t, e.rowId, syncedColumns(c.db, t));
+      addIssue(c, "delete_refused", t.name, e.rowId, `${itemLabel(t.name, current)} had been entered on another computer, so deleting it on ${c.from} was undone.`);
       return false;
     }
     // A draft bill deleted for good: this database's own copy of its lines goes first.

@@ -2087,7 +2087,7 @@ CREATE TABLE sync_issues_new (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing','cancel_dropped','delete_archived',
-    'allocation_trimmed','void_undone','edit_on_deleted')),
+    'allocation_trimmed','void_undone','edit_on_deleted','delete_refused')),
   table_name TEXT NOT NULL,
   row_id TEXT NOT NULL,
   message TEXT NOT NULL,

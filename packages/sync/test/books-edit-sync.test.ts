@@ -128,6 +128,29 @@ describe("Books items edited on two computers", () => {
     expect(liveEntries(g.C, g.bill.id)).toEqual([]);
   });
 
+  for (const what of ["bill", "journal"] as const) {
+    it(`a draft ${what} deleted on one PC after another published it stays, with an issue`, async () => {
+      const g = await garage();
+      const draftBody = what === "bill"
+        ? { supplierId: g.supplier.id, supplierInvoiceNo: "D-1", billDate: today(), status: "draft", lines: [RENT_LINE] }
+        : { status: "draft", date: today(), narration: "Rent", lines: [{ accountId: RENT, debitFils: 5000, creditFils: 0 }, { accountId: ACC.bank.id, debitFils: 0, creditFils: 5000 }] };
+      const url = what === "bill" ? "/api/bills" : "/api/manual-journals";
+      const draft = (await call(g.A, "POST", url, g.token, draftBody)).body[what];
+      g.syncA();
+      g.syncB();
+      expect((await call(g.B, "PUT", `${url}/${draft.id}`, g.token, { ...draftBody, status: what === "bill" ? "posted" : "published" })).status).toBe(200);
+      expect((await call(g.A, "DELETE", `${url}/${draft.id}`, g.token)).status).toBe(200);
+      g.settle(false);
+      const table = what === "bill" ? "supplier_bills" : "manual_journals";
+      for (const app of [g.C, g.A, g.B]) expect(app.db.get(`SELECT status FROM ${table} WHERE id = ?`, [draft.id])).toEqual({ status: what === "bill" ? "posted" : "published" });
+      expect(liveEntries(g.C, draft.id)).toHaveLength(1);
+      if (what === "bill") expect(g.A.db.all("SELECT description FROM supplier_bill_lines WHERE bill_id = ?", [draft.id])).toEqual([{ description: "Bay rent" }]);
+      expect(issues(g.C, "delete_refused")).toEqual([{
+        row_id: draft.id, message: `${what === "bill" ? "Bill D-1" : `Journal ${g.C.db.get<{ number: string }>("SELECT number FROM manual_journals WHERE id = ?", [draft.id])!.number}`} had been entered on another computer, so deleting it on P1 was undone.`, for_device: "P1",
+      }]);
+    });
+  }
+
   it("bill lines rebuilt on PC after sync", async () => {
     const g = await garage();
     await g.saveBill(g.A, { lines: [{ ...RENT_LINE, netFils: 7000 }, { accountId: CHARGES, description: "Fee", netFils: 300, vat: "none" }] });
