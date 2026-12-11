@@ -39,6 +39,8 @@ import { AgingPage } from "./pages/AgingPage";
 import { PromoReportPage } from "./pages/PromoReportPage";
 import { BillsPage } from "./pages/payables/BillsPage";
 import { BillEditorPage } from "./pages/payables/BillEditor";
+import { ExpenseEditorPage } from "./pages/payables/ExpenseEditor";
+import { PaymentsMadePage } from "./pages/payables/PaymentsMadePage";
 import { EmployeePage } from "./pages/payroll/EmployeePage";
 import { EmployeesPage } from "./pages/payroll/EmployeesPage";
 import { PayrollPage } from "./pages/payroll/PayrollPage";
@@ -134,6 +136,9 @@ export function App() {
         {screen("/bills/new", <BillEditorPage key="new" />)}
         {screen("/bills/:id/edit", <BillEditorPage key="edit" />)}
         {screen("/expenses", <ExpensesPage />)}
+        {screen("/expenses/new", <ExpenseEditorPage key="new" />)}
+        {screen("/expenses/:id/edit", <ExpenseEditorPage key="edit" />)}
+        {screen("/payments-made", <PaymentsMadePage />)}
         {screen("/bank", <MoneyPage />)}
         {screen("/bank/:id/reconcile", <ReconcilePage />)}
         {screen("/suppliers/:id", <SupplierPage />)}

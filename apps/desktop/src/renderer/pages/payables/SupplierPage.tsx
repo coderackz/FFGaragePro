@@ -77,7 +77,7 @@ export function SupplierPage() {
           ]} />
       </Card>
       <Card title="Payments" padded={false}>
-        <Table rows={payments.data?.payments ?? []} rowKey={(p) => p.id} empty={<div className="px-4 py-3 text-sm text-zinc-600">No payments yet</div>}
+        <Table rows={payments.data?.payments ?? []} rowKey={(p) => p.id} onRowClick={(p) => navigate(`/payments-made?id=${p.id}`)} empty={<div className="px-4 py-3 text-sm text-zinc-600">No payments yet</div>}
           columns={[
             { header: "Number", cell: (p) => <span className="font-mono text-[13px]">{p.number}</span> },
             { header: "Date", cell: (p) => day(p.paidAt) },

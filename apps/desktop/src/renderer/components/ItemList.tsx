@@ -85,14 +85,14 @@ export function ItemList<T>({
   return (
     <div className={clsx(compact && "grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4")}>
       <Card padded={false}>
-        <div className="flex flex-wrap items-center gap-1 border-b border-zinc-200 px-3 pt-2" role="tablist" aria-label="Status">
+        {tabs.length > 1 && <div className="flex flex-wrap items-center gap-1 border-b border-zinc-200 px-3 pt-2" role="tablist" aria-label="Status">
           {tabs.map((t) => (
             <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => onTab(t.key)}
               className={clsx("-mb-px border-b-2 px-3 py-2 text-sm", tab === t.key ? "border-brand-600 font-medium text-brand-700" : "border-transparent text-zinc-500 hover:text-zinc-800")}>
               {t.label}
             </button>
           ))}
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2 px-3 py-2">
           <Input value={search} onChange={(e) => onSearch(e.target.value)} placeholder={searchPlaceholder} aria-label="Search" className="w-64" />
           {range && onRange && (

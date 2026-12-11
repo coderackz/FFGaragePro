@@ -20,8 +20,12 @@ const SELECT = `SELECT p.*, s.name AS supplier_name, (SELECT date FROM cheque_cl
   FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id`;
 
 export function paymentOut(db: Db, p: PaymentRow) {
-  const allocations = db.all<{ id: string; target: string; target_id: string; amount_fils: number }>(
-    "SELECT id, target, target_id, amount_fils FROM supplier_allocations WHERE payment_id = ? ORDER BY created_at, rowid",
+  const allocations = db.all<{ id: string; target: string; target_id: string; amount_fils: number; number: string | null }>(
+    `SELECT a.id, a.target, a.target_id, a.amount_fils,
+       CASE a.target WHEN 'bill' THEN (SELECT supplier_invoice_no FROM supplier_bills WHERE id = a.target_id)
+         WHEN 'goods_receipt' THEN COALESCE((SELECT supplier_invoice_no FROM goods_receipts WHERE id = a.target_id), 'Parts received')
+         ELSE 'Opening balance' END AS number
+     FROM supplier_allocations a WHERE a.payment_id = ? ORDER BY a.created_at, a.rowid`,
     [p.id],
   );
   const allocated = allocations.reduce((s, a) => s + a.amount_fils, 0);
@@ -29,7 +33,7 @@ export function paymentOut(db: Db, p: PaymentRow) {
     id: p.id, number: p.number, supplierId: p.supplier_id, supplierName: p.supplier_name, amountFils: p.amount_fils, method: p.method,
     paidFromAccountId: p.paid_from_account_id, reference: p.reference, chequeNo: p.cheque_no, chequeDate: p.cheque_date, paidAt: p.paid_at,
     clearedAt: p.cleared_at, createdAt: p.created_at, updatedAt: p.updated_at ?? p.created_at, revision: p.revision,
-    allocations: allocations.map((a) => ({ allocationId: a.id, target: a.target as PayableTarget["target"], id: a.target_id, amountFils: a.amount_fils })),
+    allocations: allocations.map((a) => ({ allocationId: a.id, target: a.target as PayableTarget["target"], id: a.target_id, number: a.number ?? "", amountFils: a.amount_fils })),
     unallocatedFils: p.amount_fils - allocated,
   };
 }

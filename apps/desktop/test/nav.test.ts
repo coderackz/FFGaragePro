@@ -17,11 +17,11 @@ const custom = (p: RolePermissions) => {
 const menu = (groups: ReturnType<typeof navGroups>) => groups.map((g) => [g.section, g.items.map((i) => i.label)]);
 const labels = (groups: ReturnType<typeof navGroups>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
-/** The side menus accountants and advisors had before roles (main at 66cee3e): the built-in roles must keep them. */
+/** The side menus accountants and advisors had before roles (main at 66cee3e): the built-in roles must keep them (plus Payments made, added with Books like Zoho). */
 const ACCOUNTANT_TODAY = [
   [null, ["Dashboard"]],
   ["Operations", ["Estimates", "Job Cards", "Invoices", "Customers", "Vehicles"]],
-  ["Finance", ["Receipts", "Credit Notes", "Bills", "Expenses", "Bank & cash"]],
+  ["Finance", ["Receipts", "Credit Notes", "Bills", "Payments made", "Expenses", "Bank & cash"]],
   ["Accounts", ["Books", "VAT return", "Fixed assets"]],
   ["HR & Payroll", ["Employees", "Payroll"]],
   ["Inventory", ["Parts", "Purchases", "Reorder", "Returns & claims", "Suppliers"]],
@@ -54,7 +54,7 @@ describe("the side menu", () => {
     expect(labels(navGroups(custom({ areas: { purchases: "view" }, rights: [] }))))
       .toEqual(["Dashboard", "Purchases", "Reorder", "Returns & claims", "Suppliers", "Help & guides"]);
     expect(labels(navGroups(custom({ areas: { payables: "view" }, rights: [] }))))
-      .toEqual(["Dashboard", "Bills", "Expenses", "Bank & cash", "Payables aging", "Help & guides"]);
+      .toEqual(["Dashboard", "Bills", "Payments made", "Expenses", "Bank & cash", "Payables aging", "Help & guides"]);
   });
   it("Admin gets Settings but not Integrations (Owner only)", () => {
     const groups = navGroups(builtIn("admin"));

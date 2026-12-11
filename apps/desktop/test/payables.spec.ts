@@ -65,7 +65,7 @@ test("from a supplier bill to a reconciled bank", async ({ page, request }) => {
   await page.getByLabel("Description").fill("Diesel for the recovery truck");
   await page.getByLabel("Net").fill("50");
   await page.getByLabel("Paid from").selectOption({ label: "1000 Cash on hand" });
-  await page.getByLabel("Receipt photo").setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: PNG });
+  await page.getByLabel("Attach files").setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: PNG });
   await page.getByRole("button", { name: "Save expense" }).click();
   await expect(page.getByRole("row", { name: /EX-00001/ })).toContainText("52.50");
 
