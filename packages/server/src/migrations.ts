@@ -2078,6 +2078,8 @@ CREATE TABLE attachments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX attachments_owner ON attachments(owner_type, owner_id);
+-- Edit history is checked for every ledger and journal-list line: what reverses an entry is found by index.
+CREATE INDEX IF NOT EXISTS journal_entries_reverses ON journal_entries(reverses_id);
 INSERT INTO attachments (id, owner_type, owner_id, file_name, mime, data_base64, created_by, created_at)
   SELECT 'photo-' || id, 'expense', id, CASE WHEN photo LIKE 'data:image/png%' THEN 'receipt.png' ELSE 'receipt.jpg' END,
     CASE WHEN photo LIKE 'data:image/png%' THEN 'image/png' ELSE 'image/jpeg' END, substr(photo, instr(photo, ',') + 1), created_by, created_at

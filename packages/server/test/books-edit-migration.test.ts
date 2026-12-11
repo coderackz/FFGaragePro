@@ -63,6 +63,12 @@ function garageAt36(): string {
 const rights = (db: Db, id: string) => (JSON.parse(db.get<{ permissions: string }>("SELECT permissions FROM roles WHERE id = ?", [id])!.permissions) as { rights: string[] }).rights;
 
 describe("migration 37: books edit like Zoho", () => {
+  it("finds the entries that reverse one by an index (edit history is checked for every ledger line)", () => {
+    const db = new Db(garageAt36());
+    const plan = db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT 1 FROM journal_entries h WHERE h.reverses_id = 'x' AND h.edit_reversal = 1").map((r) => r.detail).join(" ");
+    expect(plan).toMatch(/USING (COVERING )?INDEX/);
+  });
+
   it("moves bill lines into lines_json, in position order, revision 0", () => {
     const db = new Db(garageAt36());
     const b1 = db.get<{ lines_json: string; revision: number; status: string; deleted_at: string | null }>("SELECT lines_json, revision, status, deleted_at FROM supplier_bills WHERE id = 'b1'")!;
