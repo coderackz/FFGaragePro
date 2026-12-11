@@ -1,13 +1,14 @@
+import clsx from "clsx";
 import { Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { DetailPane, ItemList, type MenuItem } from "../../components/ItemList";
+import { DetailPane, Facts, ItemList, type MenuItem } from "../../components/ItemList";
 import { Button, Empty, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner } from "../../components/ui";
 import { del, put } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { formatAED } from "../../lib/format";
+import { formatAED, formatAmount } from "../../lib/format";
 import { useApi, useDebounced } from "../../lib/useApi";
 import { METHOD_LABELS, type MoneyAccount, type OpenItem, type SupplierPayment } from "../../payables/types";
 import { day } from "./BillsPage";
@@ -30,17 +31,17 @@ export function PaymentsMadePage() {
   const detail = (p: SupplierPayment) => {
     const menu: MenuItem[] = canDelete ? [{ label: "Delete", danger: true, onClick: () => setDeleting(p) }] : [];
     return (
-      <DetailPane title={<span className="font-mono">{p.number}</span>} owner={{ type: "supplier_payment", id: p.id }} canAttach={manage} onClose={() => select(null)} menu={menu}
+      <DetailPane title={p.number} owner={{ type: "supplier_payment", id: p.id }} canAttach={manage} onClose={() => select(null)} menu={menu}
         actions={manage && <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(p)}>Edit</Button>}>
         <div className="space-y-4 text-sm">
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1">
-            <dt className="text-zinc-500">Supplier</dt><dd><Link className="text-brand-700 hover:underline" to={`/suppliers/${p.supplierId}`}>{p.supplierName}</Link></dd>
-            <dt className="text-zinc-500">Date</dt><dd>{day(p.paidAt)}</dd>
-            <dt className="text-zinc-500">How</dt><dd>{METHOD_LABELS[p.method] ?? p.method}{p.chequeNo ? ` · cheque ${p.chequeNo}` : ""}{p.chequeDate ? `, dated ${day(p.chequeDate)}` : ""}</dd>
-            {p.clearedAt && <><dt className="text-zinc-500">Cleared</dt><dd>{day(p.clearedAt)}</dd></>}
-            {p.reference && <><dt className="text-zinc-500">Reference</dt><dd>{p.reference}</dd></>}
-            <dt className="text-zinc-500">Amount</dt><dd className="font-semibold">{formatAED(p.amountFils)}</dd>
-          </dl>
+          <Facts>
+            <dt>Supplier</dt><dd><Link className="text-brand-800 hover:underline" to={`/suppliers/${p.supplierId}`}>{p.supplierName}</Link></dd>
+            <dt>Date</dt><dd>{day(p.paidAt)}</dd>
+            <dt>How</dt><dd>{METHOD_LABELS[p.method] ?? p.method}{p.chequeNo ? ` ${p.chequeNo}` : ""}{p.chequeDate ? `, dated ${day(p.chequeDate)}` : ""}</dd>
+            {p.clearedAt && <><dt>Cleared</dt><dd>{day(p.clearedAt)}</dd></>}
+            {p.reference && <><dt>Reference</dt><dd>{p.reference}</dd></>}
+            <dt>Amount</dt><dd className="font-semibold tabular">{formatAED(p.amountFils)}</dd>
+          </Facts>
           <Allocations payment={p} canEdit={manage} onSaved={() => void reload()} />
         </div>
       </DetailPane>
@@ -55,13 +56,13 @@ export function PaymentsMadePage() {
         range={range} onRange={setRange} rows={data?.payments ?? null} rowKey={(p) => p.id} selectedId={selectedId} onSelect={select} detail={detail}
         empty={<Empty title={q ? "No payments found" : "No payments yet"} />}
         columns={[
-          { header: "Number", cell: (p) => <span className="font-mono text-[13px]">{p.number}</span>, compact: true },
+          { header: "Number", cell: (p) => <span className="tabular">{p.number}</span>, compact: true },
           { header: "Date", cell: (p) => day(p.paidAt) },
-          { header: "Supplier", cell: (p) => p.supplierName, compact: true },
+          { header: "Supplier", cell: (p) => p.supplierName, compact: true, grow: true },
           { header: "How", cell: (p) => METHOD_LABELS[p.method] ?? p.method },
-          { header: "Reference", cell: (p) => p.reference ?? "" },
-          { header: "Amount", cell: (p) => formatAED(p.amountFils), align: "right", compact: true },
-          { header: "Unused", cell: (p) => (p.unallocatedFils ? formatAED(p.unallocatedFils) : ""), align: "right" },
+          { header: "Reference", cell: (p) => p.reference ?? (p.chequeNo ? `Cheque ${p.chequeNo}` : "") },
+          { header: "Amount (AED)", cell: (p) => formatAmount(p.amountFils), align: "right", compact: true },
+          { header: "Unused (AED)", cell: (p) => (p.unallocatedFils ? formatAmount(p.unallocatedFils) : ""), align: "right" },
         ]} />
       {editing && <EditPayment payment={editing} onClose={() => setEditing(null)} onDone={() => void reload()} />}
       <ConfirmModal open={!!deleting} title={`Delete ${deleting?.number ?? ""}`} confirmLabel="Delete payment" danger onClose={() => setDeleting(null)}
@@ -85,8 +86,9 @@ function Allocations({ payment: p, canEdit, onSaved }: { payment: SupplierPaymen
   const reset = () => setAmounts(Object.fromEntries(p.allocations.map((a) => [key(a.target, a.id), a.amountFils])));
   useEffect(reset, [p]); // eslint-disable-line react-hooks/exhaustive-deps
   // This payment's own items, then other items still owed.
+  const openOwed = (t: string, id: string) => (open.data ? open.data.items.find((i) => key(i.target, i.id) === key(t, id))?.owedFils ?? 0 : null);
   const rows = [
-    ...p.allocations.map((a) => ({ target: a.target, id: a.id, number: a.number, owedFils: null as number | null })),
+    ...p.allocations.map((a) => ({ target: a.target, id: a.id, number: a.number, owedFils: openOwed(a.target, a.id) })),
     ...(open.data?.items ?? []).filter((i) => !p.allocations.some((a) => key(a.target, a.id) === key(i.target, i.id)))
       .map((i) => ({ target: i.target, id: i.id, number: i.number, owedFils: i.owedFils })),
   ];
@@ -113,20 +115,20 @@ function Allocations({ payment: p, canEdit, onSaved }: { payment: SupplierPaymen
   if (canEdit && !open.data) return <Spinner />;
   return (
     <div>
-      <div className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Bills paid</div>
+      <div className="mb-1 text-sm font-medium text-zinc-900">Bills paid</div>
       {rows.length === 0 ? <p className="text-zinc-600">Nothing owed to put it against: it's kept as an advance.</p> : (
         <table className="w-full">
-          <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1">Bill</th><th className="py-1 text-right">Still owed</th><th className="w-36 py-1 text-right">Paid by this</th><th className="w-16" /></tr></thead>
+          <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1 font-medium">Bill</th><th className="py-1 pr-3 text-right font-medium">Still owed (AED)</th><th className="w-36 py-1 text-right font-medium">Paid by this (AED)</th><th className="w-20" /></tr></thead>
           <tbody className="divide-y divide-zinc-100">
             {rows.map((r) => {
               const k = key(r.target, r.id);
               return (
                 <tr key={k}>
-                  <td className="py-1.5 font-mono text-[13px]">{r.number}</td>
-                  <td className="py-1.5 text-right tabular text-zinc-600">{r.owedFils === null ? "" : formatAED(r.owedFils)}</td>
+                  <td className="py-1.5 tabular">{r.number}</td>
+                  <td className="py-1.5 pr-3 text-right tabular text-zinc-600">{r.owedFils === null ? "" : formatAmount(r.owedFils)}</td>
                   <td className="py-1.5 text-right">
                     {canEdit ? <MoneyInput fils={amounts[k] ?? 0} onChange={(n) => setAmounts((a) => ({ ...a, [k]: n }))} aria-label={`Paid to ${r.number}`} className="text-right" />
-                      : <span className="tabular">{formatAED(amounts[k] ?? 0)}</span>}
+                      : <span className="tabular">{formatAmount(amounts[k] ?? 0)}</span>}
                   </td>
                   <td className="py-1.5 text-right">
                     {canEdit && (amounts[k] ?? 0) > 0 && <Button size="sm" variant="ghost" onClick={() => setAmounts((a) => ({ ...a, [k]: 0 }))}>Remove</Button>}
@@ -138,7 +140,7 @@ function Allocations({ payment: p, canEdit, onSaved }: { payment: SupplierPaymen
         </table>
       )}
       <div className="mt-2 flex items-center justify-between">
-        <span className={total > p.amountFils ? "text-red-700" : "text-zinc-600"}>Unused {formatAED(p.amountFils - total)}</span>
+        <span className={clsx("tabular", total > p.amountFils ? "text-red-700" : "text-zinc-600")}>{total !== p.amountFils || changed ? `Unused ${formatAED(p.amountFils - total)}` : ""}</span>
         {canEdit && changed && (
           <span className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={reset}>Undo</Button>

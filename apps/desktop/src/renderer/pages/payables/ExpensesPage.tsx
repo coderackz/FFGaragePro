@@ -3,14 +3,14 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { DetailPane, ItemList, type BulkAction, type MenuItem } from "../../components/ItemList";
+import { DetailPane, Facts, ItemList, Totals, type BulkAction, type MenuItem } from "../../components/ItemList";
 import { Button, Empty, PageHeader } from "../../components/ui";
 import { del, post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { formatAED } from "../../lib/format";
+import { formatAmount } from "../../lib/format";
 import { useApi, useDebounced } from "../../lib/useApi";
 import type { BulkResult, Expense } from "../../payables/types";
-import { day, reportBulk } from "./BillsPage";
+import { day, LinesTable, reportBulk } from "./BillsPage";
 
 /** Expenses paid there and then (fuel, petty cash), one line or itemised, with the receipt attached. */
 export function ExpensesPage() {
@@ -42,27 +42,17 @@ export function ExpensesPage() {
     if (manage) menu.push({ label: "Clone", onClick: () => clone(x) });
     if (canDelete) menu.push({ label: "Delete", danger: true, onClick: () => setDeleting(x) });
     return (
-      <DetailPane title={<span className="font-mono">{x.number}</span>} owner={{ type: "expense", id: x.id }} canAttach={manage} onClose={() => select(null)} menu={menu}
+      <DetailPane title={x.number} owner={{ type: "expense", id: x.id }} canAttach={manage} onClose={() => select(null)} menu={menu}
         actions={manage && <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => navigate(`/expenses/${x.id}/edit`)}>Edit</Button>}>
         <div className="space-y-4 text-sm">
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1">
-            <dt className="text-zinc-500">Date</dt><dd>{day(x.date)}</dd>
-            <dt className="text-zinc-500">Paid from</dt><dd>{x.paidFromName}</dd>
-            {x.payee && <><dt className="text-zinc-500">Paid to</dt><dd>{x.payee}</dd></>}
-            {x.reference && <><dt className="text-zinc-500">Reference</dt><dd>{x.reference}</dd></>}
-          </dl>
-          <table className="w-full">
-            <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1">Account</th><th className="py-1">Description</th><th className="py-1 text-right">Net</th><th className="py-1 text-right">VAT</th></tr></thead>
-            <tbody className="divide-y divide-zinc-100">
-              {x.lines.map((l, i) => (
-                <tr key={i}><td className="py-1.5">{l.code} {l.name}</td><td className="py-1.5">{l.description}</td><td className="py-1.5 text-right tabular">{formatAED(l.netFils)}</td><td className="py-1.5 text-right tabular">{formatAED(l.vatFils)}</td></tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="text-right">
-            <div className="text-zinc-600">Net {formatAED(x.netFils)} · VAT {formatAED(x.vatFils)}</div>
-            <div className="font-semibold">Total {formatAED(x.grossFils)}</div>
-          </div>
+          <Facts>
+            <dt>Date</dt><dd>{day(x.date)}</dd>
+            <dt>Paid from</dt><dd>{x.paidFromName}</dd>
+            {x.payee && <><dt>Paid to</dt><dd>{x.payee}</dd></>}
+            {x.reference && <><dt>Reference</dt><dd>{x.reference}</dd></>}
+          </Facts>
+          <LinesTable lines={x.lines} />
+          <Totals rows={[{ label: "Net", fils: x.netFils, muted: true }, { label: "VAT", fils: x.vatFils, muted: true }, { label: "Total", fils: x.grossFils }]} />
         </div>
       </DetailPane>
     );
@@ -77,12 +67,12 @@ export function ExpensesPage() {
         range={range} onRange={setRange} rows={data?.expenses ?? null} rowKey={(x) => x.id} selectedId={selectedId} onSelect={select} bulkActions={bulkActions}
         detail={detail} empty={<Empty title={q ? "No expenses found" : "No expenses yet"} />}
         columns={[
-          { header: "Number", cell: (x) => <span className="font-mono text-[13px]">{x.number}</span>, compact: true },
+          { header: "Number", cell: (x) => <span className="tabular">{x.number}</span>, compact: true },
           { header: "Date", cell: (x) => day(x.date) },
-          { header: "For", cell: (x) => `${x.description}${x.lines.length > 1 ? ` +${x.lines.length - 1}` : ""}${x.payee ? ` · ${x.payee}` : ""}`, compact: true },
+          { header: "For", cell: (x) => `${x.description}${x.lines.length > 1 ? ` +${x.lines.length - 1}` : ""}${x.payee ? ` · ${x.payee}` : ""}`, compact: true, grow: true },
           { header: "Account", cell: (x) => (x.lines.length > 1 ? `Split, ${x.lines.length} lines` : x.accountName) },
           { header: "Paid from", cell: (x) => x.paidFromName },
-          { header: "Total", cell: (x) => formatAED(x.grossFils).replace("AED ", ""), align: "right", compact: true },
+          { header: "Total (AED)", cell: (x) => formatAmount(x.grossFils), align: "right", compact: true },
         ]} />
       <ConfirmModal open={!!deleting} title={`Delete ${deleting?.number ?? ""}`} confirmLabel="Delete expense" danger onClose={() => setDeleting(null)}
         onConfirm={() => {

@@ -142,7 +142,7 @@ export function JournalEditor({ opening = false }: { opening?: boolean }) {
           <Field label="Narration"><Input value={narration} onChange={(e) => setNarration(e.target.value)} aria-label="Narration" placeholder="What it's for, e.g. Rent for November" /></Field>
         </div>
         <table className="w-full text-sm">
-          <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1">Account</th><th className="pb-1">Customer</th><th className="pb-1">Memo</th>{kind === "manual" && <th className="pb-1">VAT box</th>}<th className="w-32 pb-1 text-right">Debit</th><th className="w-32 pb-1 text-right">Credit</th><th className="w-8" /></tr></thead>
+          <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1 pr-2">Account</th><th className="pb-1 pr-2">Customer</th><th className="pb-1 pr-2">Memo</th>{kind === "manual" && <th className="pb-1 pr-2">VAT box</th>}<th className="w-32 pb-1 pr-2 text-right">Debit (AED)</th><th className="w-32 pb-1 pr-2 text-right">Credit (AED)</th><th className="w-8" /></tr></thead>
           <tbody>
             {lines.map((l, i) => (
               <tr key={i}>

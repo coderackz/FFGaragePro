@@ -4,7 +4,9 @@
   --color-brand: #b3d512;
   --color-brand-600: #9fbe0f;
   --color-brand-700: #7b940a;
+  --color-brand-800: #5c6f07; /* lime as text on white: 5.6:1 */
   --color-brand-50: #f6fbe0;
+  --color-brand-100: #ecf5c4;
   --color-ink: #141613;
   --color-ink-2: #1d201b;
   --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;

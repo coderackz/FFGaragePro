@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { del, get, post } from "../lib/api";
 import { formatDate } from "../lib/format";
 import { useApi } from "../lib/useApi";
-import { Button, Empty, Spinner } from "./ui";
+import { Button, Spinner } from "./ui";
 
 export type OwnerType = "supplier_bill" | "expense" | "supplier_payment" | "manual_journal";
 export interface AttachmentRow { id: string; fileName: string; mime: string; size: number; createdAt: string }
@@ -66,19 +66,19 @@ export function Attachments({ ownerType, ownerId, canEdit }: { ownerType: OwnerT
   if (!data) return <Spinner />;
   return (
     <div className="space-y-2">
-      {data.attachments.length === 0 && <Empty title="No files attached" />}
-      <ul className="divide-y divide-zinc-100">
+      {data.attachments.length === 0 && <p className="text-sm text-zinc-500">No files attached</p>}
+      {data.attachments.length > 0 && <ul className="divide-y divide-zinc-100">
         {data.attachments.map((a) => (
           <li key={a.id} className="flex items-center gap-2 py-2 text-sm">
             <Paperclip className="size-4 text-zinc-400" />
-            <button type="button" className="truncate text-brand-700 hover:underline" onClick={() => void openAttachment(a.id).catch((e: Error) => toast.error(e.message))}>{a.fileName}</button>
+            <button type="button" className="truncate text-brand-800 hover:underline" onClick={() => void openAttachment(a.id).catch((e: Error) => toast.error(e.message))}>{a.fileName}</button>
             <span className="text-xs text-zinc-500">{kb(a.size)} · {formatDate(a.createdAt)}</span>
             {canEdit && (
               <button type="button" aria-label={`Remove ${a.fileName}`} className="ml-auto text-zinc-400 hover:text-red-700" onClick={() => void remove(a.id)}><Trash2 className="size-4" /></button>
             )}
           </li>
         ))}
-      </ul>
+      </ul>}
       {canEdit && data.attachments.length < MAX_FILES && (
         <>
           <input ref={input} type="file" accept="image/*,application/pdf" multiple hidden aria-label="Attach files" onChange={(e) => void add(e.target.files)} />

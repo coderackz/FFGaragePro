@@ -3,12 +3,12 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { DetailPane, ItemList, type BulkAction, type MenuItem } from "../../components/ItemList";
+import { DetailPane, Facts, ItemList, Totals, type BulkAction, type MenuItem, type TotalRow } from "../../components/ItemList";
 import { Badge, Button, Empty, Field, Input, Modal, PageHeader } from "../../components/ui";
 import type { Account } from "../../books/types";
 import { del, post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { formatAED, formatDate } from "../../lib/format";
+import { formatAED, formatAmount, formatDate } from "../../lib/format";
 import { useApi, useDebounced } from "../../lib/useApi";
 import { BILL_STATUS_LABELS, type Bill, type BillDisplayStatus, type BulkResult } from "../../payables/types";
 import { PaySupplierDialog } from "./SupplierPage";
@@ -17,6 +17,11 @@ export const day = (ymd: string | null) => (ymd ? formatDate(`${ymd}T00:00:00.00
 /** Accounts a bill can be for: expenses, costs and assets that aren't kept by the app. */
 export const billAccounts = (accounts: Account[]) =>
   accounts.filter((a) => a.active && !a.systemKey && !a.moneyKind && ["expense", "cost_of_sales", "asset"].includes(a.type));
+/** The accounts a line can choose, plus any a saved line already uses (an older bill's), so it never shows as "Choose…". */
+export const lineAccounts = (accounts: Account[], lines: { accountId: string }[]) => {
+  const usable = billAccounts(accounts);
+  return [...usable, ...accounts.filter((a) => !usable.includes(a) && lines.some((l) => l.accountId === a.id))];
+};
 
 const TABS: { key: "all" | BillDisplayStatus; label: string }[] = [
   { key: "all", label: "All" }, { key: "draft", label: "Draft" }, { key: "open", label: "Open" }, { key: "overdue", label: "Overdue" },
@@ -78,7 +83,7 @@ export function BillsPage() {
     const payable = ["open", "overdue", "partially_paid"].includes(b.displayStatus);
     return (
       <DetailPane
-        title={<span className="font-mono">{b.supplierInvoiceNo}</span>} badge={<BillStatus status={b.displayStatus} />}
+        title={b.supplierInvoiceNo} badge={<BillStatus status={b.displayStatus} />}
         owner={{ type: "supplier_bill", id: b.id }} canAttach={manage && b.status !== "cancelled"} onClose={() => select(null)} menu={menu}
         actions={<>
           {manage && b.status !== "cancelled" && <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => navigate(`/bills/${b.id}/edit`)}>Edit</Button>}
@@ -99,12 +104,12 @@ export function BillsPage() {
         bulkActions={bulkActions} detail={detail}
         empty={<Empty title={tab === "all" && !q ? "No bills yet" : "No bills here"} />}
         columns={[
-          { header: "Bill #", cell: (b) => <span className="font-mono text-[13px]">{b.supplierInvoiceNo}</span>, compact: true },
-          { header: "Supplier", cell: (b) => b.supplierName, compact: true },
-          { header: "Amount", cell: (b) => formatAED(b.grossFils), align: "right", compact: true },
+          { header: "Bill #", cell: (b) => <span className="tabular">{b.supplierInvoiceNo}</span>, compact: true },
+          { header: "Supplier", cell: (b) => b.supplierName, compact: true, grow: true },
+          { header: "Amount (AED)", cell: (b) => formatAmount(b.grossFils), align: "right", compact: true },
           { header: "Date", cell: (b) => day(b.billDate) },
           { header: "Due", cell: (b) => day(b.effectiveDueDate) },
-          { header: "Balance due", cell: (b) => formatAED(b.owedFils), align: "right" },
+          { header: "Balance (AED)", cell: (b) => formatAmount(b.owedFils), align: "right" },
           { header: "Status", cell: (b) => <BillStatus status={b.displayStatus} />, compact: true },
         ]} />
       <VoidBill bill={voiding} onClose={() => setVoiding(null)} onDone={() => void reload()} />
@@ -128,26 +133,20 @@ export function BillsPage() {
 function BillDetails({ bill: b }: { bill: Bill }) {
   return (
     <div className="space-y-4 text-sm">
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-1">
-        <dt className="text-zinc-500">Supplier</dt><dd><Link className="text-brand-700 hover:underline" to={`/suppliers/${b.supplierId}`}>{b.supplierName}</Link></dd>
-        <dt className="text-zinc-500">Bill date</dt><dd>{day(b.billDate)}</dd>
-        <dt className="text-zinc-500">Due</dt><dd>{day(b.effectiveDueDate)}</dd>
-        {b.status === "cancelled" && <><dt className="text-zinc-500">Voided</dt><dd>{day(b.cancelledAt)} · {b.cancelReason}</dd></>}
-      </dl>
-      <table className="w-full">
-        <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1">Account</th><th className="py-1">Description</th><th className="py-1 text-right">Net</th><th className="py-1 text-right">VAT</th></tr></thead>
-        <tbody className="divide-y divide-zinc-100">
-          {b.lines.map((l) => (
-            <tr key={l.id}><td className="py-1.5">{l.code} {l.name}</td><td className="py-1.5">{l.description}</td><td className="py-1.5 text-right tabular">{formatAED(l.netFils)}</td><td className="py-1.5 text-right tabular">{formatAED(l.vatFils)}</td></tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="ml-auto w-64 space-y-0.5 text-right">
-        <div className="text-zinc-600">Net {formatAED(b.netFils)} · VAT {formatAED(b.vatFils)}</div>
-        <div className="font-semibold">Total {formatAED(b.grossFils)}</div>
-        {b.paidFils > 0 && <div className="text-zinc-600">Paid {formatAED(b.paidFils)}</div>}
-        {b.status === "posted" && <div className="font-semibold" data-testid="bill-balance">Balance due {formatAED(b.owedFils)}</div>}
-      </div>
+      <Facts>
+        <dt>Supplier</dt><dd><Link className="text-brand-800 hover:underline" to={`/suppliers/${b.supplierId}`}>{b.supplierName}</Link></dd>
+        <dt>Bill date</dt><dd>{day(b.billDate)}</dd>
+        <dt>Due</dt><dd>{day(b.effectiveDueDate)}</dd>
+        {b.status === "cancelled" && <><dt>Voided</dt><dd>{day(b.cancelledAt)} · {b.cancelReason}</dd></>}
+      </Facts>
+      <LinesTable lines={b.lines} />
+      <Totals rows={[
+        { label: "Net", fils: b.netFils, muted: true },
+        { label: "VAT", fils: b.vatFils, muted: true },
+        { label: "Total", fils: b.grossFils },
+        ...(b.paidFils > 0 ? [{ label: "Paid", fils: b.paidFils, muted: true }] : []),
+        ...(b.status === "posted" ? [{ label: "Balance due", fils: b.owedFils, testId: "bill-balance" }] : []),
+      ] satisfies TotalRow[]} />
       {b.notes && <p className="whitespace-pre-wrap text-zinc-700">{b.notes}</p>}
     </div>
   );
@@ -173,5 +172,19 @@ function VoidBill({ bill, onClose, onDone }: { bill: Bill | null; onClose: () =>
       <p className="mb-3 text-sm text-zinc-700">{bill?.supplierName} · {bill ? formatAED(bill.grossFils) : ""}. It stays in the list as Void and its entry in the books is reversed on the bill's date.</p>
       <Field label="Why"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Entered twice" /></Field>
     </Modal>
+  );
+}
+
+/** A bill's or an expense's lines: amounts in AED, named once in the headers. */
+export function LinesTable({ lines }: { lines: { code: string; name: string; description: string; netFils: number; vatFils: number }[] }) {
+  return (
+    <table className="w-full">
+      <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1 pr-3 font-medium">Account</th><th className="py-1 pr-3 font-medium">Description</th><th className="whitespace-nowrap py-1 pl-3 text-right font-medium">Net (AED)</th><th className="whitespace-nowrap py-1 pl-3 text-right font-medium">VAT (AED)</th></tr></thead>
+      <tbody className="divide-y divide-zinc-100">
+        {lines.map((l, i) => (
+          <tr key={i}><td className="py-2 pr-3">{l.code} {l.name}</td><td className="py-2 pr-3">{l.description}</td><td className="py-2 pl-3 text-right tabular">{formatAmount(l.netFils)}</td><td className="py-2 pl-3 text-right tabular">{formatAmount(l.vatFils)}</td></tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

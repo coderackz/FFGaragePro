@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { DetailPane, ItemList, type BulkAction, type MenuItem } from "../../components/ItemList";
+import { DetailPane, ItemList, Totals, type BulkAction, type MenuItem } from "../../components/ItemList";
 import { Segmented } from "../../components/Segmented";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Spinner, Table } from "../../components/ui";
 import { amount, money, SOURCE_LABELS, type Draft, type Entry, type EntrySummary, type ManualJournal } from "../../books/types";
@@ -82,30 +82,30 @@ function ManualJournals() {
     if (j.status === "draft" ? poster : canDelete) menu.push({ label: "Delete", danger: true, onClick: () => setDeleting(j) });
     const debits = j.lines.reduce((s, l) => s + l.debitFils, 0);
     return (
-      <DetailPane title={<span className="font-mono">{j.number ?? "Draft"}</span>} badge={j.status === "draft" ? <Badge>Draft</Badge> : undefined}
+      <DetailPane title={j.number ?? "Draft"} badge={j.status === "draft" ? <Badge>Draft</Badge> : undefined}
         owner={{ type: "manual_journal", id: j.id }} canAttach={poster} onClose={() => select(null)} menu={menu}
         actions={poster && <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => navigate(`/books/manual/${j.id}/edit`)}>Edit</Button>}>
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap items-center gap-2 text-zinc-700">
             <span>{day(j.date)}</span><span>·</span><span>{j.narration || "—"}</span>
-            {j.reversesJournalId && <button type="button" className="text-brand-700 hover:underline" onClick={() => select(j.reversesJournalId)}>reverses a journal</button>}
-            {j.reversedBy.map((r) => <button key={r.id} type="button" className="text-brand-700 hover:underline" onClick={() => select(r.id)}>reversed by {r.number}</button>)}
+            {j.reversesJournalId && <button type="button" className="text-brand-800 hover:underline" onClick={() => select(j.reversesJournalId)}>reverses a journal</button>}
+            {j.reversedBy.map((r) => <button key={r.id} type="button" className="text-brand-800 hover:underline" onClick={() => select(r.id)}>reversed by {r.number}</button>)}
           </div>
           <table className="w-full">
-            <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1">Account</th><th className="py-1">Memo</th><th className="py-1">VAT box</th><th className="py-1 text-right">Debit</th><th className="py-1 text-right">Credit</th></tr></thead>
+            <thead><tr className="border-b border-zinc-200 text-left text-xs text-zinc-500"><th className="py-1 pr-3 font-medium">Account</th><th className="py-1 pr-3 font-medium">Memo</th><th className="py-1 pr-3 font-medium">VAT box</th><th className="whitespace-nowrap py-1 pl-3 text-right font-medium">Debit (AED)</th><th className="whitespace-nowrap py-1 pl-3 text-right font-medium">Credit (AED)</th></tr></thead>
             <tbody className="divide-y divide-zinc-100">
               {j.lines.map((l, i) => (
                 <tr key={i}>
-                  <td className="py-1.5"><Link to={`/books/ledger?accountId=${l.accountId}`} className="hover:underline">{l.code} {l.name}</Link></td>
-                  <td className="py-1.5">{l.memo ?? ""}</td>
-                  <td className="py-1.5">{l.vatBox ? VAT_TAG_INFO[l.vatBox].label : ""}</td>
-                  <td className="py-1.5 text-right tabular">{amount(l.debitFils)}</td>
-                  <td className="py-1.5 text-right tabular">{amount(l.creditFils)}</td>
+                  <td className="py-2 pr-3"><Link to={`/books/ledger?accountId=${l.accountId}`} className="hover:underline">{l.code} {l.name}</Link></td>
+                  <td className="py-2 pr-3">{l.memo ?? ""}</td>
+                  <td className="py-2 pr-3">{l.vatBox ? VAT_TAG_INFO[l.vatBox].label : ""}</td>
+                  <td className="py-2 pl-3 text-right tabular">{amount(l.debitFils)}</td>
+                  <td className="py-2 pl-3 text-right tabular">{amount(l.creditFils)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <div className="flex justify-between border-t border-zinc-200 pt-2 font-medium"><span>Total</span><span className="tabular">{money(debits)}</span></div>
+          <Totals rows={[{ label: "Total", fils: debits }]} />
           <p className="text-xs text-zinc-500">{j.createdBy ? `By ${j.createdBy}. ` : ""}Last changed {formatDateTime(j.updatedAt)}.</p>
         </div>
       </DetailPane>
@@ -120,10 +120,10 @@ function ManualJournals() {
         bulkActions={bulkActions} detail={detail} empty={<Empty title={q || tab !== "all" ? "No journals here" : "No manual journals yet"} />}
         columns={[
           { header: "Date", cell: (j) => day(j.date), compact: true },
-          { header: "Number", cell: (j) => <span className="font-mono text-[13px]">{j.number ?? "—"}</span>, compact: true },
-          { header: "Narration", cell: (j) => j.narration || "—", compact: true },
+          { header: "Number", cell: (j) => (j.number ? <span className="tabular">{j.number}</span> : <span className="text-zinc-500">Draft</span>), compact: true },
+          { header: "Narration", cell: (j) => j.narration || "—", compact: true, grow: true },
           { header: "Status", cell: (j) => (j.status === "draft" ? <Badge>Draft</Badge> : <Badge tone="brand">Published</Badge>) },
-          { header: "Amount", cell: (j) => money(j.totalFils), align: "right" },
+          { header: "Amount (AED)", cell: (j) => money(j.totalFils), align: "right" },
         ]} />
       <ConfirmModal open={!!deleting} title={`Delete ${deleting?.number ?? "draft"}`} confirmLabel="Delete journal" danger onClose={() => setDeleting(null)}
         onConfirm={() => {
@@ -197,10 +197,10 @@ function AllEntries() {
             empty={<Empty title="Nothing posted yet" />}
             columns={[
               { header: "Date", cell: (j) => day(j.date) },
-              { header: "Number", cell: (j) => <span className="font-mono text-[13px]">{j.number}</span> },
+              { header: "Number", cell: (j) => <span className="tabular">{j.number}</span> },
               { header: "Narration", cell: (j) => j.narration },
               { header: "Kind", cell: (j) => SOURCE_LABELS[j.sourceType] ?? j.sourceType },
-              { header: "Amount", cell: (j) => money(j.totalFils), align: "right" },
+              { header: "Amount (AED)", cell: (j) => money(j.totalFils), align: "right" },
             ]} />
         )}
       </Card>
@@ -243,10 +243,10 @@ export function JournalView() {
         subtitle={<span className="flex flex-wrap items-center gap-2">
           {day(e.date)}{e.originalDate && <Badge tone="red">dated {day(e.originalDate)}, posted after the lock</Badge>}
           <Badge>{SOURCE_LABELS[e.sourceType] ?? e.sourceType}</Badge>
-          {source && <Link to={source} className="text-brand-700 hover:underline">{e.sourceNumber ?? "source document"}</Link>}
-          {e.reversesId && <Link to={`/books/journals/${e.reversesId}`} className="text-brand-700 hover:underline">reverses a journal</Link>}
-          {e.reversedBy && <Link to={`/books/journals/${e.reversedBy}`} className="text-brand-700 hover:underline">reversed</Link>}
-          {e.sourceType === "manual" && e.sourceId && <Link to={`/books/journals?id=${e.sourceId}`} className="text-brand-700 hover:underline">open {e.sourceNumber ?? "the journal"}</Link>}
+          {source && <Link to={source} className="text-brand-800 hover:underline">{e.sourceNumber ?? "source document"}</Link>}
+          {e.reversesId && <Link to={`/books/journals/${e.reversesId}`} className="text-brand-800 hover:underline">reverses a journal</Link>}
+          {e.reversedBy && <Link to={`/books/journals/${e.reversedBy}`} className="text-brand-800 hover:underline">reversed</Link>}
+          {e.sourceType === "manual" && e.sourceId && <Link to={`/books/journals?id=${e.sourceId}`} className="text-brand-800 hover:underline">open {e.sourceNumber ?? "the journal"}</Link>}
         </span>}
         actions={reversible && can("books.post") && <Button icon={<Undo2 className="size-4" />} busy={busy} onClick={() => void reverse()}>Reverse</Button>}
       />

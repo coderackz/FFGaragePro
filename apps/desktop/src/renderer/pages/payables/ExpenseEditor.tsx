@@ -10,7 +10,7 @@ import { post, put } from "../../lib/api";
 import { formatAED } from "../../lib/format";
 import { useApi } from "../../lib/useApi";
 import type { Expense, MoneyAccount } from "../../payables/types";
-import { billAccounts } from "./BillsPage";
+import { lineAccounts } from "./BillsPage";
 
 interface Line { accountId: string; description: string; net: string; vat: BillVat }
 const blank = (): Line => ({ accountId: "", description: "", net: "", vat: "standard" });
@@ -46,7 +46,7 @@ export function ExpenseEditorPage() {
   const net = used.reduce((s, l) => s + toFils(l.net), 0);
   const vat = used.reduce((s, l) => s + lineVat({ netFils: toFils(l.net), vat: l.vat }), 0);
   const ready = !!v.paidFrom && used.every((l) => l.accountId && l.description.trim() && toFils(l.net) > 0);
-  const accountOptions = billAccounts(accounts.data?.accounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>);
+  const accountOptions = lineAccounts(accounts.data?.accounts ?? [], lines).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>);
 
   const save = async () => {
     setBusy(true);
@@ -107,7 +107,7 @@ export function ExpenseEditorPage() {
         ) : (
           <>
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1">Account</th><th className="pb-1">Description</th><th className="w-28 pb-1 text-right">Net (AED)</th><th className="w-32 pb-1">VAT</th><th className="w-8" /></tr></thead>
+              <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1 pr-2">Account</th><th className="pb-1 pr-2">Description</th><th className="w-28 pb-1 pr-2 text-right">Net (AED)</th><th className="w-32 pb-1 pr-2">VAT</th><th className="w-8" /></tr></thead>
               <tbody>
                 {lines.map((l, i) => (
                   <tr key={i}>

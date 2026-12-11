@@ -12,7 +12,7 @@ import { formatAED } from "../../lib/format";
 import type { Supplier } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
 import type { Bill } from "../../payables/types";
-import { billAccounts, BillStatus } from "./BillsPage";
+import { BillStatus, lineAccounts } from "./BillsPage";
 
 interface Line { accountId: string; description: string; net: string; vat: BillVat }
 const blank = (): Line => ({ accountId: "", description: "", net: "", vat: "standard" });
@@ -97,14 +97,14 @@ export function BillEditorPage() {
           </Field>
         </div>
         <table className="w-full text-sm">
-          <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1">Account</th><th className="pb-1">Description</th><th className="w-28 pb-1 text-right">Net (AED)</th><th className="w-32 pb-1">VAT</th><th className="w-8" /></tr></thead>
+          <thead><tr className="text-left text-xs text-zinc-500"><th className="pb-1 pr-2">Account</th><th className="pb-1 pr-2">Description</th><th className="w-28 pb-1 pr-2 text-right">Net (AED)</th><th className="w-32 pb-1 pr-2">VAT</th><th className="w-8" /></tr></thead>
           <tbody>
             {lines.map((l, i) => (
               <tr key={i}>
                 <td className="py-1 pr-2">
                   <Select value={l.accountId} onChange={(e) => setLine(i, { accountId: e.target.value })} aria-label={`Account, line ${i + 1}`}>
                     <option value="">Choose…</option>
-                    {billAccounts(accounts.data?.accounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
+                    {lineAccounts(accounts.data?.accounts ?? [], lines).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
                   </Select>
                 </td>
                 <td className="py-1 pr-2"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} aria-label={`Description, line ${i + 1}`} /></td>
