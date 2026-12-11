@@ -1,6 +1,7 @@
 import { bankMappingSchema, BILL_VAT, dubaiDate, lineVat, parseStatement, type BankMapping } from "@ffgp/shared";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { notEditHistory } from "../books/history";
 import { postPending } from "../books/pending";
 import { parseCsv } from "../csv";
 import { newId, now, type Db } from "../db";
@@ -104,9 +105,11 @@ export function reconcileView(db: Db, accountId: string, to = dubaiDate(new Date
     [accountId, from, to],
   ).map((l) => ({ id: l.id, date: l.date, description: l.description, amountFils: l.amount_fils, reference: l.reference, matchedLineId: l.matched_line_id, expenseId: l.expense_id }));
   // Only what's in the books from where reconciling started needs a statement line (the balance before is the start).
+  // An edited or deleted item's old entry and its reversal cancel out and never reach the bank: they are left out.
   const unmatchedBookLines = db.all<{ id: string; entry_id: string; number: string; date: string; narration: string; amount: number }>(
     `SELECT l.id, l.entry_id, e.number, e.date, e.narration, l.debit_fils - l.credit_fils AS amount FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-     WHERE l.account_id = ? AND e.date >= ? AND e.date <= ? AND NOT EXISTS (SELECT 1 FROM bank_lines b WHERE b.matched_line_id = l.id) ORDER BY e.date, e.seq`,
+     WHERE l.account_id = ? AND e.date >= ? AND e.date <= ? AND NOT EXISTS (SELECT 1 FROM bank_lines b WHERE b.matched_line_id = l.id) AND ${notEditHistory()}
+     ORDER BY e.date, e.seq`,
     [accountId, from, to],
   ).map((l): BookLine => ({ journalLineId: l.id, entryId: l.entry_id, number: l.number, date: l.date, narration: l.narration, amountFils: l.amount }));
   // Entered before the statement starts but maybe cleared after (a payment made on the 30th, on the bank on the 2nd):
@@ -114,7 +117,8 @@ export function reconcileView(db: Db, accountId: string, to = dubaiDate(new Date
   const earlierBookLines = start
     ? db.all<{ id: string; entry_id: string; number: string; date: string; narration: string; amount: number }>(
         `SELECT l.id, l.entry_id, e.number, e.date, e.narration, l.debit_fils - l.credit_fils AS amount FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-         WHERE l.account_id = ? AND e.date < ? AND NOT EXISTS (SELECT 1 FROM bank_lines b WHERE b.matched_line_id = l.id) ORDER BY e.date DESC, e.seq DESC LIMIT 100`,
+         WHERE l.account_id = ? AND e.date < ? AND NOT EXISTS (SELECT 1 FROM bank_lines b WHERE b.matched_line_id = l.id) AND ${notEditHistory()}
+         ORDER BY e.date DESC, e.seq DESC LIMIT 100`,
         [accountId, from],
       ).map((l): BookLine => ({ journalLineId: l.id, entryId: l.entry_id, number: l.number, date: l.date, narration: l.narration, amountFils: l.amount }))
     : [];
@@ -149,14 +153,15 @@ export function reconcileView(db: Db, accountId: string, to = dubaiDate(new Date
   return { to, start, mapping: getMapping(db, accountId), lines, suggestions, unmatchedBookLines, earlierBookLines, bookBalanceFils, statementBalanceFils, reconciled };
 }
 
-/** Statement lines entered as expenses: matched once their entry is in the books (on a linked PC, after sync). */
+/** Statement lines entered as expenses: matched to the expense's live entry once it's in the books (on a linked PC, after sync; after an edit, the new one). */
 function autoMatchExpenses(db: Db, accountId: string): void {
   for (const b of db.all<{ id: string; expense_id: string; amount_fils: number }>(
     "SELECT id, expense_id, amount_fils FROM bank_lines WHERE account_id = ? AND expense_id IS NOT NULL AND matched_line_id IS NULL", [accountId])) {
     const line = db.get<{ id: string }>(
       `SELECT l.id FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-       WHERE e.post_key = ? AND l.account_id = ? AND l.debit_fils - l.credit_fils = ? AND NOT EXISTS (SELECT 1 FROM bank_lines x WHERE x.matched_line_id = l.id)`,
-      [`expense:${b.expense_id}`, accountId, b.amount_fils],
+       WHERE e.source_type = 'expense' AND e.source_id = ? AND ${notEditHistory()} AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id)
+         AND l.account_id = ? AND l.debit_fils - l.credit_fils = ? AND NOT EXISTS (SELECT 1 FROM bank_lines x WHERE x.matched_line_id = l.id)`,
+      [b.expense_id, accountId, b.amount_fils],
     );
     if (line) db.run("UPDATE bank_lines SET matched_line_id = ?, matched_at = ?, updated_at = ? WHERE id = ?", [line.id, now(), now(), b.id]);
   }
@@ -174,17 +179,22 @@ export function matchLine(db: Db, bankLineId: string, journalLineId: string): vo
   db.tx(() => {
     const b = bankLine(db, bankLineId);
     if (b.matched_line_id) throw conflict("That statement line is already matched");
-    const j = db.get<{ account_id: string; amount: number }>("SELECT account_id, debit_fils - credit_fils AS amount FROM journal_lines WHERE id = ?", [journalLineId]);
+    const j = db.get<{ account_id: string; amount: number; live: number }>(
+      `SELECT l.account_id, l.debit_fils - l.credit_fils AS amount, (${notEditHistory()}) AS live FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.id = ?`,
+      [journalLineId],
+    );
     if (!j || j.account_id !== b.account_id) throw badRequest("That entry isn't on this account");
+    if (!j.live) throw conflict("That entry was changed since: match its current one");
     if (j.amount !== b.amount_fils) throw badRequest("The amounts are different");
     if (db.get("SELECT 1 FROM bank_lines WHERE matched_line_id = ?", [journalLineId])) throw conflict("That entry is already matched to another statement line");
     db.run("UPDATE bank_lines SET matched_line_id = ?, matched_at = ?, updated_at = ? WHERE id = ?", [journalLineId, now(), now(), bankLineId]);
   });
 }
 
+/** Unpairs a statement line. One entered as an expense lets go of it too, or it would match itself again on the next look. */
 export function unmatchLine(db: Db, bankLineId: string): void {
   bankLine(db, bankLineId);
-  db.run("UPDATE bank_lines SET matched_line_id = NULL, matched_at = NULL, updated_at = ? WHERE id = ?", [now(), bankLineId]);
+  db.run("UPDATE bank_lines SET matched_line_id = NULL, matched_at = NULL, expense_id = NULL, updated_at = ? WHERE id = ?", [now(), bankLineId]);
 }
 
 const chargeInput = z.object({ accountId: z.string().min(1), vat: z.enum(BILL_VAT).default("none"), description: z.string().trim().min(1).max(200) });

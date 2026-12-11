@@ -106,15 +106,18 @@ describe("VAT returns", () => {
     expect((await getReturn("2026-11-01", "2026-11-30")).dueFils).toBe(-5000);
   });
 
-  it("bill cancelled after filing", async () => {
+  it("a bill in a filed period can't be voided", async () => {
     const g = await garage();
     const { app, bill, file, getReturn } = g;
     const b = await bill(40000);
     await g.later();
     await file("2026-09-01", "2026-09-30");
     await file("2026-10-01", "2026-10-31");
-    expect((await call(app, "POST", `/api/bills/${b.id}/cancel`, g.owner, { reason: "Entered twice" })).status).toBe(200);
-    expect((await getReturn("2026-11-01", "2026-11-30")).recoverableFils).toBe(-2000);
+    // Filing locks the period: a bill dated in it can't be voided (or edited, or deleted).
+    const res = await call(app, "POST", `/api/bills/${b.id}/cancel`, g.owner, { reason: "Entered twice" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/^The books are locked up to /);
+    expect((await getReturn("2026-11-01", "2026-11-30")).recoverableFils).toBe(0);
     const oct = await getReturn("2026-10-01", "2026-10-31");
     expect(oct.filed.figures.recoverableFils).toBe(2000);
     expect(oct.changedSinceFiled).toBe(false);

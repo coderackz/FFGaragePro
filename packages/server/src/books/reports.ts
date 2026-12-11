@@ -1,3 +1,4 @@
+import { hideEditHistory } from "./history";
 import { postedDepreciation, type AssetRow } from "../assets/register";
 import { dubaiDate, SYSTEM_ACCOUNTS as A, type AccountType } from "@ffgp/shared";
 import type { Db } from "../db";
@@ -87,22 +88,24 @@ export function balanceSheet(db: Db, asOf?: string) {
 }
 
 /** One account's entries in [from, to] with a running balance (debits − credits), optionally for one customer or supplier. */
-export function ledger(db: Db, q: { accountId?: string; from?: string; to?: string; customerId?: string; supplierId?: string }) {
+/** An account's lines with a running balance. Edit history (same-date edit reversals and what they reverse) is left out unless `history`. */
+export function ledger(db: Db, q: { accountId?: string; from?: string; to?: string; customerId?: string; supplierId?: string; history?: string }) {
   if (!q.accountId) throw badRequest("Choose an account");
   const to = ymdOr(q.to, today());
   const from = q.from ? ymdOr(q.from, to) : null;
   const filter = `l.account_id = :account AND (:customer IS NULL OR l.customer_id = :customer) AND (:supplier IS NULL OR l.supplier_id = :supplier)`;
   const params = { account: q.accountId, customer: q.customerId ?? null, supplier: q.supplierId ?? null, from, to };
   const openingFils = from
-    ? db.get<{ b: number | null }>(`SELECT SUM(l.debit_fils - l.credit_fils) AS b FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE ${filter} AND e.date < :from`, params)!.b ?? 0
+    ? db.get<{ b: number | null }>(`SELECT SUM(l.debit_fils - l.credit_fils) AS b FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE ${filter} AND e.date < :from`, { account: params.account, customer: params.customer, supplier: params.supplier, from })!.b ?? 0
     : 0;
   const lines = db.all<{ entry_id: string; number: string; date: string; narration: string; source_type: string; source_id: string | null; source_number: string | null; debit_fils: number; credit_fils: number; memo: string | null }>(
     `SELECT l.entry_id, e.number, e.date, e.narration, e.source_type, e.source_id, l.debit_fils, l.credit_fils, l.memo,
        COALESCE((SELECT number FROM documents WHERE id = e.source_id), (SELECT number FROM receipts WHERE id = e.source_id),
                 (SELECT supplier_invoice_no FROM goods_receipts WHERE id = e.source_id),
-  (SELECT number FROM supplier_returns WHERE id = e.source_id)) AS source_number
+  (SELECT number FROM supplier_returns WHERE id = e.source_id), (SELECT number FROM manual_journals WHERE id = e.source_id)) AS source_number
      FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-     WHERE ${filter} AND (:from IS NULL OR e.date >= :from) AND e.date <= :to ORDER BY e.date, e.series, e.seq, l.position`,
+     WHERE ${filter} AND (:from IS NULL OR e.date >= :from) AND e.date <= :to ${q.history === "1" ? "" : `AND ${hideEditHistory()}`}
+     ORDER BY e.date, e.series, e.seq, l.position`,
     params,
   );
   let running = openingFils;
@@ -117,11 +120,11 @@ export function ledger(db: Db, q: { accountId?: string; from?: string; to?: stri
 }
 
 /** Posted journals, newest first, with their total. */
-export function journals(db: Db, q: { from?: string; to?: string; sourceType?: string; q?: string }) {
+export function journals(db: Db, q: { from?: string; to?: string; sourceType?: string; q?: string; history?: string }) {
   const rows = db.all<Parameters<typeof entryOut>[1] & { total: number }>(
     `${ENTRY_SELECT.replace("FROM journal_entries e", ", (SELECT SUM(debit_fils) FROM journal_lines WHERE entry_id = e.id) AS total FROM journal_entries e")}
      WHERE (:from IS NULL OR e.date >= :from) AND (:to IS NULL OR e.date <= :to) AND (:type IS NULL OR e.source_type = :type)
-       AND (:q IS NULL OR e.number LIKE :like OR e.narration LIKE :like)
+       AND (:q IS NULL OR e.number LIKE :like OR e.narration LIKE :like) ${q.history === "1" ? "" : `AND ${hideEditHistory()}`}
      ORDER BY e.date DESC, e.series DESC, e.seq DESC LIMIT 500`,
     { from: q.from || null, to: q.to || null, type: q.sourceType || null, q: q.q || null, like: `%${q.q ?? ""}%` },
   );

@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { HttpError, LoginThrottle, newId, postPending, SCHEMA_VERSION, takeNumber, verifyPassword } from "@ffgp/server";
 import { NUMBER_KINDS, GARAGE_HEADER, normalizeGarageCode } from "@ffgp/shared";
-import { applyAtCloud, changesFor, forgetPushed, issuesFor, maxSeq, SYNC_TABLES } from "@ffgp/sync";
+import { applyAtCloud, changesFor, forgetPushed, issuesFor, maxSeq, moreAfter, SYNC_TABLES } from "@ffgp/sync";
 import type { AdminDb, DeviceRow, GarageRow } from "./admin-db";
 import type { GarageApp, GarageHost } from "./garages";
 import { signLicence, type LicenceKey } from "./licence-token";
@@ -232,7 +232,7 @@ export function syncRoutes(
       const device = deviceOf(req, g);
       const input = pullSchema.parse(req.query);
       checkSchema(input.schema);
-      const { entries, issues } = await withGarage(g, (a) => ({
+      const { entries, more, issues } = await withGarage(g, (a) => ({
         posted: (() => {
           try {
             return postPending(a.db);
@@ -241,11 +241,15 @@ export function syncRoutes(
             return 0;
           }
         })(),
-        entries: changesFor(a.db, input.since, device.device_code, input.limit),
+        ...(() => {
+          const entries = changesFor(a.db, input.since, device.device_code, input.limit);
+          // A page is cut short by size as well as by count: more is whatever is still waiting after it.
+          return { entries, more: entries.length > 0 && moreAfter(a.db, entries.at(-1)!.seq, device.device_code) };
+        })(),
         issues: issuesFor(a.db, device.device_code, input.issuesSince),
       }));
       admin.synced(device, now());
-      return { entries, more: entries.length === input.limit, licence: licence(g), issues: issues.issues, issuesSeq: issues.lastId };
+      return { entries, more, licence: licence(g), issues: issues.issues, issuesSeq: issues.lastId };
     });
 
     scope.post("/api/cloud/sync/numbers", async (req) => {

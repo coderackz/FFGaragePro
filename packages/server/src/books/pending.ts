@@ -2,7 +2,7 @@ import { now, type Db } from "../db";
 import { getSettings } from "../settings";
 import { postEntry, type PostInput } from "./post";
 import {
-  postCancelledJobs, postCogs, postUncancelledJobs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, type PostCtx,
+  postCancelledJobs, postCogs, postUncancelledJobs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, postManualJournals, type PostCtx,
 } from "./rules";
 
 /** Changes on this database connection when it last had nothing left to post: nothing changed since, nothing to do. */
@@ -21,18 +21,17 @@ export const BATCH = 500;
 /** Settled until something changes, or a month ends (depreciation falls due with no change at all). */
 const settledKey = (db: Db) => `${changes(db)}:${new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 7)}`;
 
-export function postPending(db: Db, o: { limit?: number } = {}): number {
-  if (settled.get(db) === settledKey(db)) return 0;
+/**
+ * How events post at the place that keeps the books: an event that can't post is recorded in `book_failures` (Books
+ * health lists it) and the others carry on; `full()` once `limit` entries are posted. Needs a books start date.
+ */
+export function postContext(db: Db, limit = BATCH): PostCtx & { posted: () => number } {
   const books = getSettings(db).books;
-  if (!books.startDate) {
-    settled.set(db, settledKey(db));
-    return 0;
-  }
-  const limit = o.limit ?? BATCH;
   let posted = 0;
-  const ctx: PostCtx = {
-    db, start: books.startDate, methodAccounts: books.methodAccounts,
+  return {
+    db, start: books.startDate ?? "0000-01-01", methodAccounts: books.methodAccounts,
     full: () => posted >= limit,
+    posted: () => posted,
     post: (e: PostInput) => {
       const key = e.postKey ?? null;
       try {
@@ -50,6 +49,17 @@ export function postPending(db: Db, o: { limit?: number } = {}): number {
       }
     },
   };
+}
+
+export function postPending(db: Db, o: { limit?: number } = {}): number {
+  if (settled.get(db) === settledKey(db)) return 0;
+  const books = getSettings(db).books;
+  if (!books.startDate) {
+    settled.set(db, settledKey(db));
+    return 0;
+  }
+  const limit = o.limit ?? BATCH;
+  const ctx = postContext(db, limit);
   db.tx(() => {
     postSalesDocuments(ctx);
     postReceipts(ctx);
@@ -66,6 +76,7 @@ export function postPending(db: Db, o: { limit?: number } = {}): number {
     postSupplierBills(ctx);
     postSupplierPayments(ctx);
     postExpenses(ctx);
+    postManualJournals(ctx);
     postMoneyMovements(ctx);
     postDepreciation(ctx);
     postDisposals(ctx);
@@ -76,6 +87,7 @@ export function postPending(db: Db, o: { limit?: number } = {}): number {
     postSettlements(ctx);
     postStockCorrection(ctx);
   });
+  const posted = ctx.posted();
   if (posted < limit) settled.set(db, settledKey(db));
   return posted;
 }

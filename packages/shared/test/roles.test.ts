@@ -16,8 +16,8 @@ const swapDoc = (set: string[]): string[] => set.flatMap((a) => (a === "document
 const sorted = (s: Iterable<string>) => [...s].sort();
 
 describe("starter roles", () => {
-  it("Admin / Accountant is today's accountant plus the views", () => {
-    const want = [...swapDoc(TODAY_ACCOUNTANT), "customers.view", "jobs.view", "invoices.view", "payments.view", "inventory.view", "purchases.view", "payables.view", "books.view", "payroll.view", "reports.view"];
+  it("Admin / Accountant is today's accountant plus the views (and Delete & void in Books, with Books like Zoho)", () => {
+    const want = [...swapDoc(TODAY_ACCOUNTANT), "books.delete", "customers.view", "jobs.view", "invoices.view", "payments.view", "inventory.view", "purchases.view", "payables.view", "books.view", "payroll.view", "reports.view"];
     expect(sorted(actionsFor("accountant", builtIn("accountant").permissions))).toEqual(sorted(new Set(want)));
   });
   it("Service Advisor is today's advisor plus the views", () => {

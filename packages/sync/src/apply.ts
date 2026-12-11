@@ -1,11 +1,13 @@
 import { OWNER_ROLE_ID } from "@ffgp/shared";
-import { adoptAddressText, legacyPaymentReceipt, newId, recomposeAddress, reconcileDocumentStock, releaseOverpayment, type Db } from "@ffgp/server";
+import { adoptAddressText, legacyPaymentReceipt, newId, recomposeAddress, reconcileDocumentStock, releaseOverpayment, retotalExpense, settleSupplier, writeBillLines, type Db } from "@ffgp/server";
+import { formatAED } from "@ffgp/shared";
 import { changesSince, columns, ownOrigin, syncedColumns, type ChangeEntry, type Row } from "./capture";
 import { recomputeDocument, recomputePart, recomputePurchaseOrder } from "./recompute";
 import { numState, setState } from "./state";
 import { tableInfo, type SyncTable } from "./tables";
 
-export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing" | "cancel_dropped" | "delete_archived";
+export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing" | "cancel_dropped" | "delete_archived"
+  | "allocation_trimmed" | "void_undone" | "edit_on_deleted" | "delete_refused";
 
 export interface SyncIssue {
   id: string;
@@ -73,7 +75,11 @@ interface Ctx {
   from: string;
   own: string;
   issues: SyncIssue[];
-  touched: { parts: Set<string>; docs: Set<string>; pos: Set<string>; addresses: Map<string, TouchedAddress>; uncancelled: Set<string> };
+  touched: {
+    parts: Set<string>; docs: Set<string>; pos: Set<string>; addresses: Map<string, TouchedAddress>; uncancelled: Set<string>;
+    /** Suppliers whose bills, payments or allocations changed; expenses that changed. */
+    suppliers: Set<string>; expenses: Set<string>;
+  };
   /** Work to do once the row is written (logging the cloud's own version of it). */
   afterWrite: (() => void)[];
 }
@@ -454,6 +460,12 @@ function touch(c: Ctx, table: string, row: Row | null, rowId: string): void {
     for (const d of c.db.all<{ document_id: string }>("SELECT DISTINCT document_id FROM document_lines WHERE unit_ids_json LIKE ?", [`%${rowId}%`])) s.docs.add(d.document_id);
   }
   if ((table === "receipt_allocations" || table === "payments") && row?.document_id) s.docs.add(String(row.document_id));
+  if ((table === "supplier_bills" || table === "supplier_payments") && row?.supplier_id) s.suppliers.add(String(row.supplier_id));
+  if (table === "supplier_allocations" && row?.payment_id) {
+    const p = c.db.get<{ supplier_id: string }>("SELECT supplier_id FROM supplier_payments WHERE id = ?", [String(row.payment_id)]);
+    if (p) s.suppliers.add(p.supplier_id);
+  }
+  if (table === "expenses") s.expenses.add(rowId);
   if (table === "purchase_orders") s.pos.add(rowId);
   if ((table === "po_lines" || table === "goods_receipts") && row?.po_id) s.pos.add(String(row.po_id));
   if (table === "goods_receipt_lines" && row?.po_line_id) {
@@ -507,6 +519,15 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
       archiveInstead(c, t, e.rowId, current);
       return false;
     }
+    // Only a draft bill or journal is deleted for good. One another place has since entered (opened, published, paid)
+    // stays: the cloud sends its copy back to the place that deleted the draft.
+    if (c.mode === "cloud" && (t.name === "supplier_bills" || t.name === "manual_journals") && current.status !== "draft") {
+      logOwn(c, t, e.rowId, syncedColumns(c.db, t));
+      addIssue(c, "delete_refused", t.name, e.rowId, `${itemLabel(t.name, current)} had been entered on another computer, so deleting it on ${c.from} was undone.`);
+      return false;
+    }
+    // A draft bill deleted for good: this database's own copy of its lines goes first.
+    if (t.name === "supplier_bills") c.db.run("DELETE FROM supplier_bill_lines WHERE bill_id = ?", [e.rowId]);
     c.db.run(`DELETE FROM ${q(t.name)} WHERE ${q(t.key)} = ?`, [e.rowId]);
     touch(c, t.name, current, e.rowId);
     return true;
@@ -539,6 +560,16 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
   if (c.mode === "pc" && !current && t.name === "documents" && data.source_id != null && e.changed && !e.changed.includes("source_id")) values.source_id = null;
 
   if (c.mode === "cloud" && t.name === "documents" && refereeCancel(c, t, e.rowId, data, values, current)) return false;
+  // A bill, expense, payment or journal deleted here keeps deleted: an edit made elsewhere before the delete was known
+  // isn't applied (the delete goes back to the place the edit came from).
+  if (c.mode === "cloud" && EDITABLE.has(t.name) && current?.deleted_at && !("deleted_at" in values)
+    && Object.keys(values).some((k) => k !== "updated_at" && !same(current[k], values[k]))) {
+    logOwn(c, t, e.rowId, ["deleted_at", "deleted_by"]);
+    addIssue(c, "edit_on_deleted", t.name, e.rowId, `${itemLabel(t.name, current)} had been deleted on another computer, so changes from ${c.from} were not applied.`, {
+      fields: values,
+    });
+    return false;
+  }
   // Issued invoices are refereed by the cloud; a PC takes the cloud's version (its own unpushed fields aside).
   if (c.mode === "cloud" && t.name === "documents" && current && isFrozen(c.db, e.rowId)) {
     const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
@@ -595,6 +626,8 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     if (ref) revive(c, to, String(ref));
   }
   upsert(c, t, e.rowId, data, values, current);
+  // A bill's lines are kept with it (lines_json); each database keeps its own copy in supplier_bill_lines.
+  if (t.name === "supplier_bills" && ("lines_json" in values || !current)) writeBillLines(c.db, e.rowId);
   // An old payment that was still waiting to sync when the update arrived: the receipt the migration would have made.
   if (t.name === "payments" && !current) legacyPaymentReceipt(c.db, data as Parameters<typeof legacyPaymentReceipt>[1]);
   for (const fn of c.afterWrite.splice(0)) fn();
@@ -616,6 +649,8 @@ const TABLE_LABELS: Record<string, string> = {
   parts: "a part", suppliers: "a supplier", documents: "a document", purchase_orders: "a purchase order", po_lines: "a purchase order line",
   document_lines: "a document's lines", payments: "a payment", receipts: "a receipt", receipt_allocations: "a payment allocation", document_prints: "a print record", audit_log: "an activity log entry", goods_receipts: "a delivery", goods_receipt_lines: "a delivery line",
   stock_movements: "a stock movement", promo_codes: "a promo code", message_templates: "a message template", roles: "a role",
+  supplier_bills: "a bill", expenses: "an expense", supplier_payments: "a supplier payment", supplier_allocations: "a payment allocation",
+  manual_journals: "a manual journal", attachments: "an attachment",
 };
 
 /** Why a change didn't fit, in words an owner can act on (the database's own message stays in the issue's detail). */
@@ -671,8 +706,48 @@ function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) 
     // The cloud referees: an invoice now paid more than it owes (payments or a credit note from two places) gives the
     // excess back as the customer's credit — its own change, so every PC hears of it.
     for (const id of c.touched.docs) releaseOverpayment(c.db, id, null);
+    for (const id of c.touched.expenses) retotalExpense(c.db, id);
+    for (const id of c.touched.suppliers) settleSuppliers(c, id);
   }
   return applied;
+}
+
+/** Bills, expenses, supplier payments and manual journals: edited and deleted in place (deleted_at), refereed at the cloud. */
+const EDITABLE = new Set(["supplier_bills", "expenses", "supplier_payments", "manual_journals"]);
+function itemLabel(table: string, row: Row): string {
+  if (table === "supplier_bills") return `Bill ${String(row.supplier_invoice_no)}`;
+  if (table === "expenses") return `Expense ${String(row.number)}`;
+  if (table === "supplier_payments") return `Payment ${String(row.number)}`;
+  return `Journal ${row.number ? String(row.number) : "(draft)"}`;
+}
+
+/** The place whose change last did this to a row (its origin), or null when it was the cloud's own. */
+function whoChanged(c: Ctx, table: string, rowId: string, filter: string): string | null {
+  const r = c.db.get<{ origin: string }>(
+    `SELECT origin FROM change_log WHERE table_name = ? AND row_id = ? AND origin <> ? AND ${filter} ORDER BY seq DESC LIMIT 1`, [table, rowId, c.own]);
+  return r?.origin ?? null;
+}
+
+/**
+ * The cloud settles a supplier after changes from two places (see settleSupplier): a voided or deleted bill paid
+ * elsewhere is open again, and allocations that no longer fit are cut back. Each one is an issue for the place whose
+ * change didn't stand; the corrections are the cloud's own changes, so every PC hears of them.
+ */
+function settleSuppliers(c: Ctx, supplierId: string): void {
+  const s = settleSupplier(c.db, supplierId);
+  const billNo = (id: string) => c.db.get<{ n: string }>("SELECT supplier_invoice_no AS n FROM supplier_bills WHERE id = ?", [id])?.n ?? "";
+  for (const id of s.revived) {
+    const device = whoChanged(c, "supplier_bills", id, `op = 'update' AND (changed LIKE '%"status"%' OR changed LIKE '%"deleted_at"%')`);
+    addIssue(c, "void_undone", "supplier_bills", id, `Bill ${billNo(id)} was paid on another computer, so it is open again.`, null, newId(), device);
+  }
+  for (const t of s.trimmed) {
+    const payment = c.db.get<{ n: string }>("SELECT number AS n FROM supplier_payments WHERE id = ?", [t.paymentId])?.n ?? "";
+    const target = t.target === "bill" ? `bill ${billNo(t.id)}`
+      : t.target === "goods_receipt" ? `parts received ${c.db.get<{ n: string | null }>("SELECT supplier_invoice_no AS n FROM goods_receipts WHERE id = ?", [t.id])?.n ?? ""}`
+      : "the opening balance";
+    const device = whoChanged(c, "supplier_allocations", t.allocationId, "op = 'insert'");
+    addIssue(c, "allocation_trimmed", "supplier_payments", t.paymentId, `${formatAED(t.fils)} of payment ${payment} no longer fit ${target}; it stays as an advance.`, t, newId(), device);
+  }
 }
 
 /**
@@ -740,7 +815,7 @@ const newCtx = (db: Db, mode: Ctx["mode"], from: string): Ctx => ({
   from,
   own: ownOrigin(db),
   issues: [],
-  touched: { parts: new Set(), docs: new Set(), pos: new Set(), addresses: new Map(), uncancelled: new Set() },
+  touched: { parts: new Set(), docs: new Set(), pos: new Set(), addresses: new Map(), uncancelled: new Set(), suppliers: new Set(), expenses: new Set() },
   afterWrite: [],
 });
 

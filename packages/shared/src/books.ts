@@ -114,3 +114,12 @@ export const journalDraftSchema = z
     path: ["lines"],
   });
 export type JournalDraftInput = z.infer<typeof journalDraftSchema>;
+/** A manual journal as saved: a draft (needn't balance yet) or published (balanced, posts). */
+export const MANUAL_JOURNAL_STATUSES = ["draft", "published"] as const;
+export const manualJournalSchema = z.object({
+  status: z.enum(MANUAL_JOURNAL_STATUSES),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-01-31"),
+  narration: z.string().trim().max(300).default(""),
+  lines: z.array(journalLineSchema).max(200).default([]),
+});
+export type ManualJournalInput = z.infer<typeof manualJournalSchema>;

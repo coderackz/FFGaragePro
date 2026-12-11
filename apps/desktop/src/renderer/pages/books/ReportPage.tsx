@@ -32,13 +32,15 @@ export function ReportPage({ kind }: { kind: ReportKind }) {
   const from = params.get("from") ?? `${t.slice(0, 8)}01`;
   const to = params.get("to") ?? t;
   const accountId = params.get("accountId") ?? "";
+  // Edits and deletes are reversed and posted again: the pairs on the same date are left out unless asked for.
+  const history = params.get("history") === "1";
   const set = (k: string, v: string) => setParams((p) => { p.set(k, v); return p; }, { replace: true });
   const accounts = useApi<{ accounts: Account[] }>(kind === "ledger" ? "/api/books/accounts" : null);
 
   const path = kind === "trial-balance" ? `/api/books/trial-balance?asOf=${asOf}`
     : kind === "balance-sheet" ? `/api/books/balance-sheet?asOf=${asOf}`
     : kind === "profit-loss" ? `/api/books/profit-loss?from=${from}&to=${to}`
-    : accountId ? `/api/books/ledger?accountId=${accountId}&from=${from}&to=${to}${params.get("customerId") ? `&customerId=${params.get("customerId")}` : ""}` : null;
+    : accountId ? `/api/books/ledger?accountId=${accountId}&from=${from}&to=${to}${params.get("customerId") ? `&customerId=${params.get("customerId")}` : ""}${history ? "&history=1" : ""}` : null;
   const { data, error } = useApi<any>(path);
 
   const range = kind === "trial-balance" || kind === "balance-sheet" ? `As at ${day(asOf)}` : `${day(from)} to ${day(to)}`;
@@ -72,6 +74,11 @@ export function ReportPage({ kind }: { kind: ReportKind }) {
             <Field label="From"><Input type="date" value={from} max={to} onChange={(e) => set("from", e.target.value)} aria-label="From" /></Field>
             <Field label="To"><Input type="date" value={to} onChange={(e) => set("to", e.target.value)} aria-label="To" /></Field>
           </>
+        )}
+        {kind === "ledger" && (
+          <label className="mb-2 flex items-center gap-2 text-sm text-zinc-700">
+            <input type="checkbox" checked={history} onChange={(e) => set("history", e.target.checked ? "1" : "")} /> Show edit history
+          </label>
         )}
       </div>
       {error ? <Empty title="Couldn't load the report">{error}</Empty> : !path ? <Empty title="Choose an account" /> : !data ? <Spinner /> : (

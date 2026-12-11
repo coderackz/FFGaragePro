@@ -1,4 +1,12 @@
 {
+  "DELETE /api/attachments/:id": {
+    "accountant": false,
+    "advisor": false
+  },
+  "DELETE /api/bills/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/books/drafts/:id": {
     "accountant": false,
     "advisor": true
@@ -19,12 +27,24 @@
     "accountant": false,
     "advisor": false
   },
+  "DELETE /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "DELETE /api/manual-journals/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/network/devices/:id": {
     "accountant": true,
     "advisor": true
   },
   "DELETE /api/roles/:id": {
     "accountant": true,
+    "advisor": true
+  },
+  "DELETE /api/supplier-payments/:id": {
+    "accountant": false,
     "advisor": true
   },
   "DELETE /api/vehicles/:id": {
@@ -42,6 +62,14 @@
   "GET /api/assets/:id": {
     "accountant": false,
     "advisor": true
+  },
+  "GET /api/attachments": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/attachments/:id": {
+    "accountant": false,
+    "advisor": false
   },
   "GET /api/audit": {
     "accountant": true,
@@ -155,11 +183,19 @@
     "accountant": false,
     "advisor": true
   },
+  "GET /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "GET /api/expenses/:id/photo": {
     "accountant": false,
     "advisor": true
   },
   "GET /api/health": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/history/:entity/:id": {
     "accountant": false,
     "advisor": false
   },
@@ -176,6 +212,14 @@
     "advisor": true
   },
   "GET /api/inventory/suggested-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/manual-journals": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/manual-journals/:id": {
     "accountant": false,
     "advisor": true
   },
@@ -339,6 +383,10 @@
     "accountant": false,
     "advisor": true
   },
+  "GET /api/supplier-payments/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "GET /api/supplier-returns": {
     "accountant": false,
     "advisor": true
@@ -491,6 +539,10 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/attachments": {
+    "accountant": false,
+    "advisor": false
+  },
   "POST /api/auth/login": {
     "accountant": false,
     "advisor": false
@@ -516,6 +568,18 @@
     "advisor": true
   },
   "POST /api/bills/:id/cancel": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/:id/void": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/bills/bulk": {
     "accountant": false,
     "advisor": true
   },
@@ -655,11 +719,35 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/expenses/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/expenses/bulk": {
+    "accountant": false,
+    "advisor": true
+  },
   "POST /api/inventory/levels": {
     "accountant": true,
     "advisor": true
   },
   "POST /api/inventory/suggested-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/:id/reverse": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/bulk": {
     "accountant": false,
     "advisor": true
   },
@@ -863,6 +951,10 @@
     "accountant": false,
     "advisor": true
   },
+  "PUT /api/bills/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "PUT /api/documents/:id/discount": {
     "accountant": false,
     "advisor": false
@@ -870,6 +962,14 @@
   "PUT /api/documents/:id/lines": {
     "accountant": false,
     "advisor": false
+  },
+  "PUT /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/manual-journals/:id": {
+    "accountant": false,
+    "advisor": true
   },
   "PUT /api/money-accounts/:id/mapping": {
     "accountant": false,
@@ -889,6 +989,14 @@
   },
   "PUT /api/settings/messages/password": {
     "accountant": true,
+    "advisor": true
+  },
+  "PUT /api/supplier-payments/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/supplier-payments/:id/allocations": {
+    "accountant": false,
     "advisor": true
   },
   "PUT /api/vehicles/:id/files/:kind": {

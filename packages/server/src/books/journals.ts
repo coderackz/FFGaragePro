@@ -38,9 +38,15 @@ const draftOut = (d: DraftRow) => ({
 });
 export type DraftOut = ReturnType<typeof draftOut>;
 
-export const listDrafts = (db: Db) => db.all<DraftRow>("SELECT * FROM journal_drafts ORDER BY updated_at DESC").map(draftOut);
+// Manual journal drafts are manual journals (status draft); the opening balances draft stays in journal_drafts.
+const MANUAL_DRAFTS = "SELECT id, 'manual' AS kind, date, narration, lines_json, created_by, created_at, updated_at FROM manual_journals WHERE status = 'draft' AND deleted_at IS NULL";
+export const listDrafts = (db: Db) =>
+  db.all<DraftRow>(`SELECT * FROM (SELECT id, kind, date, narration, lines_json, created_by, created_at, updated_at FROM journal_drafts UNION ALL ${MANUAL_DRAFTS}) ORDER BY updated_at DESC`)
+    .map(draftOut);
+/** Whether this draft is a manual journal (kept in manual_journals). */
+export const isManualDraft = (db: Db, id: string) => !!db.get(`${MANUAL_DRAFTS} AND id = ?`, [id]);
 const getDraft = (db: Db, id: string) => {
-  const d = db.get<DraftRow>("SELECT * FROM journal_drafts WHERE id = ?", [id]);
+  const d = db.get<DraftRow>("SELECT * FROM journal_drafts WHERE id = ?", [id]) ?? db.get<DraftRow>(`${MANUAL_DRAFTS} AND id = ?`, [id]);
   return d ? draftOut(d) : null;
 };
 
@@ -48,9 +54,15 @@ export function createDraft(db: Db, input: unknown, userId: string): DraftOut {
   const d = draftSchema.parse(input);
   const id = newId();
   const t = now();
-  db.run("INSERT INTO journal_drafts (id, kind, date, narration, lines_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-    id, d.kind, d.date, d.narration, JSON.stringify(d.lines), userId, t, t,
-  ]);
+  if (d.kind === "manual") {
+    db.run("INSERT INTO manual_journals (id, date, narration, lines_json, status, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?)", [
+      id, d.date, d.narration, JSON.stringify(d.lines), userId, t, userId, t,
+    ]);
+  } else {
+    db.run("INSERT INTO journal_drafts (id, kind, date, narration, lines_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+      id, d.kind, d.date, d.narration, JSON.stringify(d.lines), userId, t, t,
+    ]);
+  }
   return getDraft(db, id)!;
 }
 
@@ -58,13 +70,14 @@ export function updateDraft(db: Db, id: string, input: unknown): DraftOut {
   const d = getDraft(db, id);
   if (!d) throw notFound("Draft not found");
   const p = draftPatch.parse(input);
-  db.run("UPDATE journal_drafts SET date = ?, narration = ?, lines_json = ?, updated_at = ? WHERE id = ?", [
+  db.run(`UPDATE ${d.kind === "manual" ? "manual_journals" : "journal_drafts"} SET date = ?, narration = ?, lines_json = ?, updated_at = ? WHERE id = ?`, [
     p.date ?? d.date, p.narration ?? d.narration, JSON.stringify(p.lines ?? d.lines), now(), id,
   ]);
   return getDraft(db, id)!;
 }
 
 export function deleteDraft(db: Db, id: string): void {
+  if (db.run("DELETE FROM manual_journals WHERE id = ? AND status = 'draft'", [id])) return;
   if (!db.run("DELETE FROM journal_drafts WHERE id = ?", [id])) throw notFound("Draft not found");
 }
 
@@ -75,7 +88,7 @@ interface EntryRow {
 }
 const SOURCE_NUMBER = `COALESCE((SELECT number FROM documents WHERE id = e.source_id), (SELECT number FROM receipts WHERE id = e.source_id),
   (SELECT supplier_invoice_no FROM goods_receipts WHERE id = e.source_id),
-  (SELECT number FROM supplier_returns WHERE id = e.source_id))`;
+  (SELECT number FROM supplier_returns WHERE id = e.source_id), (SELECT number FROM manual_journals WHERE id = e.source_id))`;
 export const ENTRY_SELECT = `SELECT e.*, u.name AS created_by_name, (SELECT r.id FROM journal_entries r WHERE r.reverses_id = e.id) AS reversed_by,
   ${SOURCE_NUMBER} AS source_number FROM journal_entries e LEFT JOIN users u ON u.id = e.created_by`;
 
@@ -147,7 +160,7 @@ function checkVatBox(l: JournalLineInput, accountType: string, isMoney: boolean)
 /** Accounts a "VAT transfer" journal moves between (VAT from before the books, brought into VAT payable). */
 const VAT_ACCOUNTS = new Set([SYSTEM_ACCOUNTS.vat_output.id, SYSTEM_ACCOUNTS.vat_input.id, SYSTEM_ACCOUNTS.vat_payable.id]);
 
-function checkAccounts(db: Db, lines: JournalLineInput[], opening: boolean): void {
+export function checkAccounts(db: Db, lines: JournalLineInput[], opening: boolean): void {
   // Moving VAT between the VAT accounts changes no return (it shows as "not in any box") and no invoice's VAT.
   const vatTransfer = lines.every((l) => VAT_ACCOUNTS.has(l.accountId));
   for (const l of lines) {

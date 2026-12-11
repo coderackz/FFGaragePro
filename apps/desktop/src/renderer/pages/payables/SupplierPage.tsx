@@ -1,7 +1,7 @@
 import { dubaiDate } from "@ffgp/shared";
 import { ArrowLeft, Banknote, Pencil, Plus, Sheet } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { exportXlsx } from "../../books/export";
 import { SupplierFormModal } from "../../components/inventoryForms";
@@ -12,7 +12,6 @@ import { formatAED, formatDate } from "../../lib/format";
 import type { Supplier } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
 import { METHOD_LABELS, type MoneyAccount, type OpenItem, type SupplierPayment } from "../../payables/types";
-import { BillEditor } from "./BillsPage";
 
 const day = (ymd: string) => formatDate(`${ymd}T00:00:00.000Z`);
 const today = () => dubaiDate(new Date().toISOString());
@@ -20,12 +19,12 @@ const today = () => dubaiDate(new Date().toISOString());
 /** One supplier's money: what we owe and what's due, bills and parts received, payments, statement, and Pay. */
 export function SupplierPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { can } = useAuth();
   const supplier = useApi<{ supplier: Supplier }>(`/api/suppliers/${id}`);
   const items = useApi<{ items: OpenItem[] }>(`/api/suppliers/${id}/open-items`);
   const payments = useApi<{ payments: SupplierPayment[] }>(`/api/supplier-payments?supplierId=${id}`);
   const [paying, setPaying] = useState(false);
-  const [billing, setBilling] = useState(false);
   const [editing, setEditing] = useState(false);
   const reload = () => { void supplier.reload(); void items.reload(); void payments.reload(); };
   if (!supplier.data) return <Spinner />;
@@ -58,7 +57,7 @@ export function SupplierPage() {
           {/* The supplier's details are Purchases'; bills and payments are Bills, expenses & bank. */}
           {can("purchases.manage") && <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>}
           <Button icon={<Sheet className="size-4" />} onClick={() => void statement()}>Statement</Button>
-          {can("payables.manage") && <Button icon={<Plus className="size-4" />} onClick={() => setBilling(true)}>New bill</Button>}
+          {can("payables.manage") && <Button icon={<Plus className="size-4" />} onClick={() => navigate(`/bills/new?supplierId=${s.id}`)}>New bill</Button>}
           {can("payables.manage") && <Button variant="primary" icon={<Banknote className="size-4" />} onClick={() => setPaying(true)}>Pay supplier</Button>}
         </>}
       />
@@ -78,7 +77,7 @@ export function SupplierPage() {
           ]} />
       </Card>
       <Card title="Payments" padded={false}>
-        <Table rows={payments.data?.payments ?? []} rowKey={(p) => p.id} empty={<div className="px-4 py-3 text-sm text-zinc-600">No payments yet</div>}
+        <Table rows={payments.data?.payments ?? []} rowKey={(p) => p.id} onRowClick={(p) => navigate(`/payments-made?id=${p.id}`)} empty={<div className="px-4 py-3 text-sm text-zinc-600">No payments yet</div>}
           columns={[
             { header: "Number", cell: (p) => <span className="font-mono text-[13px]">{p.number}</span> },
             { header: "Date", cell: (p) => day(p.paidAt) },
@@ -88,7 +87,6 @@ export function SupplierPage() {
           ]} />
       </Card>
       <PaySupplierDialog open={paying} supplier={s} owedFils={Math.max(balance, 0)} onClose={() => setPaying(false)} onDone={reload} />
-      <BillEditor open={billing} supplierId={s.id} onClose={() => setBilling(false)} onSaved={reload} />
       <SupplierFormModal open={editing} supplier={s} onClose={() => setEditing(false)} onSaved={reload} />
     </>
   );
@@ -101,7 +99,11 @@ async function fetchStatement(id: string, from: string, to: string) {
 }
 
 /** Pay a supplier: split across what's owed, oldest due first; anything over is kept as an advance. */
-export function PaySupplierDialog({ open, supplier, owedFils, onClose, onDone }: { open: boolean; supplier: Supplier; owedFils: number; onClose: () => void; onDone: () => void }) {
+export function PaySupplierDialog({ open, supplier, owedFils, bill, onClose, onDone }: {
+  open: boolean; supplier: Pick<Supplier, "id" | "name">; owedFils: number; onClose: () => void; onDone: () => void;
+  /** Paying one bill ("Record payment" on it): the payment goes against it; anything over is kept as an advance. */
+  bill?: { id: string; number: string };
+}) {
   const accounts = useApi<{ accounts: MoneyAccount[] }>(open ? "/api/money-accounts" : null);
   const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState("bank_transfer");
@@ -121,6 +123,7 @@ export function PaySupplierDialog({ open, supplier, owedFils, onClose, onDone }:
       const { payment } = await post<{ payment: SupplierPayment }>("/api/supplier-payments", {
         supplierId: supplier.id, amountFils: amount, method, paidFromAccountId: from, reference: reference || null, paidAt,
         chequeNo: method === "cheque" ? chequeNo || null : null, chequeDate: method === "cheque" && chequeDate ? chequeDate : null,
+        ...(bill ? { allocations: [{ target: "bill", id: bill.id, amountFils: Math.min(amount, owedFils) }] } : {}),
       });
       toast.success(`${payment.number} saved${payment.unallocatedFils ? `: ${formatAED(payment.unallocatedFils)} kept as an advance` : ""}`);
       onDone();
@@ -132,7 +135,7 @@ export function PaySupplierDialog({ open, supplier, owedFils, onClose, onDone }:
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title={`Pay ${supplier.name}`}
+    <Modal open={open} onClose={onClose} title={bill ? `Pay bill ${bill.number}` : `Pay ${supplier.name}`}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={amount <= 0 || !from} onClick={() => void pay()}>Pay {formatAED(amount)}</Button></>}>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Amount (AED)" hint={owedFils ? `Owed: ${formatAED(owedFils)}` : "Nothing owed: this is an advance"}><MoneyInput fils={amount} onChange={setAmount} aria-label="Amount" /></Field>

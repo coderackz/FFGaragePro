@@ -1,3 +1,4 @@
+import { attachmentRoutes } from "./routes/attachments";
 import { hostname } from "node:os";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
@@ -146,12 +147,13 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   reportRoutes(app, db);
   receiptRoutes(app, db, options.numbers);
   const outbox = options.sendsMessages ? startOutbox(db, { mailerFor: () => mailerFor(db), ...options.sendsMessages }) : null;
-  bookRoutes(app, db, { posts: !!options.postsBooks });
+  bookRoutes(app, db, { posts: !!options.postsBooks, numbers: options.numbers });
   payablesRoutes(app, db, { posts: !!options.postsBooks, numbers: options.numbers });
   vatRoutes(app, db, { posts: !!options.postsBooks });
   payrollRoutes(app, db, { posts: !!options.postsBooks });
   assetRoutes(app, db);
   templateRoutes(app, db);
+  attachmentRoutes(app, db);
   promoRoutes(app, db);
   integrationRoutes(app, db, options.integrations);
   const integrations = options.integrations ? integrationRunner(db, options.integrations, accountingPushers(options.integrations)) : null;

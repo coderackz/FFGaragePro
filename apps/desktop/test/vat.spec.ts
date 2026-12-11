@@ -50,8 +50,8 @@ test("a VAT return from the books, filed and locked", async ({ page, request }) 
   await page.getByLabel("VAT box, line 1").selectOption({ label: "1 Adjustment (sales VAT)" });
   await page.getByLabel("Account, line 2").selectOption({ label: "1020 Bank" });
   await page.getByLabel("Credit, line 2").fill("10");
-  await page.getByRole("button", { name: "Post" }).click();
-  await expect(page.getByRole("heading", { name: /^JV-\d+/ })).toBeVisible();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByTestId("detail-title")).toHaveText(/^MJ-\d+/);
   await expect(page.getByText("1 Adjustment (sales VAT)")).toBeVisible();
 
   // The return opens on the oldest due period (the one that can be filed): nothing in it, file it.
@@ -87,11 +87,12 @@ test("a VAT return from the books, filed and locked", async ({ page, request }) 
   await page.getByRole("button", { name: "Record the refund" }).click();
   await expect(page.getByLabel("Narration")).toHaveValue(/VAT refund received/);
   await expect(page.getByLabel("Debit, line 2")).toHaveValue("60.00");
-  await page.getByRole("button", { name: "Post" }).click();
-  await expect(page.getByRole("heading", { name: /^JV-\d+/ })).toBeVisible();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByTestId("detail-title")).toHaveText(/^MJ-\d+/);
 
   await nav(page, "Books");
   await page.getByRole("link", { name: /Journals/ }).click();
+  await page.getByRole("tab", { name: "All entries" }).click();
   await expect(page.getByRole("row", { name: /VAT return/ })).toBeVisible();
   await nav(page, "Books");
   await page.getByRole("link", { name: /Books health/ }).click();

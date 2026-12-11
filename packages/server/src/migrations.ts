@@ -1931,6 +1931,210 @@ CREATE INDEX journal_entries_date ON journal_entries(date);
 CREATE INDEX journal_entries_source ON journal_entries(source_type, source_id);
 `,
   },
+  {
+    id: 37,
+    // Books edit like Zoho. Bills (now with drafts), expenses (now itemised), supplier payments and their allocations,
+    // and manual journals become items people edit and delete; the books follow by reverse-and-repost (books/revisable).
+    // Lines live in lines_json on the item, so a line set syncs as one field; supplier_bill_lines stays as this
+    // database's own copy (no longer synced). Deletes are soft (deleted_at). Journal entries gain edit_reversal (an
+    // edit's or delete's reversal: hidden with what it reverses when both share a date) and fingerprint (what was
+    // posted). Manual journal drafts and posted manual journals move into manual_journals with the same ids
+    // everywhere (each database runs this itself); old ones keep their JV number in the series 'legacy'. Expense
+    // photos become attachments. Built-in Admin / Accountant and Admin roles get "Delete & void in Books". The sync
+    // triggers of the tables changed go first (the app puts them back when it starts), as migration 36.
+    foreignKeysOff: ["supplier_bills", "supplier_bill_lines"],
+    sql: `
+DROP TRIGGER IF EXISTS sync_supplier_bills_ins;
+DROP TRIGGER IF EXISTS sync_supplier_bills_upd;
+DROP TRIGGER IF EXISTS sync_supplier_bills_del;
+DROP TRIGGER IF EXISTS sync_supplier_bill_lines_ins;
+DROP TRIGGER IF EXISTS sync_supplier_bill_lines_upd;
+DROP TRIGGER IF EXISTS sync_supplier_bill_lines_del;
+DROP TRIGGER IF EXISTS sync_expenses_ins;
+DROP TRIGGER IF EXISTS sync_expenses_upd;
+DROP TRIGGER IF EXISTS sync_expenses_del;
+DROP TRIGGER IF EXISTS sync_supplier_payments_ins;
+DROP TRIGGER IF EXISTS sync_supplier_payments_upd;
+DROP TRIGGER IF EXISTS sync_supplier_payments_del;
+DROP TRIGGER IF EXISTS sync_supplier_allocations_ins;
+DROP TRIGGER IF EXISTS sync_supplier_allocations_upd;
+DROP TRIGGER IF EXISTS sync_supplier_allocations_del;
+DROP TRIGGER IF EXISTS sync_journal_entries_ins;
+DROP TRIGGER IF EXISTS sync_journal_entries_upd;
+DROP TRIGGER IF EXISTS sync_journal_entries_del;
+DROP TRIGGER IF EXISTS sync_journal_drafts_ins;
+DROP TRIGGER IF EXISTS sync_journal_drafts_upd;
+DROP TRIGGER IF EXISTS sync_journal_drafts_del;
+CREATE TABLE supplier_bills_new (
+  id TEXT PRIMARY KEY,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id),
+  supplier_invoice_no TEXT NOT NULL,
+  bill_date TEXT NOT NULL,
+  due_date TEXT,
+  notes TEXT,
+  net_fils INTEGER NOT NULL,
+  vat_fils INTEGER NOT NULL,
+  gross_fils INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('draft', 'posted', 'cancelled')),
+  cancel_reason TEXT,
+  cancelled_at TEXT,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  lines_json TEXT NOT NULL DEFAULT '[]',
+  revision INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  updated_by TEXT
+);
+INSERT INTO supplier_bills_new (id, supplier_id, supplier_invoice_no, bill_date, due_date, notes, net_fils, vat_fils, gross_fils, status, cancel_reason,
+    cancelled_at, created_by, created_at, updated_at, lines_json)
+  SELECT b.id, b.supplier_id, b.supplier_invoice_no, b.bill_date, b.due_date, b.notes, b.net_fils, b.vat_fils, b.gross_fils, b.status, b.cancel_reason,
+    b.cancelled_at, b.created_by, b.created_at, b.updated_at,
+    (SELECT json_group_array(json_object('accountId', l.account_id, 'description', l.description, 'netFils', l.net_fils, 'vat', l.vat, 'vatFils', l.vat_fils))
+       FROM (SELECT * FROM supplier_bill_lines WHERE bill_id = b.id ORDER BY position) l)
+  FROM supplier_bills b;
+DROP TABLE supplier_bills;
+ALTER TABLE supplier_bills_new RENAME TO supplier_bills;
+CREATE INDEX supplier_bills_supplier ON supplier_bills(supplier_id);
+
+ALTER TABLE expenses ADD COLUMN lines_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE expenses ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE expenses ADD COLUMN deleted_at TEXT;
+ALTER TABLE expenses ADD COLUMN deleted_by TEXT;
+ALTER TABLE expenses ADD COLUMN updated_by TEXT;
+ALTER TABLE expenses ADD COLUMN updated_at TEXT;
+UPDATE expenses SET updated_at = created_at,
+  lines_json = json_array(json_object('accountId', account_id, 'description', description, 'netFils', net_fils, 'vat', vat, 'vatFils', vat_fils));
+
+ALTER TABLE supplier_payments ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE supplier_payments ADD COLUMN deleted_at TEXT;
+ALTER TABLE supplier_payments ADD COLUMN deleted_by TEXT;
+ALTER TABLE supplier_payments ADD COLUMN updated_by TEXT;
+ALTER TABLE supplier_payments ADD COLUMN updated_at TEXT;
+ALTER TABLE supplier_payments ADD COLUMN keep_advance INTEGER NOT NULL DEFAULT 0;
+UPDATE supplier_payments SET updated_at = created_at;
+
+ALTER TABLE journal_entries ADD COLUMN edit_reversal INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE journal_entries ADD COLUMN fingerprint TEXT;
+-- Box 9 of the VAT return: the VAT-bearing net an editable item's entry posted (an edit reversal: minus its original's),
+-- so an item edited later doesn't change what its earlier entries count. Filled now from the items as they stand.
+ALTER TABLE journal_entries ADD COLUMN vat_net_fils INTEGER;
+UPDATE journal_entries SET vat_net_fils = (SELECT COALESCE(SUM(l.net_fils), 0) FROM supplier_bill_lines l WHERE l.bill_id = journal_entries.source_id AND l.vat = 'standard')
+  WHERE source_type = 'supplier_bill';
+UPDATE journal_entries SET vat_net_fils = (SELECT CASE WHEN x.vat = 'standard' THEN x.net_fils ELSE 0 END FROM expenses x WHERE x.id = journal_entries.source_id)
+  WHERE source_type = 'expense';
+
+CREATE TABLE manual_journals (
+  id TEXT PRIMARY KEY,
+  series TEXT NOT NULL DEFAULT '',
+  seq INTEGER,
+  number TEXT,
+  date TEXT NOT NULL,
+  narration TEXT NOT NULL DEFAULT '',
+  lines_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL CHECK (status IN ('draft', 'published')),
+  revision INTEGER NOT NULL DEFAULT 0,
+  reverses_journal_id TEXT,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (series, seq)
+);
+CREATE INDEX manual_journals_date ON manual_journals(date);
+CREATE TRIGGER books_dirty_manual_journals AFTER UPDATE ON manual_journals BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('manual:' || NEW.id); END;
+INSERT INTO manual_journals (id, date, narration, lines_json, status, created_by, created_at, updated_at)
+  SELECT id, date, narration, lines_json, 'draft', created_by, created_at, updated_at FROM journal_drafts WHERE kind = 'manual';
+DELETE FROM journal_drafts WHERE kind = 'manual';
+INSERT INTO manual_journals (id, series, seq, number, date, narration, lines_json, status, created_by, created_at, updated_at)
+  SELECT COALESCE(e.source_id, e.id), 'legacy', NULL,
+    e.number, e.date, e.narration,
+    (SELECT json_group_array(json_object('accountId', l.account_id, 'debitFils', l.debit_fils, 'creditFils', l.credit_fils, 'customerId', l.customer_id,
+        'supplierId', l.supplier_id, 'documentId', l.document_id, 'memo', l.memo, 'vatBox', l.vat_box))
+       FROM (SELECT * FROM journal_lines WHERE entry_id = e.id ORDER BY position) l),
+    'published', e.created_by, e.created_at, e.created_at
+  FROM journal_entries e
+  WHERE e.source_type = 'manual' AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = e.id);
+UPDATE journal_entries SET source_id = id WHERE source_type = 'manual' AND source_id IS NULL;
+
+-- This database's own list of editable items changed since the books last looked (not synced): the posting place
+-- brings each one's books in line, then forgets it. Filled by triggers, so changes arriving by sync count too.
+CREATE TABLE books_dirty (key TEXT PRIMARY KEY);
+CREATE TRIGGER books_dirty_supplier_bills AFTER UPDATE ON supplier_bills BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('supplier_bill:' || NEW.id); END;
+CREATE TRIGGER books_dirty_expenses AFTER UPDATE ON expenses BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('expense:' || NEW.id); END;
+CREATE TRIGGER books_dirty_supplier_payments AFTER UPDATE ON supplier_payments BEGIN INSERT OR IGNORE INTO books_dirty (key) VALUES ('supplier_payment:' || NEW.id); END;
+
+CREATE TABLE attachments (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('supplier_bill', 'expense', 'supplier_payment', 'manual_journal')),
+  owner_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  data_base64 TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX attachments_owner ON attachments(owner_type, owner_id);
+-- Edit history is checked for every ledger and journal-list line: what reverses an entry is found by index.
+CREATE INDEX IF NOT EXISTS journal_entries_reverses ON journal_entries(reverses_id);
+INSERT INTO attachments (id, owner_type, owner_id, file_name, mime, data_base64, created_by, created_at)
+  SELECT 'photo-' || id, 'expense', id, CASE WHEN photo LIKE 'data:image/png%' THEN 'receipt.png' ELSE 'receipt.jpg' END,
+    CASE WHEN photo LIKE 'data:image/png%' THEN 'image/png' ELSE 'image/jpeg' END, substr(photo, instr(photo, ',') + 1), created_by, created_at
+  FROM expenses WHERE photo IS NOT NULL;
+-- The cloud's referee for Books items: allocations cut back, a void undone, an edit to a deleted item.
+CREATE TABLE sync_issues_new (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing','cancel_dropped','delete_archived',
+    'allocation_trimmed','void_undone','edit_on_deleted','delete_refused')),
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail TEXT,
+  dismissed_at TEXT,
+  for_device TEXT
+);
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+DROP TABLE sync_issues;
+ALTER TABLE sync_issues_new RENAME TO sync_issues;
+CREATE INDEX sync_issues_device ON sync_issues(for_device);
+`,
+    run(db) {
+      // Changes a linked PC logged before this (not yet pushed, or kept to know what's unpushed) are told the new
+      // shape, so they arrive whole: bills and expenses carry their lines, bill lines go with the bill, and manual
+      // journal drafts are manual journals now.
+      db.run(`UPDATE change_log SET data = json_set(data, '$.lines_json', (SELECT lines_json FROM supplier_bills b WHERE b.id = change_log.row_id)),
+                changed = CASE WHEN op = 'update' THEN json_insert(COALESCE(changed, '[]'), '$[#]', 'lines_json') ELSE changed END
+              WHERE table_name = 'supplier_bills' AND op IN ('insert', 'update') AND data IS NOT NULL
+                AND EXISTS (SELECT 1 FROM supplier_bills b WHERE b.id = change_log.row_id)`);
+      db.run("DELETE FROM change_log WHERE table_name = 'supplier_bill_lines'");
+      db.run(`UPDATE change_log SET data = json_set(json_set(data, '$.lines_json', (SELECT lines_json FROM expenses x WHERE x.id = change_log.row_id)),
+                '$.updated_at', (SELECT updated_at FROM expenses x WHERE x.id = change_log.row_id))
+              WHERE table_name = 'expenses' AND op = 'insert' AND data IS NOT NULL AND EXISTS (SELECT 1 FROM expenses x WHERE x.id = change_log.row_id)`);
+      db.run(`UPDATE change_log SET table_name = 'manual_journals',
+                data = CASE WHEN op = 'delete' THEN data ELSE (SELECT json_object('id', m.id, 'series', m.series, 'seq', m.seq, 'number', m.number, 'date', m.date,
+                  'narration', m.narration, 'lines_json', m.lines_json, 'status', m.status, 'revision', m.revision, 'reverses_journal_id', m.reverses_journal_id,
+                  'deleted_at', m.deleted_at, 'deleted_by', m.deleted_by, 'created_by', m.created_by, 'created_at', m.created_at, 'updated_by', m.updated_by,
+                  'updated_at', m.updated_at) FROM manual_journals m WHERE m.id = change_log.row_id) END,
+                op = CASE WHEN op = 'update' THEN 'insert' ELSE op END, changed = NULL
+              WHERE table_name = 'journal_drafts' AND EXISTS (SELECT 1 FROM manual_journals m WHERE m.id = change_log.row_id)`);
+      for (const r of db.all<{ id: string; permissions: string }>("SELECT id, permissions FROM roles WHERE built_in IN ('accountant', 'admin')")) {
+        let p: { rights?: unknown };
+        try {
+          p = JSON.parse(r.permissions) as { rights?: unknown };
+        } catch {
+          continue;
+        }
+        const rights = Array.isArray(p.rights) ? (p.rights as unknown[]) : [];
+        if (rights.includes("books.delete")) continue;
+        db.run("UPDATE roles SET permissions = ? WHERE id = ?", [JSON.stringify({ ...p, rights: [...rights, "books.delete"] }), r.id]);
+      }
+    },
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

@@ -5,7 +5,7 @@ import { useApi } from "../../../lib/useApi";
 import { SectionShell } from "../SectionShell";
 import { useSectionForm } from "../useSectionForm";
 
-const KIND: Record<NumberKind, { label: string; key: "estimate" | "jobcard" | "invoice" | "purchaseOrder" | "creditNote" | "receipt" | "journal" | "supplierPayment" | "expense" | "supplierReturn" | "warrantyClaim" }> = {
+const KIND: Record<NumberKind, { label: string; key: "estimate" | "jobcard" | "invoice" | "purchaseOrder" | "creditNote" | "receipt" | "journal" | "supplierPayment" | "expense" | "supplierReturn" | "warrantyClaim" | "manualJournal" }> = {
   estimate: { label: "Estimates", key: "estimate" },
   jobcard: { label: "Job cards", key: "jobcard" },
   invoice: { label: "Invoices", key: "invoice" },
@@ -17,6 +17,7 @@ const KIND: Record<NumberKind, { label: string; key: "estimate" | "jobcard" | "i
   expense: { label: "Expenses", key: "expense" },
   supplier_return: { label: "Returns to supplier", key: "supplierReturn" },
   warranty_claim: { label: "Warranty claims", key: "warrantyClaim" },
+  manual_journal: { label: "Manual journals", key: "manualJournal" },
 };
 const digits = (number: string) => Number(/(\d+)$/.exec(number)?.[1] ?? 1);
 

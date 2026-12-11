@@ -38,6 +38,12 @@ export const supplierBillSchema = z.object({
   lines: z.array(billLineSchema).min(1, "A bill needs at least one line").max(100),
 });
 export type SupplierBillInput = z.infer<typeof supplierBillSchema>;
+/** A bill saved from the editor: a draft (posts nothing, owes nothing) or open (posted). */
+export const billSaveSchema = supplierBillSchema.extend({ status: z.enum(["draft", "posted"]).default("posted") });
+export type BillSaveInput = z.infer<typeof billSaveSchema>;
+/** What shows on a bill: worked out from its status, what's paid and its due date. */
+export const BILL_DISPLAY_STATUSES = ["draft", "open", "overdue", "partially_paid", "paid", "void"] as const;
+export type BillDisplayStatus = (typeof BILL_DISPLAY_STATUSES)[number];
 
 // ── Paying suppliers ───────────────────────────────────────────────────────────────────────────────────────────────
 export const SUPPLIER_PAYMENT_METHODS = ["cash", "bank_transfer", "card", "cheque"] as const;
@@ -56,6 +62,9 @@ export const supplierPaymentSchema = z.object({
   allocations: z.array(payableTargetSchema).max(200).optional(),
 });
 export type SupplierPaymentInput = z.infer<typeof supplierPaymentSchema>;
+/** Editing a payment: everything but the supplier and its allocations (those change on their own). */
+export const supplierPaymentEditSchema = supplierPaymentSchema.omit({ allocations: true, supplierId: true });
+export type SupplierPaymentEditInput = z.infer<typeof supplierPaymentEditSchema>;
 
 // ── Expenses paid on the spot ──────────────────────────────────────────────────────────────────────────────────────
 const MAX_PHOTO_BYTES = 1024 * 1024;
@@ -70,17 +79,29 @@ export const photoSchema = z
   .preprocess((v) => (v === "" || v === undefined ? null : v), z.string().refine(isPhoto, "Use a PNG or JPG photo under 1 MB").nullable())
   .default(null);
 
-export const expenseSchema = z.object({
-  date: ymd,
+export const expenseLineSchema = z.object({
   accountId: id,
   description: z.string().trim().min(1, "Say what it was for").max(200),
   netFils: positive,
   vat: z.enum(BILL_VAT).default("standard"),
-  paidFromAccountId: id,
-  payee: optionalText(120),
-  reference: optionalText(120),
-  photo: photoSchema,
 });
+export type ExpenseLineInput = z.infer<typeof expenseLineSchema>;
+/** An expense: one line (accountId, description, netFils, vat — as before) or itemised (lines). */
+export const expenseSchema = z.preprocess(
+  (v) => {
+    if (!v || typeof v !== "object" || Array.isArray(v) || "lines" in v) return v;
+    const o = v as Record<string, unknown>;
+    return { ...o, lines: [{ accountId: o.accountId, description: o.description, netFils: o.netFils, vat: o.vat }] };
+  },
+  z.object({
+    date: ymd,
+    lines: z.array(expenseLineSchema).min(1, "An expense needs at least one line").max(50),
+    paidFromAccountId: id,
+    payee: optionalText(120),
+    reference: optionalText(120),
+    photo: photoSchema,
+  }),
+);
 export type ExpenseInput = z.infer<typeof expenseSchema>;
 
 // ── Moving money ───────────────────────────────────────────────────────────────────────────────────────────────────

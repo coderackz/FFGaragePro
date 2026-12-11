@@ -5,6 +5,7 @@ import { getSettings } from "../settings";
 import { dubaiDate, SYSTEM_ACCOUNTS as A, type Settings } from "@ffgp/shared";
 import type { Db } from "../db";
 import type { PostInput, PostLine } from "./post";
+import { inLine, postRevisable, type RevisableItem } from "./revisable";
 
 /**
  * The automatic entries, one function per kind of event (spec "How the automatic entries post"). Each finds the
@@ -384,71 +385,117 @@ export function postSupplierOpenings(c: PostCtx): number {
   return n;
 }
 
-/** Supplier bills: Dr each line's account (net), input VAT / Cr payables (supplier) gross. A cancelled bill: the mirror. */
-export function postSupplierBills(c: PostCtx): number {
+// ── Items people edit: bills, supplier payments, expenses, manual journals (books/revisable) ─────────────────────
+/**
+ * The items of one kind whose books may be out of line: changed since the books last looked (books_dirty, filled by
+ * triggers, so changes from sync count), or never posted though they should be. Each is brought in line by
+ * reverse-and-repost; one whose books are now in line is forgotten, one that couldn't post stays for the next run.
+ */
+function postItems<R extends { id: string }>(c: PostCtx, prefix: string, rows: R[], toItem: (r: R) => RevisableItem): number {
   let n = 0;
-  const bills = c.db.all<{ id: string; supplier_id: string; supplier_name: string; invoice_no: string; bill_date: string; vat_fils: number; gross_fils: number; status: string; cancelled_at: string | null; posted: number; cancel_posted: number }>(
-    `SELECT b.id, b.supplier_id, s.name AS supplier_name, b.supplier_invoice_no AS invoice_no, b.bill_date, b.vat_fils, b.gross_fils, b.status, b.cancelled_at,
-       EXISTS (SELECT 1 FROM journal_entries e WHERE e.post_key = 'supplier_bill:' || b.id) AS posted,
-       EXISTS (SELECT 1 FROM journal_entries e WHERE e.post_key = 'bill_cancel:' || b.id) AS cancel_posted
+  for (const r of rows) {
+    if (c.full()) break;
+    const item = toItem(r);
+    n += postRevisable(c, item);
+    if (inLine(c.db, item)) c.db.run("DELETE FROM books_dirty WHERE key = ?", [`${prefix}:${r.id}`]);
+  }
+  return n;
+}
+const dirtyOr = (prefix: string, alias: string, unposted: string) =>
+  `('${prefix}:' || ${alias}.id IN (SELECT key FROM books_dirty) OR (${unposted}))`;
+const neverPosted = (sourceType: string, alias: string) =>
+  `NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.source_type = '${sourceType}' AND e.source_id = ${alias}.id)`;
+interface ItemLine { accountId: string; description?: string; netFils: number; vat?: string }
+const vatNet = (lines: ItemLine[]) => lines.reduce((s, l) => s + (l.vat === "standard" ? l.netFils : 0), 0);
+const itemLines = (json: string): ItemLine[] => {
+  try {
+    const v = JSON.parse(json) as unknown;
+    return Array.isArray(v) ? (v as ItemLine[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Supplier bills: Dr each line's account (net), input VAT / Cr payables (supplier) gross. Drafts post nothing; a void
+ * or deleted bill is reversed. Bills cancelled before bills could be edited keep their own cancel entry.
+ */
+export function postSupplierBills(c: PostCtx): number {
+  const bills = c.db.all<{ id: string; supplier_id: string; supplier_name: string; invoice_no: string; bill_date: string; vat_fils: number; gross_fils: number; status: string; deleted_at: string | null; lines_json: string }>(
+    `SELECT b.id, b.supplier_id, s.name AS supplier_name, b.supplier_invoice_no AS invoice_no, b.bill_date, b.vat_fils, b.gross_fils, b.status, b.deleted_at, b.lines_json
      FROM supplier_bills b JOIN suppliers s ON s.id = b.supplier_id
-     WHERE b.bill_date >= ?
-       AND (NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.post_key = 'supplier_bill:' || b.id)
-            OR (b.status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.post_key = 'bill_cancel:' || b.id)))
+     WHERE NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.post_key = 'bill_cancel:' || b.id)
+       AND ${dirtyOr("supplier_bill", "b", `b.status = 'posted' AND b.deleted_at IS NULL AND b.bill_date >= ? AND ${neverPosted("supplier_bill", "b")}`)}
      ORDER BY b.created_at`,
     [c.start],
   );
-  for (const b of bills) {
-    if (c.full()) break;
-    const lines = c.db.all<{ account_id: string; net_fils: number }>("SELECT account_id, net_fils FROM supplier_bill_lines WHERE bill_id = ? ORDER BY position", [b.id]);
-    const entry: PostLine[] = [
-      ...lines.map((l) => debit(l.account_id, l.net_fils)), debit(A.vat_input.id, b.vat_fils), credit(A.payables.id, b.gross_fils, { supplierId: b.supplier_id }),
-    ];
-    const narration = `Bill ${b.invoice_no} from ${b.supplier_name}`;
-    if (!b.posted && c.post({ date: b.bill_date, narration, sourceType: "supplier_bill", sourceId: b.id, postKey: `supplier_bill:${b.id}`, userId: null, lines: entry })) n++;
-    if (b.status === "cancelled" && !b.cancel_posted && b.cancelled_at) {
-      const mirror = entry.map((l) => ({ ...l, debitFils: l.creditFils, creditFils: l.debitFils }));
-      if (c.post({ date: b.cancelled_at, narration: `Cancelled: ${narration}`, sourceType: "bill_cancel", sourceId: b.id, postKey: `bill_cancel:${b.id}`, userId: null, lines: mirror })) n++;
-    }
-  }
-  return n;
+  return postItems(c, "supplier_bill", bills, (b) => ({
+    sourceType: "supplier_bill", sourceId: b.id, keyBase: `supplier_bill:${b.id}`, narration: `Bill ${b.invoice_no} from ${b.supplier_name}`,
+    vatNetFils: vatNet(itemLines(b.lines_json)),
+    wanted: b.status !== "posted" || b.deleted_at || b.bill_date < c.start ? null : {
+      date: b.bill_date,
+      lines: [
+        ...itemLines(b.lines_json).map((l) => debit(l.accountId, l.netFils)), debit(A.vat_input.id, b.vat_fils),
+        credit(A.payables.id, b.gross_fils, { supplierId: b.supplier_id }),
+      ],
+    },
+  }));
 }
 
-/** Supplier payments: Dr payables (supplier) / Cr the account paid from; a cheque sits in cheques issued until it clears. */
+/** Supplier payments: Dr payables (supplier) / Cr the account paid from; a cheque sits in cheques issued until it clears. A deleted payment is reversed. */
 export function postSupplierPayments(c: PostCtx): number {
-  let n = 0;
-  const rows = c.db.all<{ id: string; number: string; supplier_id: string; supplier_name: string; amount_fils: number; method: string; paid_from: string; paid_at: string }>(
-    `SELECT p.id, p.number, p.supplier_id, s.name AS supplier_name, p.amount_fils, p.method, p.paid_from_account_id AS paid_from, p.paid_at
+  const rows = c.db.all<{ id: string; number: string; supplier_id: string; supplier_name: string; amount_fils: number; method: string; paid_from: string; paid_at: string; deleted_at: string | null }>(
+    `SELECT p.id, p.number, p.supplier_id, s.name AS supplier_name, p.amount_fils, p.method, p.paid_from_account_id AS paid_from, p.paid_at, p.deleted_at
      FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id
-     WHERE p.paid_at >= ? AND ${unposted("'supplier_payment:' || p.id")} ORDER BY p.created_at`,
+     WHERE ${dirtyOr("supplier_payment", "p", `p.deleted_at IS NULL AND p.paid_at >= ? AND ${neverPosted("supplier_payment", "p")}`)}
+     ORDER BY p.created_at`,
     [c.start],
   );
-  for (const p of rows) {
-    if (c.full()) break;
-    const from = p.method === "cheque" ? A.cheques_issued.id : p.paid_from;
-    if (c.post({
-      date: p.paid_at, narration: `Payment ${p.number} to ${p.supplier_name}`, sourceType: "supplier_payment", sourceId: p.id, postKey: `supplier_payment:${p.id}`,
-      userId: null, lines: [debit(A.payables.id, p.amount_fils, { supplierId: p.supplier_id }), credit(from, p.amount_fils)],
-    })) n++;
-  }
-  return n;
+  return postItems(c, "supplier_payment", rows, (p) => ({
+    sourceType: "supplier_payment", sourceId: p.id, keyBase: `supplier_payment:${p.id}`, narration: `Payment ${p.number} to ${p.supplier_name}`,
+    wanted: p.deleted_at || p.paid_at < c.start ? null : {
+      date: p.paid_at,
+      lines: [debit(A.payables.id, p.amount_fils, { supplierId: p.supplier_id }), credit(p.method === "cheque" ? A.cheques_issued.id : p.paid_from, p.amount_fils)],
+    },
+  }));
 }
 
-/** Expenses paid on the spot: Dr the expense (net), input VAT / Cr the account paid from. */
+/** Expenses paid on the spot: Dr each line's account (net), input VAT / Cr the account paid from. A deleted expense is reversed. */
 export function postExpenses(c: PostCtx): number {
-  let n = 0;
-  for (const e of c.db.all<{ id: string; number: string; date: string; account_id: string; description: string; net_fils: number; vat_fils: number; gross_fils: number; paid_from: string }>(
-    `SELECT id, number, date, account_id, description, net_fils, vat_fils, gross_fils, paid_from_account_id AS paid_from FROM expenses
-     WHERE date >= ? AND ${unposted("'expense:' || expenses.id")} ORDER BY created_at`,
+  const rows = c.db.all<{ id: string; number: string; date: string; description: string; vat_fils: number; gross_fils: number; paid_from: string; deleted_at: string | null; lines_json: string }>(
+    `SELECT x.id, x.number, x.date, x.description, x.vat_fils, x.gross_fils, x.paid_from_account_id AS paid_from, x.deleted_at, x.lines_json FROM expenses x
+     WHERE ${dirtyOr("expense", "x", `x.deleted_at IS NULL AND x.date >= ? AND ${neverPosted("expense", "x")}`)}
+     ORDER BY x.created_at`,
     [c.start],
-  )) {
-    if (c.full()) break;
-    if (c.post({
-      date: e.date, narration: `${e.number}: ${e.description}`, sourceType: "expense", sourceId: e.id, postKey: `expense:${e.id}`, userId: null,
-      lines: [debit(e.account_id, e.net_fils), debit(A.vat_input.id, e.vat_fils), credit(e.paid_from, e.gross_fils)],
-    })) n++;
-  }
-  return n;
+  );
+  return postItems(c, "expense", rows, (x) => ({
+    sourceType: "expense", sourceId: x.id, keyBase: `expense:${x.id}`, narration: `${x.number}: ${x.description}`,
+    vatNetFils: vatNet(itemLines(x.lines_json)),
+    wanted: x.deleted_at || x.date < c.start ? null : {
+      date: x.date,
+      lines: [...itemLines(x.lines_json).map((l) => debit(l.accountId, l.netFils)), debit(A.vat_input.id, x.vat_fils), credit(x.paid_from, x.gross_fils)],
+    },
+  }));
+}
+
+/** Manual journals: their lines as they stand (published, not deleted). An edit reposts; a delete is reversed. */
+export function postManualJournals(c: PostCtx): number {
+  const rows = c.db.all<{ id: string; date: string; narration: string; status: string; deleted_at: string | null; lines_json: string }>(
+    `SELECT j.id, j.date, j.narration, j.status, j.deleted_at, j.lines_json FROM manual_journals j
+     WHERE ${dirtyOr("manual", "j", `j.status = 'published' AND j.deleted_at IS NULL AND j.date >= ? AND ${neverPosted("manual", "j")}`)}
+     ORDER BY j.created_at`,
+    [c.start],
+  );
+  return postItems(c, "manual", rows, (j) => ({
+    sourceType: "manual", sourceId: j.id, keyBase: `manual:${j.id}`, narration: j.narration, extra: j.narration,
+    wanted: j.status !== "published" || j.deleted_at || j.date < c.start ? null : {
+      date: j.date,
+      lines: (JSON.parse(j.lines_json) as PostLine[]).map((l) => ({
+        accountId: l.accountId, debitFils: l.debitFils ?? 0, creditFils: l.creditFils ?? 0, customerId: l.customerId ?? null, supplierId: l.supplierId ?? null,
+        documentId: l.documentId ?? null, memo: l.memo ?? null, vatBox: l.vatBox ?? null,
+      })),
+    },
+  }));
 }
 
 /** Money moved between bank and cash accounts; customer cheques paid into the bank; our cheques cleared by the bank. */

@@ -71,7 +71,7 @@ export function checkNumbering(db: Db, next: Settings["numbering"]): void {
   const PLURAL: Record<NumberKind, string> = {
     estimate: "estimates", jobcard: "job cards", invoice: "invoices", purchase_order: "purchase orders", credit_note: "credit notes", receipt: "receipts",
     journal: "journals", supplier_payment: "supplier payments", expense: "expenses", supplier_return: "returns to suppliers",
-    warranty_claim: "warranty claims",
+    warranty_claim: "warranty claims", manual_journal: "manual journals",
   };
   const usedBy = (prefix: string, kind: NumberKind): NumberKind | null => {
     for (const other of NUMBER_KINDS) {

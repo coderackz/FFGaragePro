@@ -1,6 +1,6 @@
 import type { Action } from "@ffgp/shared";
 import {
-  Banknote, BookOpen, ClipboardList, Car, ChartBar, FileMinus, FileText, Hammer, IdCard, Landmark, LayoutDashboard, LifeBuoy, Package, Plug, Receipt, Scale, Settings, ShoppingCart, TicketPercent, Truck, Undo2, Users, Wallet, Wrench, type LucideIcon,
+  Banknote, BookOpen, HandCoins, ClipboardList, Car, ChartBar, FileMinus, FileText, Hammer, IdCard, Landmark, LayoutDashboard, LifeBuoy, Package, Plug, Receipt, Scale, Settings, ShoppingCart, TicketPercent, Truck, Undo2, Users, Wallet, Wrench, type LucideIcon,
 } from "lucide-react";
 
 /**
@@ -19,7 +19,12 @@ export const SCREENS = {
   "/vehicles": "customers.view",
   "/receipts": "payments.view",
   "/bills": "payables.view",
+  "/bills/new": "payables.manage",
+  "/bills/:id/edit": "payables.manage",
   "/expenses": "payables.view",
+  "/expenses/new": "payables.manage",
+  "/expenses/:id/edit": "payables.manage",
+  "/payments-made": "payables.view",
   "/bank": "payables.view",
   "/bank/:id/reconcile": "payables.view",
   // A supplier's account: what we owe them and what we paid.
@@ -35,6 +40,7 @@ export const SCREENS = {
   // Writing journals (the editor also picks customers, which the books' View doesn't open).
   "/books/journals/new": "books.post",
   "/books/drafts/:id": "books.post",
+  "/books/manual/:id/edit": "books.post",
   "/books/opening": "books.post",
   "/books/accounts": "books.view",
   "/books/health": "books.view",
@@ -65,7 +71,9 @@ export const SCREENS = {
 export type ScreenPath = keyof typeof SCREENS;
 
 /** Screens that only change things (editors): they open only when the user may do it now, so not in a read-only garage. */
-const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>(["/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new"]);
+const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>([
+  "/books/journals/new", "/books/drafts/:id", "/books/manual/:id/edit", "/books/opening", "/purchase-orders/new", "/bills/new", "/bills/:id/edit", "/expenses/new", "/expenses/:id/edit",
+]);
 
 /** Whether the user may open this screen: see it, or for an editor, do what it does now. */
 export function opens(path: ScreenPath, auth: { can(a: Action): boolean; canSee(a: Action): boolean }): boolean {
@@ -101,6 +109,7 @@ export function navGroups(can: (a: Action) => boolean, roleless = false): NavGro
         item("/receipts", "Receipts", Banknote),
         item("/credit-notes", "Credit Notes", FileMinus),
         item("/bills", "Bills", FileText),
+        item("/payments-made", "Payments made", HandCoins),
         item("/expenses", "Expenses", Wallet),
         item("/bank", "Bank & cash", Landmark),
       ],

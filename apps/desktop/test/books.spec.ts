@@ -63,16 +63,18 @@ test.describe.serial("books", () => {
     await page.getByLabel("Debit, line 1").fill("30");
     await page.getByLabel("Account, line 2").selectOption({ label: "1000 Cash on hand" });
     await page.getByLabel("Credit, line 2").fill("30");
-    await page.getByRole("button", { name: "Post" }).click();
-    await expect(page.getByRole("heading", { name: /^JV-\d+/ })).toBeVisible();
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByTestId("detail-title")).toHaveText(/^MJ-\d+/);
     await expect(await profit()).toHaveText("AED 70.00");
 
     // Reverse it: back to 100.
     await nav(page, "Books");
     await page.getByRole("link", { name: /Journals/ }).click();
     await page.getByRole("row", { name: /Rent for the bay/ }).first().click();
-    await page.getByRole("button", { name: "Reverse" }).click();
-    await expect(page.getByText(/Reversal of JV-/).first()).toBeVisible();
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Reverse" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Reverse" }).click();
+    await expect(page.getByText(/Reversal of MJ-/).first()).toBeVisible();
     await expect(await profit()).toHaveText("AED 100.00");
 
     // Books health: everything agrees.

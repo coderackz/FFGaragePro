@@ -12,6 +12,8 @@ import { garage, garageOut } from "./setup";
 const auditQuery = z.object({
   userId: z.string().optional(),
   action: z.string().optional(),
+  entity: z.string().optional(),
+  entityId: z.string().optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -104,9 +106,10 @@ export function settingsRoutes(app: FastifyInstance, db: Db): void {
     const rows = db.all<AuditRow>(
       `SELECT a.*, u.name AS user_name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
        WHERE (:user IS NULL OR a.user_id = :user) AND (:action IS NULL OR a.action = :action)
+         AND (:entity IS NULL OR a.entity = :entity) AND (:entityId IS NULL OR a.entity_id = :entityId)
          AND (:from IS NULL OR a.created_at >= :from) AND (:to IS NULL OR a.created_at < :to)
        ORDER BY a.created_at DESC, a.rowid DESC LIMIT 500`,
-      { user: q.userId ?? null, action: q.action ?? null, from: q.from ? `${q.from}T00:00:00.000Z` : null, to: q.to ? nextDay(q.to) : null },
+      { user: q.userId ?? null, action: q.action ?? null, entity: q.entity ?? null, entityId: q.entityId ?? null, from: q.from ? `${q.from}T00:00:00.000Z` : null, to: q.to ? nextDay(q.to) : null },
     );
     const parse = (v: string | null) => (v === null ? null : JSON.parse(v));
     return {

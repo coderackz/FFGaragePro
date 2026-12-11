@@ -8,6 +8,9 @@ export { legacyPaymentReceipt, recomputeInvoiceMoney, releaseOverpayment } from 
 export { customerBalance } from "./ledger";
 export { mailerFor, smtpMailer, type Mailer, type MailMessage } from "./messages/mailer";
 export { postPending } from "./books/pending";
+export { writeBillLines } from "./payables/bills";
+export { settleSupplier, type SupplierSettlement } from "./payables/payments";
+export { retotalExpense } from "./payables/money";
 export { abandonQueuedEmails, queueReminders, recoverInterrupted, sendDue } from "./messages/outbox";
 export { DISCOVERY_PORT, discoverMainComputers, type FoundComputer } from "./discovery";
 export { DEVICE_HEADER, NETWORK_PORT } from "./network";

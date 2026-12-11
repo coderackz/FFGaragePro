@@ -129,7 +129,7 @@ export const toEntry = (r: LogRow): ChangeEntry => ({
  * This database's own changes after `afterSeq` (what a PC pushes). When an invoice was issued here, its lines as
  * issued go just before the issue, so the cloud ends up with exactly the invoice this PC printed.
  */
-/** A push page's size cap (bytes of JSON), well under the cloud's 50 MB limit: attachments are big. */
+/** A push or pull page's size cap (bytes of JSON), well under the cloud's 50 MB limit: attachments are big. */
 export const PUSH_PAGE_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -178,10 +178,16 @@ export function localChanges(db: Db, afterSeq: number, limit = 500, maxBytes = P
 }
 
 /** Every change after `afterSeq` except those that came from `excludeOrigin` (what the cloud sends a PC). */
-export function changesSince(db: Db, afterSeq: number, excludeOrigin: string, limit = 500): ChangeEntry[] {
-  return db
-    .all<LogRow>(`SELECT * FROM change_log WHERE seq > ? AND origin <> ? AND NOT (${NOT_FOR_PCS}) ORDER BY seq LIMIT ?`, [afterSeq, excludeOrigin, limit])
-    .map(toEntry);
+export function changesSince(db: Db, afterSeq: number, excludeOrigin: string, limit = 500, maxBytes = PUSH_PAGE_BYTES): ChangeEntry[] {
+  return capBytes(
+    db.all<LogRow>(`SELECT * FROM change_log WHERE seq > ? AND origin <> ? AND NOT (${NOT_FOR_PCS}) ORDER BY seq LIMIT ?`, [afterSeq, excludeOrigin, limit]).map(toEntry),
+    maxBytes,
+  );
+}
+
+/** Whether anything after `afterSeq` is waiting for this place (a page cut short by size isn't the last one). */
+export function moreAfter(db: Db, afterSeq: number, excludeOrigin: string): boolean {
+  return !!db.get(`SELECT 1 FROM change_log WHERE seq > ? AND origin <> ? AND NOT (${NOT_FOR_PCS}) LIMIT 1`, [afterSeq, excludeOrigin]);
 }
 
 export const maxSeq = (db: Db): number => db.get<{ m: number | null }>("SELECT MAX(seq) AS m FROM change_log")?.m ?? 0;
