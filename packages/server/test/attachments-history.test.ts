@@ -101,6 +101,16 @@ describe("edit history", () => {
     expect((await call(app, "GET", "/api/books/journals?history=1", owner)).body.journals.length).toBe(3);
   });
 
+  it("ledger with a date range, as the screen asks for it, either way", async () => {
+    const { app, owner } = await edited();
+    for (const h of ["", "&history=1"]) {
+      const res = await call(app, "GET", `/api/books/ledger?accountId=${RENT}&from=${today()}&to=${today()}${h}`, owner);
+      expect(res.body.error).toBeUndefined();
+      expect(res.status).toBe(200);
+      expect(res.body.closingFils).toBe(12000);
+    }
+  });
+
   it("trial balance unchanged either way", async () => {
     const { app, owner } = await edited();
     const tb = (await call(app, "GET", "/api/books/trial-balance", owner)).body;

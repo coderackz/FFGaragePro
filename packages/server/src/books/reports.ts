@@ -96,7 +96,7 @@ export function ledger(db: Db, q: { accountId?: string; from?: string; to?: stri
   const filter = `l.account_id = :account AND (:customer IS NULL OR l.customer_id = :customer) AND (:supplier IS NULL OR l.supplier_id = :supplier)`;
   const params = { account: q.accountId, customer: q.customerId ?? null, supplier: q.supplierId ?? null, from, to };
   const openingFils = from
-    ? db.get<{ b: number | null }>(`SELECT SUM(l.debit_fils - l.credit_fils) AS b FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE ${filter} AND e.date < :from`, params)!.b ?? 0
+    ? db.get<{ b: number | null }>(`SELECT SUM(l.debit_fils - l.credit_fils) AS b FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE ${filter} AND e.date < :from`, { account: params.account, customer: params.customer, supplier: params.supplier, from })!.b ?? 0
     : 0;
   const lines = db.all<{ entry_id: string; number: string; date: string; narration: string; source_type: string; source_id: string | null; source_number: string | null; debit_fils: number; credit_fils: number; memo: string | null }>(
     `SELECT l.entry_id, e.number, e.date, e.narration, e.source_type, e.source_id, l.debit_fils, l.credit_fils, l.memo,

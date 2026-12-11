@@ -121,7 +121,7 @@ export const BUILT_IN_ROLES: readonly Starter[] = [
     id: "accountant", name: "Admin / Accountant", discountFrom: "accountant",
     permissions: {
       areas: { customers: "edit", jobs: "edit", invoices: "edit", payments: "edit", inventory: "edit", purchases: "edit", payables: "edit", books: "edit", payroll: "edit", reports: "view" },
-      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send", "books.delete"],
+      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "books.delete", "messages.send"],
     },
   },
   {
@@ -141,7 +141,7 @@ export const BUILT_IN_ROLES: readonly Starter[] = [
     id: "admin", name: "Admin", discountFrom: "accountant",
     permissions: {
       areas: { customers: "edit", jobs: "edit", invoices: "edit", payments: "edit", inventory: "edit", purchases: "edit", payables: "view", books: "view", reports: "view", settings: "edit" },
-      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send", "books.delete"],
+      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "books.delete", "messages.send"],
     },
   },
 ];

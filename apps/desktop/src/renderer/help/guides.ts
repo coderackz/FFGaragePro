@@ -176,6 +176,34 @@ Invoices, credit notes, receipts, parts received, stock, bills, expenses, payrol
 - Lock the books up to a date when a month is finished; close the year from Settings → Books.`,
   },
   {
+    slug: "changing-entries", title: "Changing bills, expenses and journals", area: "Accounts",
+    body: `## Edit it, the books follow
+Bills, expenses, payments to suppliers and manual journals are changed like any document: open it, **Edit**, save. The books follow by themselves: the old version is reversed and the new one posted, on the same date. Reports leave those pairs out; tick **Show edit history** (Books → Journals → All entries, or the general ledger) to see them.
+
+## Bills
+- **Save as draft** keeps a bill out of the books and off what you owe; **Save as open** puts it in.
+- Bills has tabs (Draft, Open, Overdue, Partly paid, Paid, Void), a search, dates, and tick boxes for doing several at once.
+- Click a bill for its details: **Record payment**, **Edit**, and under ⋯ **Clone**, **Void** and **Delete**. History shows who changed what; Attachments holds the supplier's invoice.
+- A bill with payments on it can't be voided or deleted: remove the payments first (Payments made, or the supplier's page).
+
+## Expenses
+- One line as before, or tick **Itemise** to split one receipt across several accounts.
+- Edit, Clone and Delete from its details. An expense matched in bank reconciliation must be unmatched first.
+
+## Payments made
+- Finance → Payments made lists every payment to suppliers. Change the amount, date, method or account with **Edit**.
+- Under **Bills paid**, change what a payment paid, **Remove** it from a bill, or put the unused part against another bill, then **Save what it paid**.
+- **Delete** puts the bills it paid back to owed. A cheque that has cleared, or a payment matched in the bank, can't be changed.
+
+## Manual journals
+- Books → Journals → Manual journals. **Save draft** keeps it out of the books; **Publish** posts it and gives it its MJ number.
+- A published journal can be edited (it must still balance), cloned, reversed on a date you choose, or deleted.
+
+## What stays locked
+- Nothing dated in a locked period, or in a filed VAT return's period, can be changed, voided or deleted. Unlock the period first (Owner), or enter a correction in an open period.
+- Deleting or voiding needs the "Delete & void in Books" right (Settings → Users & roles).`,
+  },
+  {
     slug: "vat-return", title: "The VAT return", area: "Accounts",
     body: `## Each period
 - Books → VAT return shows the VAT201 boxes for the period, worked out from the books. Click a box to see its entries.
