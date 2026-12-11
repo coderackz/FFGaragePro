@@ -78,20 +78,51 @@ describe("expenses like Zoho", () => {
     expect(app.db.get("SELECT expense_id, matched_line_id FROM bank_lines WHERE id = ?", [line.id])).toEqual({ expense_id: null, matched_line_id: null });
   });
 
-  it("a bank-line expense edited after unmatching matches its new entry", async () => {
+  it("a bank-line expense unmatched stays unmatched when the page reloads, and can be deleted", async () => {
     const { app, owner } = await garage();
     await call(app, "PUT", `/api/money-accounts/${A.bank.id}/mapping`, owner, MAPPING);
     await call(app, "POST", `/api/money-accounts/${A.bank.id}/imports`, owner, { fileName: "s.csv", csv: `Date,Details,Debit,Credit\n${dmy(today())},Fee,10.00,\n`, openingBalanceFils: 0 });
     const line = (await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body.lines[0];
     const made = (await call(app, "POST", `/api/bank-lines/${line.id}/expense`, owner, { accountId: CHARGES, vat: "none", description: "Fee" })).body;
     await call(app, "POST", `/api/bank-lines/${line.id}/unmatch`, owner);
+    const view = (await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body;
+    expect(view.lines[0].matchedLineId).toBeNull();
+    expect((await call(app, "DELETE", `/api/expenses/${made.expense.id}`, owner)).status).toBe(200);
+  });
+
+  it("a bank-line expense edited after unmatching is suggested against its new entry", async () => {
+    const { app, owner } = await garage();
+    await call(app, "PUT", `/api/money-accounts/${A.bank.id}/mapping`, owner, MAPPING);
+    await call(app, "POST", `/api/money-accounts/${A.bank.id}/imports`, owner, { fileName: "s.csv", csv: `Date,Details,Debit,Credit\n${dmy(today())},Fee,10.00,\n`, openingBalanceFils: 0 });
+    const line = (await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body.lines[0];
+    const made = (await call(app, "POST", `/api/bank-lines/${line.id}/expense`, owner, { accountId: CHARGES, vat: "none", description: "Fee" })).body;
+    await call(app, "POST", `/api/bank-lines/${line.id}/unmatch`, owner);
+    await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner);
     expect((await call(app, "PUT", `/api/expenses/${made.expense.id}`, owner, { date: today(), paidFromAccountId: A.bank.id, lines: [{ accountId: RENT, description: "Fee", netFils: 1000, vat: "none" }] })).status).toBe(200);
     postPending(app.db);
     const r = (await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body;
     const newLine = app.db.get<{ id: string }>(
       `SELECT l.id FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.source_type = 'expense' AND e.source_id = ? AND l.account_id = ?
-       AND NOT EXISTS (SELECT 1 FROM journal_entries x WHERE x.reverses_id = e.id)`, [made.expense.id, A.bank.id])!;
-    expect(r.lines[0].matchedLineId ?? app.db.get<{ m: string }>("SELECT matched_line_id AS m FROM bank_lines WHERE id = ?", [line.id])!.m).toBe(newLine.id);
+       AND NOT EXISTS (SELECT 1 FROM journal_entries x WHERE x.reverses_id = e.id) AND e.edit_reversal = 0`, [made.expense.id, A.bank.id])!;
+    expect(r.suggestions).toEqual([{ bankLineId: line.id, journalLineId: newLine.id }]);
+  });
+
+  it("an edited bank expense reconciles: its edit history needs no statement line", async () => {
+    const { app, owner, save } = await garage();
+    await call(app, "PUT", `/api/money-accounts/${A.bank.id}/mapping`, owner, MAPPING);
+    const x = (await save({ paidFromAccountId: A.bank.id, lines: [{ accountId: CHARGES, description: "Fee", netFils: 1000, vat: "none" }] })).body.expense;
+    postPending(app.db);
+    expect((await save({ paidFromAccountId: A.bank.id, lines: [{ accountId: RENT, description: "Fee", netFils: 1000, vat: "none" }] }, x.id)).status).toBe(200);
+    postPending(app.db);
+    await call(app, "POST", `/api/money-accounts/${A.bank.id}/imports`, owner, { fileName: "s.csv", csv: `Date,Details,Debit,Credit\n${dmy(today())},Fee,10.00,\n`, openingBalanceFils: 0 });
+    const r = (await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body;
+    expect(r.unmatchedBookLines).toHaveLength(1);
+    const liveLine = app.db.get<{ id: string }>(
+      `SELECT l.id FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.source_id = ? AND l.account_id = ? AND e.edit_reversal = 0
+       AND NOT EXISTS (SELECT 1 FROM journal_entries x WHERE x.reverses_id = e.id)`, [x.id, A.bank.id])!;
+    expect(r.suggestions).toEqual([{ bankLineId: r.lines[0].id, journalLineId: liveLine.id }]);
+    await call(app, "POST", `/api/bank-lines/${r.lines[0].id}/match`, owner, { journalLineId: liveLine.id });
+    expect((await call(app, "GET", `/api/money-accounts/${A.bank.id}/reconcile`, owner)).body.reconciled).toBe(true);
   });
 
   it("locked expense refused", async () => {
