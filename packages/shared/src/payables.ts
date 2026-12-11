@@ -38,6 +38,12 @@ export const supplierBillSchema = z.object({
   lines: z.array(billLineSchema).min(1, "A bill needs at least one line").max(100),
 });
 export type SupplierBillInput = z.infer<typeof supplierBillSchema>;
+/** A bill saved from the editor: a draft (posts nothing, owes nothing) or open (posted). */
+export const billSaveSchema = supplierBillSchema.extend({ status: z.enum(["draft", "posted"]).default("posted") });
+export type BillSaveInput = z.infer<typeof billSaveSchema>;
+/** What shows on a bill: worked out from its status, what's paid and its due date. */
+export const BILL_DISPLAY_STATUSES = ["draft", "open", "overdue", "partially_paid", "paid", "void"] as const;
+export type BillDisplayStatus = (typeof BILL_DISPLAY_STATUSES)[number];
 
 // ── Paying suppliers ───────────────────────────────────────────────────────────────────────────────────────────────
 export const SUPPLIER_PAYMENT_METHODS = ["cash", "bank_transfer", "card", "cheque"] as const;
@@ -56,6 +62,9 @@ export const supplierPaymentSchema = z.object({
   allocations: z.array(payableTargetSchema).max(200).optional(),
 });
 export type SupplierPaymentInput = z.infer<typeof supplierPaymentSchema>;
+/** Editing a payment: everything but the supplier and its allocations (those change on their own). */
+export const supplierPaymentEditSchema = supplierPaymentSchema.omit({ allocations: true, supplierId: true });
+export type SupplierPaymentEditInput = z.infer<typeof supplierPaymentEditSchema>;
 
 // ── Expenses paid on the spot ──────────────────────────────────────────────────────────────────────────────────────
 const MAX_PHOTO_BYTES = 1024 * 1024;

@@ -40,6 +40,7 @@ function seriesTable(kind: NumberKind): { table: string; where: string; args: st
   if (kind === "expense") return { table: "expenses", where: "", args: [] };
   if (kind === "supplier_return") return { table: "supplier_returns", where: "", args: [] };
   if (kind === "warranty_claim") return { table: "warranty_claims", where: "", args: [] };
+  if (kind === "manual_journal") return { table: "manual_journals", where: "series <> 'legacy' AND", args: [] };
   return { table: "documents", where: "type = ? AND", args: [kind] };
 }
 

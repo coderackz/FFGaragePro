@@ -36,7 +36,7 @@ export const AREA_ACTIONS: Record<AreaKey, { view: Action[]; edit: Action[] }> =
   settings: { view: [], edit: ["settings.manage"] },
 };
 
-export type Right = "invoices.issue" | "credit_notes.issue" | "costs.view" | "credit.override" | "payroll.approve" | "books.lock" | "messages.send";
+export type Right = "invoices.issue" | "credit_notes.issue" | "costs.view" | "credit.override" | "payroll.approve" | "books.lock" | "books.delete" | "messages.send";
 
 export const RIGHTS: readonly { key: Right; label: string; needs: AreaKey }[] = [
   { key: "invoices.issue", label: "Issue invoices", needs: "invoices" },
@@ -45,6 +45,7 @@ export const RIGHTS: readonly { key: Right; label: string; needs: AreaKey }[] = 
   { key: "credit.override", label: "Approve over credit limit or an expired promo", needs: "invoices" },
   { key: "payroll.approve", label: "Approve payroll", needs: "payroll" },
   { key: "books.lock", label: "Lock books & file VAT", needs: "books" },
+  { key: "books.delete", label: "Delete & void in Books", needs: "payables" },
   { key: "messages.send", label: "Send messages (WhatsApp, email)", needs: "customers" },
 ];
 
@@ -120,7 +121,7 @@ export const BUILT_IN_ROLES: readonly Starter[] = [
     id: "accountant", name: "Admin / Accountant", discountFrom: "accountant",
     permissions: {
       areas: { customers: "edit", jobs: "edit", invoices: "edit", payments: "edit", inventory: "edit", purchases: "edit", payables: "edit", books: "edit", payroll: "edit", reports: "view" },
-      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send"],
+      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send", "books.delete"],
     },
   },
   {
@@ -140,7 +141,7 @@ export const BUILT_IN_ROLES: readonly Starter[] = [
     id: "admin", name: "Admin", discountFrom: "accountant",
     permissions: {
       areas: { customers: "edit", jobs: "edit", invoices: "edit", payments: "edit", inventory: "edit", purchases: "edit", payables: "view", books: "view", reports: "view", settings: "edit" },
-      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send"],
+      rights: ["invoices.issue", "credit_notes.issue", "costs.view", "messages.send", "books.delete"],
     },
   },
 ];

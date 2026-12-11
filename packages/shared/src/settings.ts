@@ -117,6 +117,7 @@ export const settingsSchemas = {
       expensePrefix: prefix("EX"),
       supplierReturnPrefix: prefix("RTS"),
       warrantyClaimPrefix: prefix("WC"),
+      manualJournalPrefix: prefix("MJ"),
       estimateStart: start,
       jobcardStart: start,
       invoiceStart: start,
@@ -128,9 +129,10 @@ export const settingsSchemas = {
       expenseStart: start,
       supplierReturnStart: start,
       warrantyClaimStart: start,
+      manualJournalStart: start,
     })
     .refine(
-      (n) => new Set([n.estimatePrefix, n.jobcardPrefix, n.invoicePrefix, n.purchaseOrderPrefix, n.creditNotePrefix, n.receiptPrefix, n.journalPrefix, n.supplierPaymentPrefix, n.expensePrefix, n.supplierReturnPrefix, n.warrantyClaimPrefix]).size === 11,
+      (n) => new Set([n.estimatePrefix, n.jobcardPrefix, n.invoicePrefix, n.purchaseOrderPrefix, n.creditNotePrefix, n.receiptPrefix, n.journalPrefix, n.supplierPaymentPrefix, n.expensePrefix, n.supplierReturnPrefix, n.warrantyClaimPrefix, n.manualJournalPrefix]).size === 12,
       { message: "Each document type needs its own prefix", path: ["invoicePrefix"] },
     ),
   tax: z.object({
@@ -238,10 +240,10 @@ export function sectionRows(section: SettingsSection, value: unknown): { key: st
   return fieldsOf(section).map((f) => ({ key: `${section}.${f}`, value: JSON.stringify(parsed[f] ?? null) }));
 }
 
-type NumberingKey = "estimate" | "jobcard" | "invoice" | "purchaseOrder" | "creditNote" | "receipt" | "journal" | "supplierPayment" | "expense" | "supplierReturn" | "warrantyClaim";
+type NumberingKey = "estimate" | "jobcard" | "invoice" | "purchaseOrder" | "creditNote" | "receipt" | "journal" | "supplierPayment" | "expense" | "supplierReturn" | "warrantyClaim" | "manualJournal";
 const NUMBERING_FIELD: Record<NumberKind, NumberingKey> = {
   estimate: "estimate", jobcard: "jobcard", invoice: "invoice", purchase_order: "purchaseOrder", credit_note: "creditNote", receipt: "receipt", journal: "journal",
-  supplier_payment: "supplierPayment", expense: "expense", supplier_return: "supplierReturn", warranty_claim: "warrantyClaim",
+  supplier_payment: "supplierPayment", expense: "expense", supplier_return: "supplierReturn", warranty_claim: "warrantyClaim", manual_journal: "manualJournal",
 };
 
 /** The prefix the garage uses for this kind of number (EST, JC, INV, PO by default). */
