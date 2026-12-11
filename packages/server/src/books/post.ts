@@ -40,6 +40,10 @@ export interface PostInput {
   allowLocked?: boolean;
   /** The lock date, when the caller already has it (saves reading the settings for every entry). */
   lockDate?: string | null;
+  /** An edit's or delete's reversal (edit history: hidden with what it reverses when on the same date). */
+  editReversal?: boolean;
+  /** What an editable item posted (books/revisable). */
+  fingerprint?: string | null;
 }
 
 /** The id of a system account (receivables, inventory…): fixed ids, the same in every garage. */
@@ -77,9 +81,11 @@ export function postEntry(db: Db, e: PostInput): string | null {
     const number = formatNumberOf("journal", seq, series, prefixOf(settings, "journal"));
     const id = newId();
     db.run(
-      `INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, series, seq, number, date, narration, e.sourceType, e.sourceId ?? null, e.postKey ?? null, e.reversesId ?? null, late ? e.date : null, e.userId, now()],
+      `INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at,
+         edit_reversal, fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, series, seq, number, date, narration, e.sourceType, e.sourceId ?? null, e.postKey ?? null, e.reversesId ?? null, late ? e.date : null, e.userId, now(),
+        e.editReversal ? 1 : 0, e.fingerprint ?? null],
     );
     lines.forEach((l, i) => {
       db.run(
