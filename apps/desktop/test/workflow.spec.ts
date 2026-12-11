@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { renderDocumentHtml } from "../src/renderer/print/templates";
-import { garageDay, shooter, stockDay } from "./flow";
+import { garageDay, shooter, stockDay, menu } from "./flow";
 
 test("garage day: setup → customer → estimate → job card → invoice → paid", async ({ page, request }) => {
   test.setTimeout(150_000);
@@ -30,9 +30,9 @@ test("garage day: setup → customer → estimate → job card → invoice → p
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Dashboard & lists with data.
-  await page.getByRole("navigation").getByRole("link", { name: "Dashboard", exact: true }).click();
+  await menu(page, "Dashboard");
   await shot("07-dashboard");
-  await page.getByRole("navigation").getByRole("link", { name: "Invoices", exact: true }).click();
+  await menu(page, "Invoices");
   await expect(page.getByRole("cell", { name: "INV-00001" })).toBeVisible();
   await shot("08-invoices");
 

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 const LINE = (fils: number) => ({ kind: "labour", description: "Fleet service", qty: 1, unitPriceFils: fils, discountPct: 0 });
 

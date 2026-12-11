@@ -64,7 +64,7 @@ test.describe.serial("used parts", () => {
     await expect(page.getByRole("button", { name: "Request part" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Buy used part" })).toHaveCount(0);
     // Advisors don't open Purchases: the used part waits there for the Owner or Accountant.
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Purchases" })).toHaveCount(0);
+    await expect(page.locator(`nav a[data-menu-label="Purchases"]`)).toHaveCount(0);
   });
 
   test("the owner buys it from the list: seller, no VAT bill, warranty chosen; the job has its cost and warranty", async ({ page, request }) => {

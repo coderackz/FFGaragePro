@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
 

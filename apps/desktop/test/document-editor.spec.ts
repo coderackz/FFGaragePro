@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { renderDocumentHtml } from "../src/renderer/print/templates";
-import { OWNER, setUpGarage, shooter, waitSaved } from "./flow";
+import { OWNER, setUpGarage, shooter, waitSaved, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -147,7 +147,7 @@ test("leaving a new document saves it without pulling the person back to it", as
   const g = await signedIn(page, request, "Leaving LLC");
   await page.goto(`/#/documents/new/estimate?customerId=${g.customer.id}`);
   await title(page).first().fill("Full service");
-  await page.getByRole("navigation").getByRole("link", { name: "Vehicles", exact: true }).click();
+  await menu(page, "Vehicles");
   await expect.poll(async () => (await g.docs("estimate")).length).toBe(1);
   await page.waitForTimeout(700);
   await expect(page).toHaveURL(/#\/vehicles$/);
@@ -159,7 +159,7 @@ test("a new document left while offline is created once when it's opened again",
   await page.goto(`/#/documents/new/estimate?customerId=${g.customer.id}`);
   await title(page).first().fill("Full service");
   await expect(page.getByTestId("save-state")).toHaveText("Not saved — retrying", { timeout: 10_000 });
-  await page.getByRole("navigation").getByRole("link", { name: "Vehicles", exact: true }).click();
+  await menu(page, "Vehicles");
   await expect(page.getByRole("heading", { name: "Vehicles" })).toBeVisible();
   await page.goto(`/#/documents/new/estimate?customerId=${g.customer.id}`);
   await expect(page.getByTestId("restored")).toBeVisible();

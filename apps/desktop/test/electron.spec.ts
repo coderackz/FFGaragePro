@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchApp, screenPrefix as prefix } from "./electron-app";
-import { garageDay, OWNER, setUpGarage, shooter, stockDay } from "./flow";
+import { garageDay, OWNER, setUpGarage, shooter, stockDay, menu } from "./flow";
 
 // The real desktop app, end to end (built app, or the installed one when FFGP_EXE is set).
 const launch = (dataDir: string) => launchApp({ FFGP_USER_DATA: dataDir });
@@ -39,7 +39,7 @@ test("desktop app: garage day, PDF tax invoice, data kept after restart", async 
   await win.getByLabel("Username").fill(OWNER.username);
   await win.getByLabel("Password").fill(OWNER.password);
   await win.getByRole("button", { name: "Sign in" }).click();
-  await win.getByRole("navigation").getByRole("link", { name: "Invoices", exact: true }).click();
+  await menu(win, "Invoices");
   await expect(win.getByRole("cell", { name: "INV-00001" })).toBeVisible();
   await win.getByRole("cell", { name: "INV-00001" }).click();
   await expect(win.getByText("AED 180.40").first()).toBeVisible();
@@ -50,7 +50,7 @@ test("desktop app: garage day, PDF tax invoice, data kept after restart", async 
   await stockDay(win, shooter(win, prefix));
 
   // Backups: Back up now, and a file that isn't a backup is refused without touching the garage.
-  await win.getByRole("navigation").getByRole("link", { name: "Settings", exact: true }).click();
+  await menu(win, "Settings");
   await win.getByTestId("tile-backups").click();
   await win.getByRole("button", { name: "Back up now" }).click();
   await expect(win.getByTestId("backup-status")).toContainText("Last backup just now");
@@ -62,7 +62,7 @@ test("desktop app: garage day, PDF tax invoice, data kept after restart", async 
   await win.getByRole("button", { name: "Restore from a backup…" }).click();
   await expect(win.getByText("This file isn't a Fleetfix Garage Pro backup")).toBeVisible();
   await shooter(win, prefix)("08-backups");
-  await win.getByRole("navigation").getByRole("link", { name: "Invoices", exact: true }).click();
+  await menu(win, "Invoices");
   await expect(win.getByRole("cell", { name: "INV-00001" })).toBeVisible();
   await app.close();
 });
@@ -73,7 +73,7 @@ test("closing with unsaved Settings changes asks first", async () => {
   const app = await launch(dataDir);
   const win = await app.firstWindow();
   await setUpGarage(win);
-  await win.getByRole("navigation").getByRole("link", { name: "Settings", exact: true }).click();
+  await menu(win, "Settings");
   await win.getByTestId("tile-garage").click();
   await win.getByLabel("Bank").fill("Emirates NBD");
   await expect(win.getByText("Unsaved changes")).toBeVisible();

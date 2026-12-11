@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, menu } from "./flow";
 
 // Books like Zoho: bills, expenses, payments made and manual journals created, changed, voided and deleted.
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
 const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter, waitSaved } from "./flow";
+import { setUpGarage, shooter, waitSaved, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 
 test("tyres by DOT, batteries by serial, and kits", async ({ page, request }) => {

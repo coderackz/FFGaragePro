@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchApp, screenPrefix } from "./electron-app";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 // Two "PCs" on one machine, each with its own profile: A is the main computer, B connects to it.
 // Port 47830 keeps the test clear of a real copy of the app sharing on 47820.
 const PORT = "47830";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 
 test("main computer: share, pair a second PC, work together, remove it", async () => {
   test.setTimeout(240_000);

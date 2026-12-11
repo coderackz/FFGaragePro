@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -82,7 +82,7 @@ test.describe.serial("vehicle makes and models", () => {
     await signIn(page);
     const api = await apiAs(page, request);
     await api("post", "/api/vehicles", { customerId, plate: "D 55555", make: "Toyta", model: "Camry" }); // typed elsewhere, as it was
-    await page.getByRole("navigation").getByRole("link", { name: "Vehicles", exact: true }).click();
+    await menu(page, "Vehicles");
     await page.getByRole("button", { name: "Makes & models" }).click();
     const makes = page.getByTestId("garage-makes");
     await expect(makes).toContainText("Looks like Toyota");

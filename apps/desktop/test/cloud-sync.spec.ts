@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchApp } from "./electron-app";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 // The built desktop app linked to Fleetfix Cloud (port 4792), checked from the browser app on the same cloud.
 const CLOUD = "http://localhost:4792";
@@ -37,7 +37,7 @@ async function signIn(page: Page): Promise<void> {
 }
 
 async function addCustomer(page: Page, name: string): Promise<void> {
-  await page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true }).click();
+  await menu(page, "Customers");
   await page.getByRole("button", { name: "New customer" }).click();
   await page.getByLabel("Full name").fill(name);
   await page.getByRole("button", { name: "Save customer" }).click();
@@ -45,11 +45,11 @@ async function addCustomer(page: Page, name: string): Promise<void> {
 }
 
 async function customerNames(page: Page): Promise<void> {
-  await page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true }).click();
+  await menu(page, "Customers");
 }
 
 async function syncNow(win: Page): Promise<void> {
-  await win.getByRole("navigation").getByRole("link", { name: "Settings", exact: true }).click();
+  await menu(win, "Settings");
   await win.getByTestId("tile-cloud").click();
   const card = win.getByTestId("cloud-card");
   await expect(card).toBeVisible();
@@ -132,7 +132,7 @@ test("an existing PC garage uploads", async ({ page }) => {
   await setUpGarage(win);
   await addCustomer(win, "Customer on the PC");
 
-  await win.getByRole("navigation").getByRole("link", { name: "Settings", exact: true }).click();
+  await menu(win, "Settings");
   await win.getByTestId("tile-cloud").click();
   await win.getByRole("button", { name: "Connect to Fleetfix cloud" }).click();
   const dialog = win.getByRole("dialog");

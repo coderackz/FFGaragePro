@@ -1,13 +1,13 @@
 import clsx from "clsx";
-import { LogOut } from "lucide-react";
-import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { ChevronRight, LogOut } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { matchPath, NavLink, useLocation } from "react-router";
 import logo from "../assets/fleetfix-logo.png";
 import { useAuth } from "../lib/auth";
 import { UnsavedProvider, useUnsaved } from "../lib/unsaved";
 import { IdleLock } from "./IdleLock";
 import { SendDialogHost } from "../messages/SendDialog";
-import { navGroups } from "./nav";
+import { navGroups, type NavGroup, type NavItem } from "./nav";
 
 export function Layout({ children }: { children: ReactNode }) {
   return (
@@ -20,8 +20,14 @@ export function Layout({ children }: { children: ReactNode }) {
 function Frame({ children }: { children: ReactNode }) {
   const { confirmLeave } = useUnsaved();
   const { user, garage, settings, canSee: can, roleless, signOut, licence } = useAuth();
-  // Headings, then their items: the same flat list the menu has always drawn.
-  const nav = navGroups(can, roleless).flatMap((g) => [...(g.section ? [{ section: g.section }] : []), ...g.items]);
+  const groups = navGroups(can, roleless);
+  const { pathname } = useLocation();
+  // The section holding the page you're on (the deepest menu link that matches it).
+  const here = groups.find((g) => g.section && g.items.some((i) => matchPath({ path: i.to, end: false }, pathname) && i.to !== "/"))?.section ?? null;
+  const first = groups.find((g) => g.section)?.section ?? null;
+  // One section open at a time: the first to start with, or the one holding the page you're on.
+  const [open, setOpen] = useState<string | null>(here ?? first);
+  useEffect(() => { if (here) setOpen(here); }, [here]);
 
   return (
     <div className="flex h-full">
@@ -37,32 +43,10 @@ function Frame({ children }: { children: ReactNode }) {
           {garage?.name}
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3 max-lg:px-2">
-          {nav.map((item, i) =>
-            "section" in item ? (
-              <div key={`s${i}`} className="px-3 pt-4 pb-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase max-lg:px-0 max-lg:text-center max-lg:text-[0px] max-lg:after:block max-lg:after:mx-auto max-lg:after:h-px max-lg:after:w-6 max-lg:after:bg-white/10">{item.section}</div>
-            ) : (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={"end" in item ? item.end : false}
-                onClick={(e) => !confirmLeave() && e.preventDefault()}
-                className={({ isActive }) =>
-                  clsx(
-                    "relative mb-0.5 flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors max-lg:justify-center max-lg:px-0",
-                    isActive ? "bg-white/10 font-medium text-white" : "hover:bg-white/5 hover:text-white",
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r bg-brand" />}
-                    <item.icon className={clsx("size-4 shrink-0", isActive ? "text-brand" : "text-zinc-500")} />
-                    <span className="max-lg:hidden">{item.label}</span>
-                  </>
-                )}
-              </NavLink>
-            ),
-          )}
+          {groups.map((g, i) => (
+            <MenuGroup key={g.section ?? `g${i}`} group={g} open={!g.section || open === g.section}
+              onToggle={() => setOpen((o) => (o === g.section ? null : g.section))} onLeave={confirmLeave} />
+          ))}
         </nav>
         <div className="flex items-center gap-2.5 border-t border-white/10 px-4 py-3 max-lg:flex-col max-lg:px-2">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-ink">{user?.name.slice(0, 1).toUpperCase()}</div>
@@ -100,4 +84,50 @@ function LicenceBanner({ licence }: { licence: ReturnType<typeof useAuth>["licen
     return <div className="bg-red-50 px-8 py-2 text-sm text-red-800" data-testid="licence-banner"><b>Read-only:</b> the subscription has ended. You can still view and print. Contact Fleet Fix to renew.</div>;
   }
   return null;
+}
+
+/**
+ * A menu section: its heading opens and closes it (one section open at a time). On tablets the menu is icons only,
+ * with no headings to click, so every item shows there.
+ */
+function MenuGroup({ group: g, open, onToggle, onLeave }: { group: NavGroup; open: boolean; onToggle: () => void; onLeave: () => boolean }) {
+  return (
+    <div data-menu-group={g.section ?? ""}>
+      {g.section && (
+        <button type="button" onClick={onToggle} aria-expanded={open}
+          className="group mt-2 flex w-full items-center justify-between rounded-md px-3 py-2 text-[13px] font-medium text-zinc-400 transition-colors hover:bg-white/5 hover:text-white max-lg:pointer-events-none max-lg:mt-3 max-lg:mb-1 max-lg:block max-lg:h-px max-lg:p-0 max-lg:mx-auto max-lg:w-6 max-lg:bg-white/10">
+          <span className="max-lg:hidden">{g.section}</span>
+          <ChevronRight className={clsx("size-3.5 text-zinc-500 transition-transform duration-150 max-lg:hidden", open && "rotate-90")} />
+        </button>
+      )}
+      <div className={clsx(!open && "lg:hidden")}>
+        {g.items.map((item) => <MenuLink key={item.to} item={item} onLeave={onLeave} />)}
+      </div>
+    </div>
+  );
+}
+
+function MenuLink({ item, onLeave }: { item: NavItem; onLeave: () => boolean }) {
+  return (
+    <NavLink
+      to={item.to}
+      end={item.end ?? false}
+      data-menu-label={item.label}
+      onClick={(e) => !onLeave() && e.preventDefault()}
+      className={({ isActive }) =>
+        clsx(
+          "relative mb-0.5 flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors max-lg:justify-center max-lg:px-0",
+          isActive ? "bg-white/10 font-medium text-white" : "hover:bg-white/5 hover:text-white",
+        )
+      }
+    >
+      {({ isActive }) => (
+        <>
+          {isActive && <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r bg-brand" />}
+          <item.icon className={clsx("size-4 shrink-0", isActive ? "text-brand" : "text-zinc-500")} />
+          <span className="max-lg:hidden">{item.label}</span>
+        </>
+      )}
+    </NavLink>
+  );
 }

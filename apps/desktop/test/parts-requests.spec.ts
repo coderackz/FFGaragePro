@@ -47,8 +47,8 @@ test.describe.serial("parts requests", () => {
     jobId = document.id;
 
     await signIn(page, SARA);
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Purchases" })).toHaveCount(0);
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Suppliers" })).toHaveCount(0);
+    await expect(page.locator(`nav a[data-menu-label="Purchases"]`)).toHaveCount(0);
+    await expect(page.locator(`nav a[data-menu-label="Suppliers"]`)).toHaveCount(0);
     await page.goto(`/#/documents/${jobId}`);
     const hint = page.getByTestId("shelf-hint");
     await expect(hint).toContainText("On the shelf: Oil filter (OF-1001) · 5");

@@ -1,6 +1,17 @@
 import { expect, type Page } from "@playwright/test";
 
 /** Saves a full-page screenshot to test-results/screens/<prefix><name>.png. */
+/** Opens a side-menu screen: its section is opened first when it's closed (one section is open at a time). */
+export async function menu(page: Page, name: string) {
+  const nav = page.getByRole("navigation");
+  await nav.waitFor();
+  const link = nav.getByRole("link", { name, exact: true });
+  if (!(await link.isVisible())) {
+    await page.locator("[data-menu-group]").filter({ has: page.locator(`a[data-menu-label="${name}"]`) }).getByRole("button").click();
+  }
+  await link.click();
+}
+
 export const shooter = (page: Page, prefix = "") => (name: string) =>
   page.screenshot({ path: `test-results/screens/${prefix}${name}.png`, fullPage: true });
 
@@ -21,7 +32,7 @@ export async function garageDay(page: Page, shot: (name: string) => Promise<unkn
   await setUpGarage(page, shot, opts);
 
   // Customer + vehicle.
-  await page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true }).click();
+  await menu(page, "Customers");
   await page.getByRole("button", { name: "New customer" }).click();
   await page.getByLabel("Type").selectOption("company");
   await page.getByLabel("Company name").fill("Emirates Logistics LLC");
@@ -126,7 +137,7 @@ export async function completeJob(page: Page): Promise<void> {
  * AED 150 each; the invoice shows parts cost AED 318.00 and the shelf shows 9 filters.
  */
 export async function stockDay(page: Page, shot: (name: string) => Promise<unknown>): Promise<void> {
-  const nav = (name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  const nav = (name: string) => menu(page, name);
   const dialog = page.getByRole("dialog");
 
   await nav("Parts");

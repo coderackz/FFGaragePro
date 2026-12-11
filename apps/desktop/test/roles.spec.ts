@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 const MAYA = { name: "Maya Desk", username: "maya", password: "maya-pass-1" };
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const area = (scope: Pick<Page, "getByRole">, label: string) => scope.getByRole("radiogroup", { name: label });
 
 test.describe.serial("roles", () => {
@@ -64,9 +64,10 @@ test.describe.serial("roles", () => {
     await page.getByLabel("Username").fill(MAYA.username);
     await page.getByLabel("Password").fill(MAYA.password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    const menu = page.getByRole("navigation");
-    for (const name of ["Customers", "Vehicles", "Receipts", "Invoices", "Credit Notes"]) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
-    for (const name of ["Books", "Settings"]) await expect(menu.getByRole("link", { name, exact: true })).toHaveCount(0);
+    // In the menu (some sections start closed), or not there at all.
+    const inMenu = (name: string) => page.locator(`nav a[data-menu-label="${name}"]`);
+    for (const name of ["Customers", "Vehicles", "Receipts", "Invoices", "Credit Notes"]) await expect(inMenu(name)).toHaveCount(1);
+    for (const name of ["Books", "Settings"]) await expect(inMenu(name)).toHaveCount(0);
     await page.goto("/#/books");
     await expect(page.getByText("You don't have access to this — ask the Owner")).toBeVisible();
 

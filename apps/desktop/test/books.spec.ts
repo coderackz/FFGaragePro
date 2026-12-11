@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 const today = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
 
@@ -100,7 +100,7 @@ test.describe.serial("books", () => {
     await page.getByLabel("Password").fill("advisor-pass-1");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true })).toBeVisible();
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Books", exact: true })).toHaveCount(0);
+    await expect(page.locator(`nav a[data-menu-label="Books"]`)).toHaveCount(0);
     // Typed in, the screen says so instead of opening.
     await page.goto("/#/books");
     await expect(page.getByTestId("no-access")).toHaveText("You don't have access to this — ask the Owner");

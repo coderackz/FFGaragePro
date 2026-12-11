@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { setUpGarage, shooter, waitSaved } from "./flow";
+import { setUpGarage, shooter, waitSaved, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -70,7 +70,7 @@ test("transfer a car, delete a customer with no history, archive and restore one
   await expect(page.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
   await shot("02-customer");
 
-  await page.getByRole("navigation").getByRole("link", { name: "Customers", exact: true }).click();
+  await menu(page, "Customers");
   await expect(page.getByRole("cell", { name: "Ahmed" })).toHaveCount(0);
   await page.getByLabel("Show archived").check();
   await expect(page.getByRole("row", { name: /Ahmed.*Archived/ })).toBeVisible();

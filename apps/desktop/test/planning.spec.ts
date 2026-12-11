@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 
 test("reorder: suggested orders into draft POs, min/max levels, stock reports", async ({ page, request }) => {

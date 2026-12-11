@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -60,7 +60,7 @@ test("cancel a job card (one part fitted, one back on the shelf) and an issued i
   await shot("02-banner");
 
   // Hidden from the list until asked for.
-  await page.getByRole("navigation").getByRole("link", { name: "Job Cards", exact: true }).click();
+  await menu(page, "Job Cards");
   await expect(page.getByRole("heading", { name: "Job Cards" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "JC-00001" })).toHaveCount(0);
   await page.getByLabel("Show cancelled").check();

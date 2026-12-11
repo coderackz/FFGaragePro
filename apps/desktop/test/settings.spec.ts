@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DatabaseSync } from "node:sqlite";
-import { OWNER, setUpGarage, shooter } from "./flow";
+import { OWNER, setUpGarage, shooter, menu } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const PNG = Buffer.from(
@@ -10,7 +10,7 @@ const PNG = Buffer.from(
 const TERMS = "Payment due within 30 days. Cheques payable to Al Quoz Auto Care LLC.";
 const ADVISOR = { name: "Sara Advisor", username: "sara", password: "sara-pass-1" };
 
-const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const nav = (page: Page, name: string) => menu(page, name);
 const tokenOf = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
 
 /** Clicks Save and waits for that section's save to succeed (toasts from earlier saves may still be showing). */
@@ -106,7 +106,7 @@ test.describe.serial("settings", () => {
     garageDb.prepare("UPDATE roles SET max_discount_pct = 10 WHERE id = 'advisor'").run();
     garageDb.close();
     await signIn(page, ADVISOR);
-    await expect(page.getByRole("navigation").getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
+    await expect(page.locator(`nav a[data-menu-label="Settings"]`)).toHaveCount(0);
     await page.goto(`/#/documents/new/estimate?customerId=${customer.id}`);
     await expect(page.getByLabel("Unit price").first()).toHaveValue(/180/);
     await page.getByPlaceholder("e.g. Replace front brake pads").fill("Full service");
