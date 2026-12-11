@@ -1,9 +1,16 @@
 export interface MoneyAccount { id: string; code: string; name: string; moneyKind: "cash" | "bank" | "card_clearing" | "cheques_in_hand"; balanceFils: number }
 export interface BillLine { id: string; accountId: string; code: string; name: string; description: string; netFils: number; vat: "standard" | "none"; vatFils: number }
+export type BillDisplayStatus = "draft" | "open" | "overdue" | "partially_paid" | "paid" | "void";
 export interface Bill {
-  id: string; supplierId: string; supplierName: string; supplierInvoiceNo: string; billDate: string; dueDate: string | null; notes: string | null;
-  netFils: number; vatFils: number; grossFils: number; paidFils: number; owedFils: number; status: "posted" | "cancelled"; cancelReason: string | null; lines: BillLine[];
+  id: string; supplierId: string; supplierName: string; supplierInvoiceNo: string; billDate: string; dueDate: string | null; effectiveDueDate: string; notes: string | null;
+  netFils: number; vatFils: number; grossFils: number; paidFils: number; owedFils: number; status: "draft" | "posted" | "cancelled"; displayStatus: BillDisplayStatus;
+  cancelReason: string | null; cancelledAt: string | null; lines: BillLine[]; revision: number; attachmentCount: number; createdAt: string; updatedAt: string;
 }
+export const BILL_STATUS_LABELS: Record<BillDisplayStatus, string> = {
+  draft: "Draft", open: "Open", overdue: "Overdue", partially_paid: "Partly paid", paid: "Paid", void: "Void",
+};
+/** Several done at once: what was done, and what wasn't with why. */
+export interface BulkResult { done: string[]; failed: { id: string; number: string; reason: string }[] }
 export interface SupplierPayment {
   id: string; number: string; supplierId: string; supplierName: string; amountFils: number; method: string; paidFromAccountId: string; reference: string | null;
   chequeNo: string | null; chequeDate: string | null; paidAt: string; clearedAt: string | null; unallocatedFils: number;

@@ -19,6 +19,8 @@ export const SCREENS = {
   "/vehicles": "customers.view",
   "/receipts": "payments.view",
   "/bills": "payables.view",
+  "/bills/new": "payables.manage",
+  "/bills/:id/edit": "payables.manage",
   "/expenses": "payables.view",
   "/bank": "payables.view",
   "/bank/:id/reconcile": "payables.view",
@@ -65,7 +67,9 @@ export const SCREENS = {
 export type ScreenPath = keyof typeof SCREENS;
 
 /** Screens that only change things (editors): they open only when the user may do it now, so not in a read-only garage. */
-const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>(["/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new"]);
+const EDITORS: ReadonlySet<ScreenPath> = new Set<ScreenPath>([
+  "/books/journals/new", "/books/drafts/:id", "/books/opening", "/purchase-orders/new", "/bills/new", "/bills/:id/edit",
+]);
 
 /** Whether the user may open this screen: see it, or for an editor, do what it does now. */
 export function opens(path: ScreenPath, auth: { can(a: Action): boolean; canSee(a: Action): boolean }): boolean {

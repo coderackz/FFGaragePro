@@ -32,21 +32,23 @@ test("from a supplier bill to a reconciled bank", async ({ page, request }) => {
   await page.getByLabel("Description, line 1").fill("Workshop rent, November");
   await page.getByLabel("Net, line 1").fill("1000");
   await expect(page.getByTestId("bill-total")).toHaveText("AED 1,050.00");
-  await page.getByRole("button", { name: "Save bill" }).click();
+  await page.getByRole("button", { name: "Save as open" }).click();
   await expect(page.getByText("Bill saved")).toBeVisible();
 
-  // The same bill entered twice by mistake: cancelled from the Bills page.
+  // The same bill entered twice by mistake: voided from its details on the Bills page.
   await page.getByRole("button", { name: "New bill" }).click();
   await page.getByLabel("Supplier", { exact: true }).selectOption({ label: "Al Quoz Properties" });
   await page.getByLabel("Supplier's invoice number").fill("AQP-2611-DUP");
   await page.getByLabel("Account, line 1").selectOption({ label: "6010 Rent" });
   await page.getByLabel("Description, line 1").fill("Workshop rent, November");
   await page.getByLabel("Net, line 1").fill("1000");
-  await page.getByRole("button", { name: "Save bill" }).click();
-  await page.getByRole("row", { name: /AQP-2611-DUP/ }).getByRole("button", { name: "Cancel bill" }).click();
+  await page.getByRole("button", { name: "Save as open" }).click();
+  await expect(page.getByTestId("detail-title")).toContainText("AQP-2611-DUP");
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Void" }).click();
   await page.getByRole("dialog").getByLabel("Why").fill("Entered twice");
-  await page.getByRole("dialog").getByRole("button", { name: "Cancel bill" }).click();
-  await expect(page.getByRole("row", { name: /AQP-2611-DUP/ })).toContainText("Cancelled");
+  await page.getByRole("dialog").getByRole("button", { name: "Void bill" }).click();
+  await expect(page.getByRole("row", { name: /AQP-2611-DUP/ })).toContainText("Void");
 
   // Pay it by bank transfer.
   await page.goto(`/#/suppliers/${supplier.id}`);
