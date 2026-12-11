@@ -34,7 +34,9 @@ describe("manual journals", () => {
     const lines = app.db.all<{ account_id: string; debit_fils: number; credit_fils: number }>(
       "SELECT account_id, debit_fils, credit_fils FROM journal_lines WHERE entry_id = ? ORDER BY position", [reversed.body.entry.id]);
     expect(lines).toEqual([{ account_id: RENT, debit_fils: 0, credit_fils: 5000 }, { account_id: A.bank.id, debit_fils: 5000, credit_fils: 0 }]);
-    expect(reversed.body.entry.reversesId).toBe(posted.body.entry.id);
+    // A reversal is a new journal of its own, linked to the one it reverses (the original's entry stays live).
+    expect(reversed.body.entry.narration).toBe("Reversal of MJ-00001: Rent");
+    expect((await call(app, "GET", `/api/manual-journals/${draft.id}`, accountant)).body.journal.reversedBy).toEqual([{ id: reversed.body.entry.sourceId, number: "MJ-00002" }]);
     expect((await call(app, "POST", `/api/books/journals/${posted.body.entry.id}/reverse`, accountant, { date: today() })).status).toBe(409);
 
     const c = (await call(app, "POST", "/api/customers", owner, { name: "Walk-in" })).body.customer;

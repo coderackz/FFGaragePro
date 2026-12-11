@@ -27,6 +27,10 @@
     "accountant": false,
     "advisor": true
   },
+  "DELETE /api/manual-journals/:id": {
+    "accountant": false,
+    "advisor": true
+  },
   "DELETE /api/network/devices/:id": {
     "accountant": true,
     "advisor": true
@@ -192,6 +196,14 @@
     "advisor": true
   },
   "GET /api/inventory/suggested-orders": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/manual-journals": {
+    "accountant": false,
+    "advisor": true
+  },
+  "GET /api/manual-journals/:id": {
     "accountant": false,
     "advisor": true
   },
@@ -703,6 +715,22 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/manual-journals": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/:id/clone": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/:id/reverse": {
+    "accountant": false,
+    "advisor": true
+  },
+  "POST /api/manual-journals/bulk": {
+    "accountant": false,
+    "advisor": true
+  },
   "POST /api/message-templates": {
     "accountant": true,
     "advisor": true
@@ -916,6 +944,10 @@
     "advisor": false
   },
   "PUT /api/expenses/:id": {
+    "accountant": false,
+    "advisor": true
+  },
+  "PUT /api/manual-journals/:id": {
     "accountant": false,
     "advisor": true
   },

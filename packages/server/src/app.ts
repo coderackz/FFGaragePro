@@ -146,7 +146,7 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   reportRoutes(app, db);
   receiptRoutes(app, db, options.numbers);
   const outbox = options.sendsMessages ? startOutbox(db, { mailerFor: () => mailerFor(db), ...options.sendsMessages }) : null;
-  bookRoutes(app, db, { posts: !!options.postsBooks });
+  bookRoutes(app, db, { posts: !!options.postsBooks, numbers: options.numbers });
   payablesRoutes(app, db, { posts: !!options.postsBooks, numbers: options.numbers });
   vatRoutes(app, db, { posts: !!options.postsBooks });
   payrollRoutes(app, db, { posts: !!options.postsBooks });
