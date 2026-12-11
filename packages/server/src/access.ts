@@ -55,6 +55,12 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "PATCH /api/roles/:id": "users.manage",
   "DELETE /api/roles/:id": "users.manage",
   "GET /api/audit": "audit.view",
+  // Attachments and an item's history: the route checks the item's own area (Purchases & suppliers, or the books).
+  "GET /api/attachments": "signed-in",
+  "GET /api/attachments/:id": "signed-in",
+  "POST /api/attachments": "signed-in",
+  "DELETE /api/attachments/:id": "signed-in",
+  "GET /api/history/:entity/:id": "signed-in",
   "GET /api/network": OWNER_PCS,
   "PUT /api/network/sharing": OWNER_PCS,
   "POST /api/network/pairing-code": OWNER_PCS,

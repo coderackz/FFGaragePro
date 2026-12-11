@@ -1,3 +1,4 @@
+import { attachmentRoutes } from "./routes/attachments";
 import { hostname } from "node:os";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
@@ -152,6 +153,7 @@ export async function buildApp(options: AppOptions): Promise<GarageAppInstance> 
   payrollRoutes(app, db, { posts: !!options.postsBooks });
   assetRoutes(app, db);
   templateRoutes(app, db);
+  attachmentRoutes(app, db);
   promoRoutes(app, db);
   integrationRoutes(app, db, options.integrations);
   const integrations = options.integrations ? integrationRunner(db, options.integrations, accountingPushers(options.integrations)) : null;

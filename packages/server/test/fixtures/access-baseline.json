@@ -1,4 +1,8 @@
 {
+  "DELETE /api/attachments/:id": {
+    "accountant": false,
+    "advisor": false
+  },
   "DELETE /api/bills/:id": {
     "accountant": false,
     "advisor": true
@@ -58,6 +62,14 @@
   "GET /api/assets/:id": {
     "accountant": false,
     "advisor": true
+  },
+  "GET /api/attachments": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/attachments/:id": {
+    "accountant": false,
+    "advisor": false
   },
   "GET /api/audit": {
     "accountant": true,
@@ -180,6 +192,10 @@
     "advisor": true
   },
   "GET /api/health": {
+    "accountant": false,
+    "advisor": false
+  },
+  "GET /api/history/:entity/:id": {
     "accountant": false,
     "advisor": false
   },
@@ -522,6 +538,10 @@
   "POST /api/assets/:id/dispose": {
     "accountant": false,
     "advisor": true
+  },
+  "POST /api/attachments": {
+    "accountant": false,
+    "advisor": false
   },
   "POST /api/auth/login": {
     "accountant": false,
