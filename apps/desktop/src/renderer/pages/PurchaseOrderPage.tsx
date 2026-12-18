@@ -273,7 +273,7 @@ export function PurchaseOrderPage() {
       )}
       <LinkPartDialog open={linking !== null} description={linking !== null ? lines[linking]?.description ?? "" : ""}
         supplierId={po?.supplier?.id ?? (supplierId || null)} onClose={() => setLinking(null)} onPicked={(part) => linkLine(linking!, part)} />
-      {po && <ReceiveDialog po={po} open={receiving} onClose={() => setReceiving(false)} onDone={(p) => poQuery.setData({ purchaseOrder: p })} />}
+      {po && <ReceiveDialog po={po} open={receiving} onClose={() => setReceiving(false)} onDone={(p) => poQuery.setData({ purchaseOrder: p })} onLinked={(p) => poQuery.setData({ purchaseOrder: p })} />}
     </>
   );
 }
