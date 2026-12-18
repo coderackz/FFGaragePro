@@ -839,6 +839,10 @@
     "accountant": false,
     "advisor": true
   },
+  "POST /api/purchase-orders/:id/lines/:lineId/link": {
+    "accountant": false,
+    "advisor": true
+  },
   "POST /api/purchase-orders/:id/lines/:lineId/request-again": {
     "accountant": false,
     "advisor": true

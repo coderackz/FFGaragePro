@@ -213,6 +213,7 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "PUT /api/purchase-orders/:id/quote-prices": "purchases.manage",
   "POST /api/purchase-orders/:id/order": "purchases.manage",
   "POST /api/purchase-orders/:id/lines/:lineId/request-again": "purchases.manage",
+  "POST /api/purchase-orders/:id/lines/:lineId/link": "purchases.manage",
   "GET /api/parts-requests": "purchases.view",
   "GET /api/used-parts-to-buy": "purchases.view",
   "POST /api/used-purchases": "purchases.manage",
