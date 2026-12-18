@@ -83,7 +83,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     if ((line.condition ?? "new") === "used") return { status: 400, message: "Used parts don't join the catalogue" };
     if (po.status === "cancelled") return { status: 409, message: "This order is cancelled" };
     if (line.received_qty > 0) return { status: 409, message: `${line.description} has been received: add it from Parts, then count it in with Adjust stock` };
-    if (line.job_document_id && !db.get(`SELECT 1 FROM documents WHERE id = ? AND id IN (${EDITABLE_DOCS})`, [line.job_document_id])) {
+    // Its job card, or the draft invoice the job became (whose line carries this order line), can still change.
+    const jobOpen = () => !!db.get(
+      `SELECT 1 FROM documents WHERE id IN (${EDITABLE_DOCS}) AND (id = ? OR id IN (SELECT document_id FROM document_lines WHERE po_line_id = ?))`,
+      [line.job_document_id, line.id],
+    );
+    if (line.job_document_id && !jobOpen()) {
       return { status: 409, message: `${line.description} was bought for a job that is invoiced or cancelled` };
     }
     return null;
@@ -187,11 +192,10 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
            updated_at = ? WHERE id = ?`,
           [i, line.partId ?? null, line.description, line.qty, line.unitCostFils, line.jobDocumentId ?? null, line.packName ?? null, line.packSize ?? null, line.packCostFils ?? null, now(), line.id],
         );
-        // A typed line given a part: its job card's line gets the part too (as "Add to catalogue" does).
+        // A typed line given a part: its job card's line gets the part too (as "Add to catalogue" does). One that can't
+        // be linked (its job invoiced, a used part) keeps the part on this order only, as it always did.
         const before = existing.get(line.id)!;
-        if (!before.part_id && line.partId) {
-          const refused = linkable(before, getPo(poId)!);
-          if (refused) throw new HttpError(refused.status, refused.message);
+        if (!before.part_id && line.partId && line.jobDocumentId === before.job_document_id && !linkable(before, getPo(poId)!)) {
           linkPoLine(before, line.partId, userId);
         }
       } else {

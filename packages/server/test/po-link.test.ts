@@ -122,4 +122,40 @@ describe("a typed PO line joins the catalogue", () => {
     expect(saved.status).toBe(200);
     expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBe(part.id);
   });
+
+  it("a job card converted to a draft invoice: the order line can still be linked, and the invoice line gets the part", async () => {
+    const s = await setup();
+    const { job, order } = await s.orderedJob();
+    await approveJob(s.app, s.owner, job.id);
+    for (const step of ["start", "ready_for_qc", "qc_passed"]) {
+      expect((await call(s.app, "POST", `/api/documents/${job.id}/step`, s.owner, { step })).status, step).toBe(200);
+    }
+    const inv = (await call(s.app, "POST", `/api/documents/${job.id}/convert`, s.owner, {})).body.document;
+    expect(inv.status).toBe("draft");
+    const po = (await call(s.app, "GET", `/api/purchase-orders/${order.id}`, s.owner)).body.purchaseOrder;
+    expect(po.lines[0].linkable).toBe(true);
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    expect((await s.link(order.id, order.lines[0].id, part.id)).status).toBe(200);
+    expect((await call(s.app, "GET", `/api/documents/${inv.id}`, s.owner)).body.document.lines[0].partId).toBe(part.id);
+    expect(await onHand(s.app, s.owner, part.id)).toBe(-2);
+    await s.receive(order.id, order.lines[0].id, 2);
+    expect(await onHand(s.app, s.owner, part.id)).toBe(0);
+  });
+
+  it("a draft save for a job that can't change still keeps the part on the order line (as before)", async () => {
+    const s = await setup();
+    const job = await s.jobCard([TYPED]);
+    const poId = (await call(s.app, "POST", "/api/purchase-requests", s.owner, { documentId: job.id, position: 0, qty: 2 })).body.document.lines[0].purchaseOrderId;
+    s.app.db.run("UPDATE documents SET status = 'converted' WHERE id = ?", [job.id]);
+    const draft = (await call(s.app, "GET", `/api/purchase-orders/${poId}`, s.owner)).body.purchaseOrder;
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    const l = draft.lines[0];
+    const saved = await call(s.app, "PATCH", `/api/purchase-orders/${poId}`, s.owner, {
+      version: draft.version, notes: "Call before delivery", lines: [{ id: l.id, partId: part.id, description: l.description, qty: l.qty, unitCostFils: 0, jobDocumentId: job.id }],
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.purchaseOrder).toMatchObject({ notes: "Call before delivery" });
+    expect(saved.body.purchaseOrder.lines[0].partId).toBe(part.id);
+    expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBeNull();
+  });
 });
