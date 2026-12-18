@@ -1,4 +1,4 @@
-import { amountInWords, DEFAULT_SETTINGS, type Settings } from "@ffgp/shared";
+import { amountInWords, DEFAULT_SETTINGS, formatAED, type Settings } from "@ffgp/shared";
 import { describe, expect, it } from "vitest";
 import { SAMPLE_DOCUMENTS, SAMPLE_GARAGE } from "../src/renderer/print/sample";
 import { renderDocumentHtml, renderReceiptHtml, renderStatementHtml } from "../src/renderer/print/templates";
@@ -94,6 +94,26 @@ describe("printed documents follow Settings", () => {
     expect(renderDocumentHtml(SAMPLE_DOCUMENTS.jobcard, SAMPLE_GARAGE, settings())).toContain("I authorise the work above");
     expect(renderDocumentHtml(SAMPLE_DOCUMENTS.jobcard, SAMPLE_GARAGE, settings({ documents: { jobCardSignature: false } })))
       .not.toContain("I authorise the work above");
+  });
+
+  it("a job card prints as a priced proforma invoice", () => {
+    const job = SAMPLE_DOCUMENTS.jobcard;
+    const html = renderDocumentHtml(job, SAMPLE_GARAGE, settings({ garage: { bankName: "Emirates NBD", iban: "AE070260001012345678901" } }), { proforma: true });
+    expect(html).toContain("PROFORMA INVOICE");
+    expect(html).toContain("This is not a tax invoice");
+    expect(html).toContain(job.number);
+    expect(html).toContain(formatAED(job.totals.grossFils).replace("AED ", ""));
+    expect(html).toContain("AE070260001012345678901");
+    expect(html).not.toContain("JOB CARD");
+    expect(html).not.toContain("TAX INVOICE");
+    expect(html).not.toContain("Technician");
+  });
+
+  it("an estimate's proforma asks for the customer's approval", () => {
+    const html = renderDocumentHtml(SAMPLE_DOCUMENTS.estimate, SAMPLE_GARAGE, settings(), { proforma: true });
+    expect(html).toContain("PROFORMA INVOICE");
+    expect(html).toContain("Customer approval");
+    expect(html).not.toContain(">ESTIMATE<");
   });
 
   it("warranty and stamp print on invoices", () => {

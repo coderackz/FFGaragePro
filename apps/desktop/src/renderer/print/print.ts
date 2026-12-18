@@ -14,6 +14,11 @@ export async function printDocument(doc: DocumentFull, garage: Garage, settings:
   return printHtml(renderDocumentHtml(doc, garage, settings, { copy }), `${doc.number} - ${doc.customer.name}`, mode);
 }
 
+/** An estimate or job card as a proforma invoice. Not counted: it isn't a tax document. */
+export function printProforma(doc: DocumentFull, garage: Garage, settings: Settings, mode: "pdf" | "print"): Promise<void> {
+  return printHtml(renderDocumentHtml(doc, garage, settings, { proforma: true }), `Proforma ${doc.number} - ${doc.customer.name}`, mode);
+}
+
 export function printPurchaseOrder(po: PurchaseOrder, garage: Garage, settings: Settings, mode: "pdf" | "print"): Promise<void> {
   return printHtml(renderPurchaseOrderHtml(po, garage, settings), `${po.number} - ${po.supplier?.name ?? "Request"}`, mode);
 }

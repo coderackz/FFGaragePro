@@ -3,7 +3,7 @@ import { formatAED } from "./money";
 
 /** What a message is about. `estimate_resent` = "Extra work needs approval". */
 export const MESSAGE_EVENTS = [
-  "vehicle_received", "estimate_ready", "estimate_resent", "vehicle_ready", "invoice_issued", "payment_received",
+  "vehicle_received", "estimate_ready", "estimate_resent", "proforma", "vehicle_ready", "invoice_issued", "payment_received",
   "payment_due", "payment_overdue", "statement", "payslip",
 ] as const;
 export type MessageEvent = (typeof MESSAGE_EVENTS)[number];
@@ -74,6 +74,8 @@ const ROLE: Record<MessageEvent, Role> = {
   vehicle_ready: "getsReady",
   estimate_ready: "getsApprovals",
   estimate_resent: "getsApprovals",
+  // A proforma asks for payment (or an LPO): it goes where invoices go.
+  proforma: "getsInvoices",
   invoice_issued: "getsInvoices",
   payment_received: "getsInvoices",
   payment_due: "getsInvoices",

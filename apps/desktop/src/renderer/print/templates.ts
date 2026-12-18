@@ -127,11 +127,16 @@ export function shownLineTotals(doc: Pick<DocumentFull, "type" | "pricesIncludeV
   return lineTotals(l, vatRateBp, doc.pricesIncludeVat);
 }
 
-export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: Settings, opts: { copy?: boolean } = {}): string {
-  const title = TITLES[doc.type];
+/**
+ * A document printed for the customer. `proforma`: an estimate or job card as a proforma invoice: priced, with the
+ * bank details for paying, and plainly not a tax invoice (no number of its own, nothing in the books).
+ */
+export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: Settings, opts: { copy?: boolean; proforma?: boolean } = {}): string {
+  const proforma = !!opts.proforma && (doc.type === "estimate" || doc.type === "jobcard");
+  const title = proforma ? { en: "PROFORMA INVOICE" } : TITLES[doc.type];
   const ds = settings.documents;
   const gs = settings.garage;
-  const isJob = doc.type === "jobcard";
+  const isJob = doc.type === "jobcard" && !proforma;
   const isInvoice = doc.type === "invoice";
   const isCredit = doc.type === "credit_note";
   const draftInvoice = isInvoice && doc.status === "draft";
@@ -196,10 +201,10 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
       ? `<div class="sigs two"><div><span></span>${t("Received by (customer)")}</div>${garageSignature(garage, settings)}</div>`
       : `<div class="sigs two"><div><span></span>${t("Customer approval")}</div>${garageSignature(garage, settings)}</div>`;
   const bank = [gs.bankName, gs.accountName, gs.iban ? `IBAN ${gs.iban}` : null].filter(Boolean).join("  ·  ");
-  const terms = isInvoice && (bank || ds.terms)
+  const terms = (isInvoice || proforma) && (bank || ds.terms)
     ? `<div class="terms">${bank ? `<div class="bank">${esc(bank)}</div>` : ""}${ds.terms ? esc(ds.terms) : ""}</div>`
     : "";
-  const words = isInvoice || isCredit ? wordsBlock(doc.totals.grossFils) : "";
+  const words = isInvoice || isCredit || proforma ? wordsBlock(doc.totals.grossFils) : "";
   const issued = isInvoice && !draftInvoice;
   const fullyCredited = issued && (doc.creditedFils ?? 0) >= doc.totals.grossFils && doc.totals.grossFils > 0;
   const marks = [
@@ -210,13 +215,14 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   const titleHtml = `<div class="title">
       <div class="en">${title.en}</div>
       <div class="num">${esc(doc.number)}</div>
-      <div class="meta">${doc.type === "jobcard" ? t("Date in") : t("Date")}: ${date(docDate)}</div>
+      <div class="meta">${isJob ? t("Date in") : t("Date")}: ${date(docDate)}</div>
       ${doc.type === "jobcard" && doc.promisedDate ? `<div class="meta">${t("Promised by")}: ${date(`${doc.promisedDate}T00:00:00.000Z`)}</div>` : ""}
       ${doc.type === "estimate" && doc.validUntil ? `<div class="meta">${t("Valid until")}: ${date(`${doc.validUntil}T00:00:00.000Z`)}</div>` : ""}
       ${isCredit && doc.source ? `<div class="meta">Credit for ${esc(doc.source.number)}${doc.source.issuedAt ? ` of ${date(doc.source.issuedAt)}` : ""}</div>` : doc.source ? `<div class="meta">Ref: ${esc(doc.source.number)}</div>` : ""}
       ${isInvoice && doc.dueDate ? `<div class="meta">${t("Due")}: ${date(`${doc.dueDate}T00:00:00.000Z`)}</div>` : ""}
       ${isInvoice && doc.lpoNumber ? `<div class="meta">${t("LPO")}: ${esc(doc.lpoNumber)}</div>` : ""}
       ${draftInvoice ? `<div class="draft">DRAFT — NOT A TAX INVOICE</div>` : ""}
+      ${proforma ? `<div class="draft">This is not a tax invoice</div>` : ""}
     </div>`;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(doc.number)}</title>${headCss()}</head><body><div class="page">
@@ -224,7 +230,7 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   ${garageHeader(garage, settings, titleHtml)}
   <div class="parties">
     <div class="party">
-      <h3>${t(isInvoice ? "Bill to" : "Customer")}</h3>
+      <h3>${t(isInvoice || proforma ? "Bill to" : "Customer")}</h3>
       <div class="main">${esc(c.name)}</div>
       
       <div class="line">${esc([c.phone, c.email, c.address].filter(Boolean).join("\n"))}</div>
@@ -239,7 +245,7 @@ export function renderDocumentHtml(doc: DocumentFull, garage: Garage, settings: 
   </div>
   <table class="items"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="8" style="color:#a1a1aa">No items</td></tr>`}</tbody></table>
   <div class="bottom">
-    <div class="notes">${isCredit && doc.reason ? `<h3>${t("Reason")}</h3>${esc(doc.reason)}` : ""}${doc.notes ? `<h3>${t("Notes")}</h3>${esc(doc.notes)}` : ""}${doc.type === "estimate" ? `<div style="margin-top:3mm;color:#71717a">Prices in AED. Estimate valid for ${ds.estimateValidDays} days. Additional work found during repair will be quoted separately.</div>` : ""}${doc.type === "estimate" && doc.approval ? `<div style="margin-top:2mm"><b>Approved</b> ${esc([doc.approval.byName, APPROVED_VIA[doc.approval.via] ?? null, date(doc.approval.at)].filter(Boolean).join(" · "))}${doc.approval.signature && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(doc.approval.signature) ? `<br><img src="${doc.approval.signature}" alt="Signature" style="height:14mm;margin-top:1mm">` : ""}</div>` : ""}${isInvoice && ds.warranty ? `<div class="warranty"><b>${t("Warranty")}:</b> ${esc(ds.warranty)}</div>` : ""}${words}</div>
+    <div class="notes">${isCredit && doc.reason ? `<h3>${t("Reason")}</h3>${esc(doc.reason)}` : ""}${doc.notes ? `<h3>${t("Notes")}</h3>${esc(doc.notes)}` : ""}${proforma ? `<div style="margin-top:3mm;color:#71717a">Prices in AED. The tax invoice follows when the work is done.</div>` : doc.type === "estimate" ? `<div style="margin-top:3mm;color:#71717a">Prices in AED. Estimate valid for ${ds.estimateValidDays} days. Additional work found during repair will be quoted separately.</div>` : ""}${doc.type === "estimate" && doc.approval ? `<div style="margin-top:2mm"><b>Approved</b> ${esc([doc.approval.byName, APPROVED_VIA[doc.approval.via] ?? null, date(doc.approval.at)].filter(Boolean).join(" · "))}${doc.approval.signature && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(doc.approval.signature) ? `<br><img src="${doc.approval.signature}" alt="Signature" style="height:14mm;margin-top:1mm">` : ""}</div>` : ""}${isInvoice && ds.warranty ? `<div class="warranty"><b>${t("Warranty")}:</b> ${esc(ds.warranty)}</div>` : ""}${words}</div>
     ${totals}
   </div>
   ${terms}

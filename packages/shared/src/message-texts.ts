@@ -17,6 +17,10 @@ export const DEFAULT_MESSAGE_TEXTS: Record<MessageEvent, EventTexts> = {
     textEn:
       "Dear {contact}, while working on {plate} we found extra work. The updated estimate {doc_number} is attached, total {amount}. Please reply to approve. {garage}, {garage_phone}",
   },
+  proforma: {
+    subjectEn: "Proforma invoice {doc_number} from {garage}",
+    textEn: "Dear {contact}, please find attached proforma invoice {doc_number} for {plate}, total {amount}. {garage}, {garage_phone}",
+  },
   vehicle_ready: {
     subjectEn: "{plate} is ready",
     textEn: "Dear {contact}, your vehicle {plate} is ready for collection. {garage}, {garage_phone}",

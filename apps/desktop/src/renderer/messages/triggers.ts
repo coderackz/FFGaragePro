@@ -64,7 +64,8 @@ const garageValues = (garage: Garage) => ({ garageName: garage.name, garagePhone
 
 /** A message about an estimate, job card or invoice; estimates and invoices carry their PDF. */
 export function documentRequest(event: MessageEvent, doc: DocumentFull, garage: Garage, settings: Settings, manual = false): SendRequest {
-  const withPdf = event === "estimate_ready" || event === "estimate_resent" || event === "invoice_issued";
+  const withPdf = event === "estimate_ready" || event === "estimate_resent" || event === "invoice_issued" || event === "proforma";
+  const proforma = event === "proforma";
   return {
     event, customerId: doc.customer.id, documentId: doc.id, manual,
     driver: doc.driverPhone ? { name: doc.driverName ?? null, phone: doc.driverPhone } : null,
@@ -72,7 +73,7 @@ export function documentRequest(event: MessageEvent, doc: DocumentFull, garage: 
       customerName: doc.customer.name, plate: doc.vehicle?.plate ?? null, vehicle: doc.vehicle ? vehicleLabel(doc.vehicle) : null,
       docNumber: doc.number, amountFils: doc.totals.grossFils, dueDate: doc.dueDate ?? null, ...garageValues(garage),
     },
-    pdf: withPdf ? { fileName: `${doc.number}.pdf`, html: () => renderDocumentHtml(doc, garage, settings, { copy: false }) } : null,
+    pdf: withPdf ? { fileName: `${proforma ? "Proforma " : ""}${doc.number}.pdf`, html: () => renderDocumentHtml(doc, garage, settings, { copy: false, proforma }) } : null,
   };
 }
 

@@ -15,6 +15,7 @@ const EVENT_HINTS: Record<MessageEvent, string> = {
   vehicle_received: "When a job card is opened · to the driver, or the vehicle-ready contacts",
   estimate_ready: "From Send on an estimate · to the approvals contacts · estimate PDF",
   estimate_resent: "An estimate sent again · to the approvals contacts · estimate PDF",
+  proforma: "From Proforma on an estimate or job card · to the invoices contacts · proforma PDF",
   vehicle_ready: "When a job card is completed · to the driver, or the vehicle-ready contacts",
   invoice_issued: "When an invoice is issued · to the invoices contacts · invoice PDF",
   payment_received: "When a payment is recorded · to the invoices contacts · receipt PDF",

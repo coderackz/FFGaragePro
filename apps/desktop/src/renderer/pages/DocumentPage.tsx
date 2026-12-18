@@ -29,7 +29,7 @@ import { canSignOnline, SigningLinkDialog, SigningLinkStatus } from "../componen
 import { VehicleCard } from "../components/document/VehicleCard";
 import { DocumentDates } from "../components/document/DocumentDates";
 import { useOwnerApproval } from "../components/OwnerApproval";
-import { printDocument } from "../print/print";
+import { printDocument, printProforma } from "../print/print";
 import { MessageLog } from "../components/MessageLog";
 import { NoAccessPage } from "./NoAccessPage";
 import { afterAction, askToSend, documentRequest, receiptRequest } from "../messages/triggers";
@@ -615,6 +615,18 @@ function DocumentScreen() {
   const [qc, setQc] = useState<"passed" | "failed" | null>(null);
   const [linking, setLinking] = useState(false);
 
+  const [proformaOpen, setProformaOpen] = useState(false);
+  /** The estimate or job card as a proforma invoice: printed, saved as PDF, or sent with its PDF. Nothing is recorded. */
+  const onProforma = (action: "pdf" | "print" | "send") => run(`proforma:${action}`, async () => {
+    const id = await saveFirst();
+    if (!id || !garage) return;
+    const { document } = await get<{ document: DocumentFull }>(`/api/documents/${id}`);
+    docQuery.setData({ document });
+    setProformaOpen(false);
+    if (action === "send") askToSend(documentRequest("proforma", document, garage, settings ?? DEFAULT_SETTINGS, true));
+    else await printProforma(document, garage, settings ?? DEFAULT_SETTINGS, action);
+  });
+
   const onPrint = (mode: "pdf" | "print") => run(mode, async () => {
     const id = await saveFirst();
     if (!id || !garage) return;
@@ -666,6 +678,7 @@ function DocumentScreen() {
               <>
                 <Button icon={<Printer className="size-4" />} busy={busy === "print"} onClick={() => onPrint("print")}>Print</Button>
                 <Button icon={<FileDown className="size-4" />} busy={busy === "pdf"} onClick={() => onPrint("pdf")}>PDF</Button>
+                {(type === "estimate" || type === "jobcard") && !doc.cancelled && <Button onClick={() => setProformaOpen(true)}>Proforma</Button>}
                 {type !== "credit_note" && !(isInvoice && doc.status === "draft") && can("messages.send") && (
                   <Button icon={<Send className="size-4" />} busy={busy === "send"} onClick={onSend}>Send</Button>
                 )}
@@ -1021,6 +1034,18 @@ function DocumentScreen() {
           <MessageLog documentId={doc.id} />
         </Card>
       )}
+      <Modal open={proformaOpen} onClose={() => setProformaOpen(false)} title="Proforma invoice"
+        footer={<>
+          <Button onClick={() => setProformaOpen(false)}>Close</Button>
+          <Button icon={<Printer className="size-4" />} busy={busy === "proforma:print"} onClick={() => onProforma("print")}>Print</Button>
+          <Button icon={<FileDown className="size-4" />} busy={busy === "proforma:pdf"} onClick={() => onProforma("pdf")}>PDF</Button>
+          {can("messages.send") && <Button variant="primary" icon={<Send className="size-4" />} busy={busy === "proforma:send"} onClick={() => onProforma("send")}>Send</Button>}
+        </>}>
+        <p className="text-sm text-zinc-600">
+          This {type === "jobcard" ? "job card" : "estimate"} printed as a proforma invoice, with your bank details, for the customer to approve or pay against.
+          It isn't a tax invoice, and it changes nothing in the books.
+        </p>
+      </Modal>
       {doc && <PaymentModal open={paying} doc={doc} onClose={() => setPaying(false)} onPaid={(d) => { docQuery.setData({ document: d }); void paymentMessage(d); }} />}
       {doc && (type === "estimate" || type === "jobcard") && <RecordApprovalDialog doc={doc} open={approving} onClose={() => setApproving(false)} onDone={(d) => docQuery.setData({ document: d })} />}
       {doc && type === "estimate" && <SigningLinkDialog doc={doc} garage={garage} settings={settings ?? DEFAULT_SETTINGS} open={linking} onClose={() => setLinking(false)} onDone={(d) => docQuery.setData({ document: d })} />}
