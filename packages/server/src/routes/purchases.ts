@@ -292,8 +292,8 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
         [po.supplier_id],
       )!
       : null;
-    const lines = db.all<PoLineRow & { part_no: string | null; stocked: number | null; job_number: string | null; tracking: string | null; core_fils: number | null; on_job: number }>(
-      `SELECT pl.*, p.part_no, p.stocked, p.tracking, p.core_fils, d.number AS job_number,
+    const lines = db.all<PoLineRow & { part_no: string | null; stocked: number | null; job_number: string | null; tracking: string | null; core_fils: number | null; on_job: number; part_on_hand: number | null }>(
+      `SELECT pl.*, p.part_no, p.stocked, p.tracking, p.core_fils, p.on_hand AS part_on_hand, d.number AS job_number,
          EXISTS (SELECT 1 FROM document_lines dl WHERE dl.po_line_id = pl.id) AS on_job FROM po_lines pl
        LEFT JOIN parts p ON p.id = pl.part_id LEFT JOIN documents d ON d.id = pl.job_document_id
        WHERE pl.po_id = ? ORDER BY pl.position`,
@@ -319,7 +319,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       messages: vendorMessages(db, po.id),
       usedPart: lines.length > 0 && lines.every((l) => l.condition === "used"),
       lines: lines.map((l) => ({
-        id: l.id, partId: l.part_id, partNo: l.part_no, stocked: l.stocked === null ? null : !!l.stocked, description: l.description,
+        id: l.id, partId: l.part_id, partNo: l.part_no, stocked: l.stocked === null ? null : !!l.stocked, partOnHand: l.part_id ? l.part_on_hand ?? null : null, description: l.description,
         qty: l.qty, receivedQty: l.received_qty, jobDocumentId: l.job_document_id, jobDocumentNumber: l.job_number, onJob: !!l.on_job,
         requestedAt: l.requested_at ?? null,
         /** Requested for a job, on an order with a vendor, never ordered: it reached the order after it was placed. */

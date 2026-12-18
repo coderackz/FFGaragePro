@@ -41,6 +41,7 @@ test.describe.serial("PO parts reach the catalogue; proforma invoice", () => {
     await shot("receive-linked");
     await receive.getByRole("button", { name: "Record delivery" }).click();
     await expect(receive).toHaveCount(0);
+    await expect(page.getByText("· 2 on shelf")).toBeVisible();
 
     const { parts } = await api("get", "/api/parts?q=BP-221");
     expect(parts).toHaveLength(1);

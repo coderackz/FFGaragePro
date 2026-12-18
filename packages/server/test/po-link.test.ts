@@ -158,4 +158,16 @@ describe("a typed PO line joins the catalogue", () => {
     expect(saved.body.purchaseOrder.lines[0].partId).toBe(part.id);
     expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBeNull();
   });
+  it("a PO line tells how many of its part are on the shelf, after receiving too", async () => {
+    const s = await setup();
+    const part = await createPart(s.app, s.owner, { partNo: "AF-300", name: "Air filter" }, { qty: 5, unitCostFils: 3000 });
+    const po = await s.typedPo([{ description: "Air filter", qty: 2 }, { description: "Sublet: radiator repair", qty: 1 }]);
+    expect(po.lines[1].partOnHand).toBeNull();
+    const linked = (await s.link(po.id, po.lines[0].id, part.id)).body.purchaseOrder;
+    expect(linked.lines[0].partOnHand).toBe(5);
+    await s.receive(po.id, po.lines[0].id, 2);
+    const after = (await call(s.app, "GET", `/api/purchase-orders/${po.id}`, s.owner)).body.purchaseOrder;
+    expect(after.lines[0].partOnHand).toBe(7);
+    expect(after.lines[1].partOnHand).toBeNull();
+  });
 });

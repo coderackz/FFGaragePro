@@ -184,7 +184,7 @@ export interface Supplier {
 }
 
 export interface PoLine {
-  id?: string; partId: string | null; partNo?: string | null; stocked?: boolean | null; description: string; qty: number; receivedQty?: number;
+  id?: string; partId: string | null; partNo?: string | null; stocked?: boolean | null; partOnHand?: number | null; description: string; qty: number; receivedQty?: number;
   jobDocumentId: string | null; jobDocumentNumber?: string | null; unitCostFils?: number; netFils?: number;
   /** Bought in packs: qty and unitCostFils are still in the part's unit. */
   packName?: string | null; packSize?: number | null; packCostFils?: number | null; partTracking?: "none" | "dot" | "serial";

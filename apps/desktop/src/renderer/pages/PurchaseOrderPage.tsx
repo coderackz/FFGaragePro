@@ -127,7 +127,7 @@ export function PurchaseOrderPage() {
   /** A typed line becomes a catalogue part: on a draft, in the editor (saved with it); once sent, straight away. */
   const linkLine = async (i: number, part: Part) => {
     const l = lines[i]!;
-    if (editable) return change(i, { partId: part.id, partNo: part.partNo, stocked: part.stocked, packName: null, packSize: null, packCostFils: null });
+    if (editable) return change(i, { partId: part.id, partNo: part.partNo, stocked: part.stocked, partOnHand: part.onHand, packName: null, packSize: null, packCostFils: null });
     poQuery.setData(await post<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po!.id}/lines/${l.id}/link`, { partId: part.id }));
     toast.success(`${l.description} is now ${part.partNo}`);
   };
@@ -204,13 +204,13 @@ export function PurchaseOrderPage() {
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {lines.map((l, i) => {
-                  const asDocLine: DocLine = { kind: "part", description: l.description, qty: l.qty, unitPriceFils: 0, discountPct: 0, partId: l.partId, partNo: l.partNo, partStocked: l.stocked };
+                  const asDocLine: DocLine = { kind: "part", description: l.description, qty: l.qty, unitPriceFils: 0, discountPct: 0, partId: l.partId, partNo: l.partNo, partStocked: l.stocked, partOnHand: l.partOnHand };
                   return (
                     <tr key={l.id ?? `new-${i}`} className="align-top">
                       <td className="px-4 py-1.5">
                         {editable ? (
                           <PartPicker line={asDocLine}
-                            onChange={(p) => change(i, { description: p.description ?? l.description, ...(p.partId !== undefined ? { partId: p.partId, partNo: p.partNo, stocked: p.partStocked, ...(p.partId !== l.partId ? { packName: null, packSize: null, packCostFils: null } : {}) } : {}) })}
+                            onChange={(p) => change(i, { description: p.description ?? l.description, ...(p.partId !== undefined ? { partId: p.partId, partNo: p.partNo, stocked: p.partStocked, partOnHand: p.partOnHand, ...(p.partId !== l.partId ? { packName: null, packSize: null, packCostFils: null } : {}) } : {}) })}
                             onPick={(part) => !l.unitCostFils && part.avgCostFils && change(i, { unitCostFils: part.avgCostFils })} />
                         ) : <div className="py-1">{l.description}</div>}
                         {l.late && manage && (
@@ -225,7 +225,7 @@ export function PurchaseOrderPage() {
                         {canLink(l) && (
                           <button type="button" className="mt-1 text-xs font-medium text-brand-700 hover:underline" onClick={() => setLinking(i)}>Add to catalogue</button>
                         )}
-                        {l.partId && <div className="mt-1"><PartLink line={asDocLine} editable={editable} onUnlink={() => change(i, { partId: null, partNo: null, stocked: null, packName: null, packSize: null, packCostFils: null })} /></div>}
+                        {l.partId && <div className="mt-1"><PartLink line={asDocLine} editable={editable} onUnlink={() => change(i, { partId: null, partNo: null, stocked: null, partOnHand: null, packName: null, packSize: null, packCostFils: null })} /></div>}
                         {l.partId && editable && <PackChooser line={l} showCost={showCost} onChange={(p) => change(i, p)} />}
                         {l.packName && l.packSize && !editable && <div className="mt-1 text-xs text-zinc-500">{Math.round(l.qty / l.packSize)} × {l.packName}</div>}
                       </td>
