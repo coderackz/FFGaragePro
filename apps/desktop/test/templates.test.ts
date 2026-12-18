@@ -107,6 +107,7 @@ describe("printed documents follow Settings", () => {
     expect(html).not.toContain("JOB CARD");
     expect(html).not.toContain("TAX INVOICE");
     expect(html).not.toContain("Technician");
+    expect(html).toContain("The tax invoice follows when the work is done.");
   });
 
   it("an estimate's proforma asks for the customer's approval", () => {
@@ -114,6 +115,8 @@ describe("printed documents follow Settings", () => {
     expect(html).toContain("PROFORMA INVOICE");
     expect(html).toContain("Customer approval");
     expect(html).not.toContain(">ESTIMATE<");
+    expect(html).toContain("The tax invoice follows once the work is approved and done.");
+    expect(html).not.toContain("The tax invoice follows when the work is done.");
   });
 
   it("warranty and stamp print on invoices", () => {

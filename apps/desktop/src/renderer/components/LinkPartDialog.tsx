@@ -11,7 +11,8 @@ const longestWord = (text: string) => text.split(/[^\p{L}\p{N}-]+/u).filter((w) 
 
 async function search(q: string): Promise<Part[]> {
   if (!q.trim()) return [];
-  return (await get<{ parts: Part[] }>(`/api/parts?active=1&limit=5&q=${encodeURIComponent(q.trim())}`)).parts;
+  // A kit isn't bought as one part (its parts are), so it isn't offered.
+  return (await get<{ parts: Part[] }>(`/api/parts?active=1&limit=6&q=${encodeURIComponent(q.trim())}`)).parts.filter((p) => !p.isKit).slice(0, 5);
 }
 
 /**

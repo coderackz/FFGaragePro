@@ -11,7 +11,7 @@ import { PurchaseVatNote } from "./PurchaseVatNote";
 import { Button, Field, Input, Modal, MoneyInput, NumberInput } from "./ui";
 
 interface Row {
-  poLineId: string; description: string; remaining: number; qty: number; unitCostFils: number; packSize: number | null; packCostFils: number | null;
+  poLineId: string; description: string; partNo: string | null; remaining: number; qty: number; unitCostFils: number; packSize: number | null; packCostFils: number | null;
   /** Tyres and batteries: each one's DOT or serial, as typed. */
   tracking: "none" | "dot" | "serial"; codes: string;
   /** Core deposit per unit, charged with the delivery. */
@@ -36,22 +36,27 @@ export function ReceiveDialog({ po, open, onClose, onDone, onLinked }: {
   const [vatTouched, setVatTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [linking, setLinking] = useState<Row | null>(null);
+  // Lines marked one-off stay one-off while this order is open, even if the dialog is closed and opened again.
+  const [oneOffIds, setOneOffIds] = useState<ReadonlySet<string>>(new Set());
 
   // Filled in when the dialog opens; a line linked while it's open keeps what was typed (see below).
   useEffect(() => {
     if (!open) return;
     setRows(po.lines.filter((l) => l.id && l.qty - (l.receivedQty ?? 0) > 0).map((l) => {
       const remaining = Math.round((l.qty - (l.receivedQty ?? 0)) * 1000) / 1000;
-      return { poLineId: l.id!, description: l.description, remaining, qty: remaining, unitCostFils: l.unitCostFils ?? 0, packSize: l.packSize ?? null, packCostFils: l.packCostFils ?? null, tracking: l.partTracking ?? "none", codes: "", coreFils: l.coreFils ?? 0, unlinked: unlinkedLine(l), oneOff: false };
+      return { poLineId: l.id!, description: l.description, partNo: l.partNo ?? null, remaining, qty: remaining, unitCostFils: l.unitCostFils ?? 0, packSize: l.packSize ?? null, packCostFils: l.packCostFils ?? null, tracking: l.partTracking ?? "none", codes: "", coreFils: l.coreFils ?? 0, unlinked: unlinkedLine(l), oneOff: oneOffIds.has(l.id!) };
     }));
     setInvoiceNo(""); setInvoiceDate(dubaiDate(new Date().toISOString())); setReceivedDate(dubaiDate(new Date().toISOString())); setVatTouched(false);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The order changed while open (a line added to the catalogue): its part's tracking and core now apply.
+  // The order changed while open (a line added to the catalogue): that line's part number, tracking and core deposit
+  // now apply. Other lines keep what was typed in them (a core deposit changed by hand stays).
   useEffect(() => {
     if (!open) return;
     setRows((rs) => rs.map((r) => {
       const l = po.lines.find((x) => x.id === r.poLineId);
-      return l ? { ...r, unlinked: unlinkedLine(l), tracking: l.partTracking ?? "none", coreFils: l.partId && l.coreFils ? l.coreFils : r.coreFils } : r;
+      if (!l) return r;
+      const justLinked = !r.partNo && !!l.partId;
+      return { ...r, partNo: l.partNo ?? null, unlinked: unlinkedLine(l), ...(justLinked ? { tracking: l.partTracking ?? "none", coreFils: l.coreFils ?? 0 } : {}) };
     }));
   }, [po]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -63,6 +68,11 @@ export function ReceiveDialog({ po, open, onClose, onDone, onLinked }: {
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const over = rows.some((r) => r.qty > r.remaining);
   const undecided = rows.some((r) => r.qty > 0 && r.unlinked && !r.oneOff);
+  const setOneOff = (i: number, oneOff: boolean) => {
+    setRow(i, { oneOff });
+    const id = rows[i]!.poLineId;
+    setOneOffIds((ids) => { const next = new Set(ids); if (oneOff) next.add(id); else next.delete(id); return next; });
+  };
   const link = async (row: Row, partId: string) => {
     onLinked((await post<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po.id}/lines/${row.poLineId}/link`, { partId })).purchaseOrder);
     toast.success(`${row.description} added to the catalogue`);
@@ -95,12 +105,17 @@ export function ReceiveDialog({ po, open, onClose, onDone, onLinked }: {
             <tr key={r.poLineId} className="align-top">
               <td className="py-1.5">
                 {r.description}
+                {r.partNo && <span className="ml-2 font-mono text-xs text-zinc-500">{r.partNo}</span>}
                 {r.unlinked && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                    <span className={r.oneOff ? "text-zinc-500" : "text-amber-800"}>{r.oneOff ? "One-off: not kept in stock" : "Not in the catalogue"}</span>
-                    <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setLinking(r)}>Add to catalogue</button>
-                    <button type="button" aria-pressed={r.oneOff} onClick={() => setRow(i, { oneOff: !r.oneOff })}
-                      className={r.oneOff ? "rounded bg-zinc-200 px-1.5 py-0.5 font-medium text-zinc-800" : "rounded px-1.5 py-0.5 font-medium text-zinc-600 ring-1 ring-zinc-300 hover:bg-zinc-50"}>One-off</button>
+                  <div className="mt-1 space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={r.oneOff ? "text-zinc-500" : "text-amber-800"}>Not in the catalogue</span>
+                      <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setLinking(r)}>Add to catalogue</button>
+                    </div>
+                    <label className="flex w-fit cursor-pointer items-center gap-1.5 text-zinc-700">
+                      <input type="checkbox" checked={r.oneOff} onChange={(e) => setOneOff(i, e.target.checked)} className="size-3.5 accent-zinc-900" />
+                      One-off, not kept in stock
+                    </label>
                   </div>
                 )}
                 {r.coreFils > 0 && (

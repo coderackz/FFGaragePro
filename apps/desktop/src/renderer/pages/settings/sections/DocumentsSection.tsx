@@ -86,7 +86,7 @@ export function DocumentsSection() {
       </Card>
       <Card title="Wording">
         <div className="space-y-4">
-          <Field label="Invoice terms & footer" hint="Printed at the foot of invoices, under your bank details">
+          <Field label="Invoice terms & footer" hint="Printed at the foot of invoices and proforma invoices, under your bank details">
             <Textarea rows={3} value={d.terms ?? ""} onChange={(e) => form.set({ terms: e.target.value })} placeholder="e.g. Payment due within 30 days. Cheques payable to …" />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">

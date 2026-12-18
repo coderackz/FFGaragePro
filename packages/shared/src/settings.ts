@@ -59,7 +59,10 @@ const templateText = (max: number) =>
 
 const REMINDERS: readonly MessageEvent[] = ["payment_due", "payment_overdue"];
 
-/** One message's settings. Reminders are email only (sent by a daily job); statements always ask (the PDF is made on a PC). */
+/**
+ * One message's settings. Reminders are email only (sent by a daily job). Statements and proforma invoices always ask:
+ * they are sent by hand (from the dashboard, or from an estimate or job card), with a PDF made on a PC.
+ */
 function eventSchema(event: MessageEvent) {
   const reminder = REMINDERS.includes(event);
   const t = DEFAULT_MESSAGE_TEXTS[event];
@@ -74,6 +77,7 @@ function eventSchema(event: MessageEvent) {
     })
     .refine((v) => !reminder || v.channel === "email", { message: "Reminders go by email only", path: ["channel"] })
     .refine((v) => event !== "statement" || v.mode === "ask", { message: "Statements are sent from the dashboard, so they always ask", path: ["mode"] })
+    .refine((v) => event !== "proforma" || v.mode === "ask", { message: "Proforma invoices are sent from the estimate or job card, so they always ask", path: ["mode"] })
     .default({ ...defaults });
 }
 

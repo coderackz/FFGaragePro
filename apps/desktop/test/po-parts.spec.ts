@@ -37,6 +37,7 @@ test.describe.serial("PO parts reach the catalogue; proforma invoice", () => {
     await shot("new-part");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(receive.getByText("Not in the catalogue")).toHaveCount(0);
+    await expect(receive.getByText("BP-221")).toBeVisible();
     await expect(receive.getByLabel("Received quantity")).toHaveValue("2");
     await shot("receive-linked");
     await receive.getByRole("button", { name: "Record delivery" }).click();
@@ -62,12 +63,47 @@ test.describe.serial("PO parts reach the catalogue; proforma invoice", () => {
     await page.goto(`/#/purchase-orders/${po.id}`);
     await page.getByRole("button", { name: "Receive delivery" }).click();
     const receive = page.getByRole("dialog", { name: /Receive delivery/ });
-    await receive.getByRole("button", { name: "One-off" }).click();
-    await expect(receive.getByText("One-off: not kept in stock")).toBeVisible();
+    const oneOff = receive.getByRole("checkbox", { name: "One-off, not kept in stock" });
+    await oneOff.check();
+    await expect(receive.getByRole("button", { name: "Record delivery" })).toBeEnabled();
+    // Closed and opened again: still one-off.
+    await receive.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Receive delivery" }).click();
+    await expect(oneOff).toBeChecked();
     await receive.getByRole("button", { name: "Record delivery" }).click();
     await expect(receive).toHaveCount(0);
     const after = (await api("get", `/api/purchase-orders/${po.id}`)).purchaseOrder;
     expect(after.lines[0]).toMatchObject({ partId: null, receivedQty: 1 });
+  });
+
+  test("a core deposit typed in the Receive dialog stays when another line is added to the catalogue", async ({ page, request }) => {
+    await page.goto("/");
+    await page.getByLabel("Username").fill("rashid");
+    await page.getByLabel("Password").fill("garage-pass-1");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("navigation")).toBeVisible();
+    const api = await apiAs(page, request);
+    const { suppliers } = await api("get", "/api/suppliers");
+    await api("post", "/api/parts", { partNo: "ALT-1", name: "Alternator (exchange)", stocked: true, sellPriceFils: 90000, coreFils: 15000 });
+    await api("post", "/api/parts", { partNo: "BLT-1", name: "Drive belt", stocked: true, sellPriceFils: 9000 });
+    const { purchaseOrder: draft } = await api("post", "/api/purchase-orders", {
+      supplierId: suppliers[0].id, lines: [{ partId: null, description: "Alternator (exchange)", qty: 1, unitCostFils: 60000 }, { partId: null, description: "Drive belt", qty: 1, unitCostFils: 3000 }],
+    });
+    await api("patch", `/api/purchase-orders/${draft.id}`, { status: "sent" });
+    await page.goto(`/#/purchase-orders/${draft.id}`);
+    await page.getByRole("button", { name: "Receive delivery" }).click();
+    const receive = page.getByRole("dialog", { name: /Receive delivery/ });
+    const pick = page.getByRole("dialog", { name: "Add to the catalogue" });
+    await receive.getByRole("button", { name: "Add to catalogue" }).first().click();
+    await pick.getByRole("listitem").filter({ hasText: "ALT-1" }).getByRole("button", { name: "Use this" }).click();
+    const core = receive.getByLabel("Core deposit for Alternator (exchange)");
+    await expect(core).toHaveValue("150.00");
+    await core.fill("100");
+    await core.blur();
+    await receive.getByRole("button", { name: "Add to catalogue" }).first().click();
+    await pick.getByRole("listitem").filter({ hasText: "BLT-1" }).getByRole("button", { name: "Use this" }).click();
+    await expect(receive.getByText("BLT-1")).toBeVisible();
+    await expect(core).toHaveValue("100.00");
   });
 
   test("a job card prints as a proforma invoice", async ({ page, request }) => {

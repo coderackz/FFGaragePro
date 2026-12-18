@@ -94,6 +94,15 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     return null;
   }
 
+  /** Why a catalogue part can't be what a typed line becomes (null: it can): gone, no longer in use, or a kit. */
+  function unlinkablePart(partId: string): string | null {
+    const part = db.get<{ part_no: string; active: number; is_kit: number }>("SELECT part_no, active, is_kit FROM parts WHERE id = ?", [partId]);
+    if (!part) return "Part not found";
+    if (!part.active) return `${part.part_no} is no longer in use: make it active in Parts first`;
+    if (part.is_kit) return `${part.part_no} is a kit: order the parts in it instead`;
+    return null;
+  }
+
   /**
    * Links a typed PO line to a catalogue part, and the job card lines waiting on it (typed, new, on a document that
    * can still change) to the same part; those jobs' stock is then reckoned again, so receiving adds what the job takes.
@@ -102,12 +111,12 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     const t = now();
     db.run("UPDATE po_lines SET part_id = ?, updated_at = ? WHERE id = ?", [partId, t, line.id]);
     const docIds = db.all<{ document_id: string }>(
-      `SELECT DISTINCT document_id FROM document_lines WHERE po_line_id = ? AND part_id IS NULL AND condition = 'new' AND document_id IN (${EDITABLE_DOCS})`,
+      `SELECT DISTINCT document_id FROM document_lines WHERE po_line_id = ? AND kind = 'part' AND part_id IS NULL AND condition = 'new' AND document_id IN (${EDITABLE_DOCS})`,
       [line.id],
     ).map((r) => r.document_id);
     if (!docIds.length) return;
     db.run(
-      `UPDATE document_lines SET part_id = ? WHERE po_line_id = ? AND part_id IS NULL AND condition = 'new' AND document_id IN (${EDITABLE_DOCS})`,
+      `UPDATE document_lines SET part_id = ? WHERE po_line_id = ? AND kind = 'part' AND part_id IS NULL AND condition = 'new' AND document_id IN (${EDITABLE_DOCS})`,
       [partId, line.id],
     );
     for (const docId of docIds) {
@@ -195,9 +204,8 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
         // A typed line given a part: its job card's line gets the part too (as "Add to catalogue" does). One that can't
         // be linked (its job invoiced, a used part) keeps the part on this order only, as it always did.
         const before = existing.get(line.id)!;
-        if (!before.part_id && line.partId && line.jobDocumentId === before.job_document_id && !linkable(before, getPo(poId)!)) {
-          linkPoLine(before, line.partId, userId);
-        }
+        const saved = { ...before, job_document_id: line.jobDocumentId ?? null };
+        if (!before.part_id && line.partId && !unlinkablePart(line.partId) && !linkable(saved, getPo(poId)!)) linkPoLine(saved, line.partId, userId);
       } else {
         const id = addLine(poId, line);
         db.run("UPDATE po_lines SET position = ? WHERE id = ?", [i, id]);
@@ -450,7 +458,8 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       if (!po) throw notFound("Purchase order not found");
       const line = poLines(po.id).find((l) => l.id === req.params.lineId);
       if (!line) throw notFound("That line isn't on this purchase order");
-      if (!db.get("SELECT 1 FROM parts WHERE id = ?", [partId])) throw badRequest("Part not found");
+      const notPart = unlinkablePart(partId);
+      if (notPart) throw badRequest(notPart);
       const refused = linkable(line, po);
       if (refused) throw new HttpError(refused.status, refused.message);
       linkPoLine(line, partId, user.id);

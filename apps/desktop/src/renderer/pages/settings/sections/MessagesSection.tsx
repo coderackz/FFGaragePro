@@ -117,7 +117,7 @@ function EventCard({ event, value: v, onChange }: { event: MessageEvent; value: 
         <Toggle label="Send this message" checked={v.on} onChange={(on) => onChange({ on })} />
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           <Field label="When">
-            <Select value={v.mode} disabled={reminder || event === "statement"} onChange={(e) => onChange({ mode: e.target.value as MessageEventSettings["mode"] })} aria-label={`${label} — when`}>
+            <Select value={v.mode} disabled={reminder || event === "statement" || event === "proforma"} onChange={(e) => onChange({ mode: e.target.value as MessageEventSettings["mode"] })} aria-label={`${label} — when`}>
               <option value="auto">Automatically (email)</option>
               <option value="ask">Ask first</option>
             </Select>

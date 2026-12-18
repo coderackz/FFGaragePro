@@ -100,6 +100,8 @@ describe("messages settings", () => {
     expect(bad.success).toBe(false);
     expect(JSON.stringify(bad.error?.issues)).toContain("{name}");
     expect(settingsSchemas.messages.safeParse({ statement: { ...m.statement, mode: "auto" } }).success).toBe(false);
+    expect(m.proforma.mode).toBe("ask");
+    expect(settingsSchemas.messages.safeParse({ proforma: { ...m.proforma, mode: "auto" } }).success).toBe(false);
     expect(settingsSchemas.messages.safeParse({ payment_due: { ...m.payment_due, channel: "whatsapp" } }).success).toBe(false);
     expect(settingsSchemas.messages.safeParse({ fromAddress: "nope" }).success).toBe(false);
   });

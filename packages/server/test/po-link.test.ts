@@ -170,4 +170,101 @@ describe("a typed PO line joins the catalogue", () => {
     expect(after.lines[0].partOnHand).toBe(7);
     expect(after.lines[1].partOnHand).toBeNull();
   });
+  it("refuses a part that is no longer in use, or a kit", async () => {
+    const s = await setup();
+    const po = await s.typedPo([{ description: "Brake pad front", qty: 2 }]);
+    const old = await createPart(s.app, s.owner, { partNo: "OLD-1", name: "Old pad" });
+    s.app.db.run("UPDATE parts SET active = 0 WHERE id = ?", [old.id]);
+    const inactive = await s.link(po.id, po.lines[0].id, old.id);
+    expect(inactive.status).toBe(400);
+    expect(inactive.body.error).toMatch(/no longer in use/);
+    const kit = await createPart(s.app, s.owner, { partNo: "KIT-1", name: "Brake kit" });
+    s.app.db.run("UPDATE parts SET is_kit = 1, stocked = 0 WHERE id = ?", [kit.id]);
+    const asKit = await s.link(po.id, po.lines[0].id, kit.id);
+    expect(asKit.status).toBe(400);
+    expect(asKit.body.error).toMatch(/kit/);
+    expect((await call(s.app, "GET", `/api/purchase-orders/${po.id}`, s.owner)).body.purchaseOrder.lines[0].partId).toBeNull();
+  });
+
+  it("a job line that isn't a part keeps no part when its order line is linked", async () => {
+    const s = await setup();
+    const { job, order } = await s.orderedJob();
+    s.app.db.run("UPDATE document_lines SET kind = 'other' WHERE document_id = ?", [job.id]);
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    expect((await s.link(order.id, order.lines[0].id, part.id)).status).toBe(200);
+    expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBeNull();
+  });
+
+  it("a tyre linked before delivery comes in with its DOT codes", async () => {
+    const s = await setup();
+    const po = await s.typedPo([{ description: "Michelin LTX 265/65R17", qty: 2 }]);
+    const tyre = await createPart(s.app, s.owner, { partNo: "MICH-1", name: "Michelin LTX", tracking: "dot" });
+    const linked = (await s.link(po.id, po.lines[0].id, tyre.id)).body.purchaseOrder;
+    expect(linked.lines[0].partTracking).toBe("dot");
+    const noCodes = await s.receive(po.id, po.lines[0].id, 2);
+    expect(noCodes.status).toBe(400);
+    const res = await call(s.app, "POST", `/api/purchase-orders/${po.id}/receive`, s.owner, {
+      vatFils: 0, lines: [{ poLineId: po.lines[0].id, qty: 2, unitCostFils: 1000, units: ["0125", "0225"] }],
+    });
+    expect(res.status).toBe(200);
+    expect(await onHand(s.app, s.owner, tyre.id)).toBe(2);
+    expect(s.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM stock_units WHERE part_id = ?", [tyre.id])!.n).toBe(2);
+  });
+
+  it("with stock set to block, a linked job is still approved before its delivery (approval never blocks), and nets to zero", async () => {
+    const s = await setup();
+    await call(s.app, "PUT", "/api/settings/inventory", s.owner, { belowZero: "block" });
+    const { job, order } = await s.orderedJob();
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    expect((await s.link(order.id, order.lines[0].id, part.id)).status).toBe(200);
+    await approveJob(s.app, s.owner, job.id);
+    expect(await onHand(s.app, s.owner, part.id)).toBe(-2);
+    expect((await s.receive(order.id, order.lines[0].id, 2)).status).toBe(200);
+    expect(await onHand(s.app, s.owner, part.id)).toBe(0);
+  });
+
+  it("with stock set to block, a draft save that links an approved job's line still saves", async () => {
+    const s = await setup();
+    await call(s.app, "PUT", "/api/settings/inventory", s.owner, { belowZero: "block" });
+    const job = await s.jobCard([TYPED]);
+    const poId = (await call(s.app, "POST", "/api/purchase-requests", s.owner, { documentId: job.id, position: 0, qty: 2 })).body.document.lines[0].purchaseOrderId;
+    await approveJob(s.app, s.owner, job.id);
+    const draft = (await call(s.app, "GET", `/api/purchase-orders/${poId}`, s.owner)).body.purchaseOrder;
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    const l = draft.lines[0];
+    const saved = await call(s.app, "PATCH", `/api/purchase-orders/${poId}`, s.owner, {
+      version: draft.version, lines: [{ id: l.id, partId: part.id, description: l.description, qty: l.qty, unitCostFils: 0, jobDocumentId: job.id }],
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.purchaseOrder.lines[0].partId).toBe(part.id);
+  });
+
+  it("a draft save that gives a line its part and another open job still links the job card line waiting on it", async () => {
+    const s = await setup();
+    const job = await s.jobCard([TYPED]);
+    const other = await s.jobCard([{ kind: "labour", description: "Check brakes", qty: 1, unitPriceFils: 10000, discountPct: 0 }]);
+    const poId = (await call(s.app, "POST", "/api/purchase-requests", s.owner, { documentId: job.id, position: 0, qty: 2 })).body.document.lines[0].purchaseOrderId;
+    const draft = (await call(s.app, "GET", `/api/purchase-orders/${poId}`, s.owner)).body.purchaseOrder;
+    const part = await createPart(s.app, s.owner, { partNo: "BP-221", name: "Brake pad front" });
+    const l = draft.lines[0];
+    const saved = await call(s.app, "PATCH", `/api/purchase-orders/${poId}`, s.owner, {
+      version: draft.version, lines: [{ id: l.id, partId: part.id, description: l.description, qty: l.qty, unitCostFils: 0, jobDocumentId: other.id }],
+    });
+    expect(saved.status).toBe(200);
+    expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBe(part.id);
+  });
+  it("a draft save with a kit keeps it on the order line only (as before): the job card line isn't given a kit", async () => {
+    const s = await setup();
+    const job = await s.jobCard([TYPED]);
+    const poId = (await call(s.app, "POST", "/api/purchase-requests", s.owner, { documentId: job.id, position: 0, qty: 2 })).body.document.lines[0].purchaseOrderId;
+    const draft = (await call(s.app, "GET", `/api/purchase-orders/${poId}`, s.owner)).body.purchaseOrder;
+    const kit = await createPart(s.app, s.owner, { partNo: "KIT-1", name: "Brake kit" });
+    s.app.db.run("UPDATE parts SET is_kit = 1, stocked = 0 WHERE id = ?", [kit.id]);
+    const l = draft.lines[0];
+    const saved = await call(s.app, "PATCH", `/api/purchase-orders/${poId}`, s.owner, {
+      version: draft.version, lines: [{ id: l.id, partId: kit.id, description: l.description, qty: l.qty, unitCostFils: 0, jobDocumentId: job.id }],
+    });
+    expect(saved.status).toBe(200);
+    expect((await call(s.app, "GET", `/api/documents/${job.id}`, s.owner)).body.document.lines[0].partId).toBeNull();
+  });
 });
