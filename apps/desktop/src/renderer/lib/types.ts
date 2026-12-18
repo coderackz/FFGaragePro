@@ -195,6 +195,9 @@ export interface PoLine {
   requestedAt?: string | null;
   /** Requested for a job and on this order, but never ordered from the vendor: it reached the order after it was placed. */
   late?: boolean;
+  condition?: "new" | "used";
+  /** Typed, new, nothing received, its job still open: "Add to catalogue" can make it a catalogue part. */
+  linkable?: boolean;
 }
 export interface GoodsReceipt {
   id: string; supplierInvoiceNo: string | null; supplierInvoiceDate: string | null; netFils: number; vatFils: number; grossFils: number;

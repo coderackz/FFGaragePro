@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { DEFAULT_SETTINGS, poLineNetFils } from "@ffgp/shared";
 import { PartLink, PartPicker } from "../components/PartPicker";
+import { LinkPartDialog } from "../components/LinkPartDialog";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { SendToVendorDialog } from "../components/SendToVendorDialog";
 import { PartsRequestView, VendorMessages } from "./PartsRequestView";
@@ -35,6 +36,8 @@ export function PurchaseOrderPage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [receiving, setReceiving] = useState(false);
+  // "Add to catalogue": the line (by its place) being linked to a catalogue part.
+  const [linking, setLinking] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   // After ordering a request: each vendor's order offered for sending in turn.
   const [toSend, setToSend] = useState<PurchaseOrder[]>([]);
@@ -120,6 +123,15 @@ export function PurchaseOrderPage() {
     poQuery.setData({ purchaseOrder });
     await printPurchaseOrder(purchaseOrder, garage, settings ?? DEFAULT_SETTINGS, mode);
   });
+
+  /** A typed line becomes a catalogue part: on a draft, in the editor (saved with it); once sent, straight away. */
+  const linkLine = async (i: number, part: Part) => {
+    const l = lines[i]!;
+    if (editable) return change(i, { partId: part.id, partNo: part.partNo, stocked: part.stocked, packName: null, packSize: null, packCostFils: null });
+    poQuery.setData(await post<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po!.id}/lines/${l.id}/link`, { partId: part.id }));
+    toast.success(`${l.description} is now ${part.partNo}`);
+  };
+  const canLink = (l: PoLine) => manage && !l.partId && l.condition !== "used" && l.description.trim() !== "" && (editable || !!l.linkable);
 
   if (!isNew && poQuery.error) return <Empty title="Purchase order not found">{poQuery.error}</Empty>;
   if (!isNew && !po) return <Spinner />;
@@ -210,6 +222,9 @@ export function PurchaseOrderPage() {
                             </button>
                           </div>
                         )}
+                        {canLink(l) && (
+                          <button type="button" className="mt-1 text-xs font-medium text-brand-700 hover:underline" onClick={() => setLinking(i)}>Add to catalogue</button>
+                        )}
                         {l.partId && <div className="mt-1"><PartLink line={asDocLine} editable={editable} onUnlink={() => change(i, { partId: null, partNo: null, stocked: null, packName: null, packSize: null, packCostFils: null })} /></div>}
                         {l.partId && editable && <PackChooser line={l} showCost={showCost} onChange={(p) => change(i, p)} />}
                         {l.packName && l.packSize && !editable && <div className="mt-1 text-xs text-zinc-500">{Math.round(l.qty / l.packSize)} × {l.packName}</div>}
@@ -256,6 +271,8 @@ export function PurchaseOrderPage() {
         <SendToVendorDialog key={toSend[0].id} po={toSend[0]} open onClose={() => setToSend((q) => q.slice(1))}
           onSent={(p) => { if (p.id === po?.id) poQuery.setData({ purchaseOrder: p }); }} />
       )}
+      <LinkPartDialog open={linking !== null} description={linking !== null ? lines[linking]?.description ?? "" : ""}
+        supplierId={po?.supplier?.id ?? (supplierId || null)} onClose={() => setLinking(null)} onPicked={(part) => linkLine(linking!, part)} />
       {po && <ReceiveDialog po={po} open={receiving} onClose={() => setReceiving(false)} onDone={(p) => poQuery.setData({ purchaseOrder: p })} />}
     </>
   );

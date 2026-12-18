@@ -17,7 +17,10 @@ const emptyPart = {
   maxLevel: 0, preferredSupplierId: null as string | null, leadTimeDays: 7, coreFils: 0,
 };
 
-export function PartFormModal({ open, part, onClose, onSaved }: { open: boolean; part?: Part | null; onClose: () => void; onSaved: (p: Part) => void }) {
+/** `prefill`: a new part started from something typed elsewhere (a purchase order line). */
+export function PartFormModal({ open, part, prefill, onClose, onSaved }: {
+  open: boolean; part?: Part | null; prefill?: { name?: string; preferredSupplierId?: string | null }; onClose: () => void; onSaved: (p: Part) => void;
+}) {
   const { settings } = useAuth();
   const [form, setForm] = useState(emptyPart);
   const [busy, setBusy] = useState(false);
@@ -31,7 +34,7 @@ export function PartFormModal({ open, part, onClose, onSaved }: { open: boolean;
         components: (part.components ?? []).map((c) => ({ partId: c.partId, partNo: c.partNo, qty: c.qty })),
         maxLevel: part.maxLevel ?? 0, preferredSupplierId: part.preferredSupplierId ?? null, leadTimeDays: part.leadTimeDays ?? 7, coreFils: part.coreFils ?? 0,
       }
-      : { ...emptyPart, reorderLevel: settings?.inventory.defaultReorderLevel ?? 0 });
+      : { ...emptyPart, reorderLevel: settings?.inventory.defaultReorderLevel ?? 0, name: prefill?.name ?? "", preferredSupplierId: prefill?.preferredSupplierId ?? null });
   }, [open, part]); // eslint-disable-line react-hooks/exhaustive-deps
   // Settings → Pricing markup: a suggested selling price from what the part costs on average.
   const markup = settings?.pricing.partsMarkupPct ?? null;
