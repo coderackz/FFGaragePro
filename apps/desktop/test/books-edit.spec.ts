@@ -61,6 +61,9 @@ test("bills, expenses, payments made and journals are changed like Zoho", async 
 
   // The payment deleted from Payments made: the bill is owed again, and can be voided.
   await nav(page, "Payments made");
+  // The Bills list has an Al Quoz Properties row too: wait for the new page, or a slow render lets the click land on the
+  // old bill row, which deselects it and sends the page back to Bills.
+  await expect(page.getByRole("heading", { level: 1, name: "Payments made" })).toBeVisible();
   await page.getByRole("row", { name: /Al Quoz Properties/ }).click();
   await expect(page.getByRole("textbox", { name: "Paid to AQP-100" })).toBeVisible();
   await shot("02-payment");
