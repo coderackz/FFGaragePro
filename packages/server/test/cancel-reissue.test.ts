@@ -550,6 +550,41 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect([c.balanceFils, c.creditFils]).toEqual([0, 0]);
   });
 
+  it("nothing still charged: no corrected draft, and no number taken for one", async () => {
+    const kinds: string[] = [];
+    let seq = 0;
+    const app = await buildApp({ dataDir: tempDir(), numbers: { next: async (kind: string) => (kinds.push(kind), { series: "", seq: ++seq }), offlineSeries: "P1" } });
+    const owner = await setUp(app);
+    try {
+      const customer = (await call(app, "POST", "/api/customers", owner, { name: "Ahmed" })).body.customer;
+      const made = async () => {
+        const d = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: customer.id, lines: [LABOUR] })).body.document;
+        const inv = (await call(app, "POST", `/api/documents/${d.id}/issue`, owner, {})).body.document;
+        expect((await call(app, "POST", `/api/documents/${inv.id}/credit-notes`, owner, { reason: "All of it" })).status).toBe(200);
+        return inv as { id: string; number: string };
+      };
+      const count = () => app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM documents WHERE reissue_of IS NOT NULL")!.n;
+      // Cancel and re-issue an invoice already credited in full.
+      const a = await made();
+      let before = kinds.length;
+      const res = await call(app, "POST", `/api/documents/${a.id}/cancel`, owner, { remark: "x", money: "reissue" });
+      expect([res.status, res.body.error]).toEqual([400, `Everything on ${a.number} has already been credited: there's nothing to re-issue`]);
+      expect(kinds.length).toBe(before);
+      expect((await call(app, "GET", `/api/documents/${a.id}`, owner)).body.document.cancelled).toBeNull();
+      // Re-issue again a cancelled one that was credited in full before its cancel.
+      const b = await made();
+      expect((await call(app, "POST", `/api/documents/${b.id}/cancel`, owner, { remark: "x" })).status).toBe(200);
+      expect((await call(app, "GET", `/api/documents/${b.id}`, owner)).body.document.canReissue).toBe(false);
+      before = kinds.length;
+      const again = await call(app, "POST", `/api/documents/${b.id}/reissue`, owner, {});
+      expect([again.status, again.body.error]).toEqual([400, `Everything on ${b.number} has already been credited: there's nothing to re-issue`]);
+      expect(kinds.length).toBe(before);
+      expect(count()).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("a difference refund's receipt number isn't taken for an issue that's refused", async () => {
     const kinds: string[] = [];
     let seq = 0;

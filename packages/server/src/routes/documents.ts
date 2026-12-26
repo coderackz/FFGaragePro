@@ -1718,6 +1718,9 @@ export function documentRoutes(
     });
   }
 
+  /** An invoice credited in full already: a corrected draft would charge nothing. */
+  const nothingToReissue = (inv: DocRow) => `Everything on ${inv.number} has already been credited: there's nothing to re-issue`;
+
   /**
    * Why a cancelled invoice can't be re-issued again (as a new corrected draft) now, or null when it can: it was issued,
    * and has no corrected draft open and no corrected invoice issued.
@@ -1734,6 +1737,7 @@ export function documentRoutes(
       "SELECT number FROM documents WHERE reissue_of = ? AND type = 'invoice' AND status <> 'draft' ORDER BY created_at DESC, rowid DESC LIMIT 1", [old.id],
     );
     if (issued) return `${old.number} was already re-issued as ${issued.number}`;
+    if (!stillCharged(old).length) return nothingToReissue(old);
     // Its job card has another live invoice (one invoice per job card at a time).
     const other = old.source_id
       ? db.get<{ number: string }>("SELECT number FROM documents WHERE source_id = ? AND type <> 'credit_note' AND cancelled_at IS NULL", [old.source_id])
@@ -1779,7 +1783,10 @@ export function documentRoutes(
     // Cancel and re-issue (paid or not): a corrected draft copy holds the money; every part stays with the car (the
     // copy charges for them again), so noReturnLineIds is ignored. Making the copy needs Invoices Edit.
     const reissue = issuedInvoice && input.money === "reissue";
-    if (reissue) requireAction(user, "invoices.edit");
+    if (reissue) {
+      requireAction(user, "invoices.edit");
+      if (!stillCharged(inv).length) throw badRequest(nothingToReissue(inv));
+    }
     // Parts left on the car must be lines of the invoice (before any number is taken).
     if (issuedInvoice && !reissue) checkNoReturn(inv, { noReturnLineIds: input.noReturnLineIds } as CreditNoteInput);
     // What happens to the money paid on an issued invoice (an unpaid one has none: `money` is ignored for it).
