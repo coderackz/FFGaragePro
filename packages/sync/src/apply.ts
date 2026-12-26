@@ -813,7 +813,7 @@ const MONEY_TABLES = new Set(["receipts", "receipt_allocations", "credit_transfe
  * by receipt, and that entry's seq here and when it arrived. Issued at the cloud itself, its own entries come before
  * that one in the cloud's log; from a PC, in that PC's numbering. Null when nothing was settled (or it predates the log).
  */
-function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; fils: number; receipts: string[] } | null {
+function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; origin: string; fils: number; receipts: string[] } | null {
   const end = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number | null }>(
     `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update'
        AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq DESC LIMIT 1`, [docId],
@@ -826,7 +826,7 @@ function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; fils:
        AND l.op = 'insert' AND l.origin = ? AND ${before[0]})
      GROUP BY a.receipt_id`, [docId, end.origin, before[1]],
   );
-  return { seq: end.seq, at: end.at, fils: rows.reduce((s, r) => s + r.amount, 0), receipts: rows.map((r) => r.receipt_id) };
+  return { seq: end.seq, at: end.at, origin: end.origin, fils: rows.reduce((s, r) => s + r.amount, 0), receipts: rows.map((r) => r.receipt_id) };
 }
 
 /**
@@ -857,8 +857,10 @@ function trimHeldCredit(c: Ctx): void {
     ).flatMap((d) => {
       const settled = heldSettlement(c, d.id);
       // In this change set, or one the pushing PC hadn't pulled yet when it pushed (without its cursor: arrived after
-      // the change set's earliest use of money was made).
-      const unseen = (s: { seq: number; at: string }) => (c.pulledSeq !== null ? s.seq > c.pulledSeq : c.moneyAt !== null && s.at > c.moneyAt);
+      // the change set's earliest use of money was made). A PC's own settlement is never one it hadn't seen: a pull
+      // leaves out the PC's own changes, so its cursor can stay below them.
+      const unseen = (s: { seq: number; at: string; origin: string }) => s.origin !== c.from
+        && (c.pulledSeq !== null ? s.seq > c.pulledSeq : c.moneyAt !== null && s.at > c.moneyAt);
       const clashes = settled && settled.fils > 0 && (settled.seq > c.startSeq || unseen(settled));
       return clashes ? [{ ...d, settled, now: settled.seq > c.startSeq }] : [];
     }).sort((a, b) => Number(b.now) - Number(a.now));

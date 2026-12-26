@@ -20,7 +20,8 @@ const LABOUR = { kind: "labour", description: "Brake service", qty: 1, unitPrice
 const today = () => dubaiDate(new Date().toISOString());
 
 /** Two offline PCs (P1, P2) of one garage and its cloud, all copies of the same data, capture on each. */
-async function garage(seed?: (app: App, token: string) => Promise<void>) {
+/** `cursor: false`: pushes without the pull cursor (the cloud falls back to when the changes were made). */
+async function garage(seed?: (app: App, token: string) => Promise<void>, o: { cursor?: boolean } = {}) {
   const A = await garageApp(undefined, { numbers: { next: async () => null, offlineSeries: "P1" } });
   apps.push(A);
   const token = await setUp(A);
@@ -35,7 +36,7 @@ async function garage(seed?: (app: App, token: string) => Promise<void>) {
   const sync = (pc: App, code: string) => {
     const entries = localChanges(pc.db, Number(getState(pc.db, "last_pushed_seq") ?? 0));
     // As the client does: it says how far it had pulled (it pushes before it pulls).
-    const pushed = applyAtCloud(C.db, code, entries, Number(getState(pc.db, "last_pulled_seq") ?? 0));
+    const pushed = applyAtCloud(C.db, code, entries, o.cursor === false ? undefined : Number(getState(pc.db, "last_pulled_seq") ?? 0));
     postPending(C.db);
     if (entries.length) setState(pc.db, "last_pushed_seq", String(entries.at(-1)!.seq));
     return { pushed, pulled: pull(pc, code) };
@@ -289,7 +290,7 @@ describe("only held credit settled in this push is taken back", () => {
    * against two invoices offline: a plain double use, as before this feature. The old corrected invoice isn't touched and
    * nothing blames held credit.
    */
-  it("a plain double use of a receipt leaves an old corrected invoice alone", async () => {
+  for (const aFirst of [true, false]) it(`a plain double use of a receipt leaves an old corrected invoice alone (${aFirst ? "P1" : "P2"} first)`, async () => {
     let ahmed = "";
     let inv1 = "";
     let r0 = "";
@@ -313,13 +314,53 @@ describe("only held credit settled in this push is taken back", () => {
     expect(C.db.get(`SELECT 1 FROM change_log WHERE table_name = 'documents' AND row_id = ? AND changed LIKE '%"held_fils"%'`, [draft])).toBeDefined();
     await useCredit(A, token, r0, inv2, 10500);
     await useCredit(B, token, r0, inv3, 10500);
-    g.settle(true);
+    g.settle(aFirst);
     for (const app of [A, B, C]) {
       expect(money(app, draft)).toMatchObject({ status: "paid", paid_fils: 10500 });
       expect(owed(app, inv2)).toBe(0);
       expect(owed(app, inv3)).toBe(0);
     }
     expect(issues(C)).toEqual([]);
+  }, T);
+
+  /**
+   * P1 made and issued the correction itself and synced; nothing from elsewhere came back to it, so its pull cursor is
+   * still before its own settlement. The cloud and P2 then use the same receipt twice (a plain double use), and P1 later
+   * pushes an unrelated payment: P1's own settlement isn't one it couldn't have known of, so the correction stays paid.
+   */
+  for (const cursor of [true, false]) it(`a PC's own earlier settlement is never unseen (${cursor ? "with" : "without"} its pull cursor)`, async () => {
+    let ahmed = "";
+    let inv1 = "";
+    let r5 = "";
+    let inv2 = "";
+    let inv3 = "";
+    const g = await garage(async (app, t) => {
+      ahmed = await customer(app, t, "Ahmed");
+      inv1 = await invoice(app, t, ahmed);
+      await pay(app, t, ahmed, 10500);
+      r5 = await pay(app, t, ahmed, 10500);
+      inv2 = await invoice(app, t, ahmed);
+      inv3 = await invoice(app, t, ahmed);
+    }, { cursor });
+    const { A, B, C, token } = g;
+    const draft = (await call(A, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong prices", money: "reissue" })).body.correctedId as string;
+    expect((await call(A, "POST", `/api/documents/${draft}/issue`, token, {})).status).toBe(200);
+    g.syncA();
+    g.syncB();
+    const settledAt = C.db.get<{ seq: number }>(
+      `SELECT seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND changed LIKE '%"held_fils"%' ORDER BY seq DESC LIMIT 1`, [draft],
+    )!.seq;
+    expect(Number(getState(A.db, "last_pulled_seq") ?? 0)).toBeLessThan(settledAt);
+    await useCredit(C, token, r5, inv3, 10500);
+    await useCredit(B, token, r5, inv2, 10500);
+    g.syncB();
+    await new Promise((r) => setTimeout(r, 20));
+    await pay(A, token, ahmed, 1000);
+    g.syncA();
+    g.settle(true);
+    for (const app of [A, B, C]) expect(money(app, draft)).toMatchObject({ status: "paid", paid_fils: 10500 });
+    expect(issues(C, "held_credit_short")).toEqual([]);
+    expect(issues(C, "apply_failed")).toEqual([]);
   }, T);
 
   /**
