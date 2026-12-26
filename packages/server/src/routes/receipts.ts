@@ -4,17 +4,18 @@ import {
 } from "@ffgp/shared";
 import { audit } from "../audit";
 import { checkNotLocked } from "../books/journals";
-import { requireAction, sessionUser } from "../auth";
+import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, notFound } from "../errors";
 import { recomputeInvoiceMoney } from "../invoice-money";
-import { customerBalance } from "../ledger";
-import { reserveNumber, takeNumber, type NumberSource } from "../numbering";
+import { availableCreditFils, customerBalance } from "../ledger";
+import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
 import { getSettings } from "../settings";
 
 interface ReceiptRow {
   id: string; number: string; customer_id: string; customer_name: string; amount_fils: number; method: string; reference: string | null;
   cheque_date: string | null; received_at: string; created_by_name: string | null; created_at: string;
+  reason: string | null; document_id: string | null;
 }
 interface InvoiceRow { id: string; number: string; type: string; status: string; customer_id: string; owed: number; due_date: string | null; issued_at: string | null }
 
@@ -44,7 +45,7 @@ export function receiptOut(db: Db, id: string) {
   return {
     id: r.id, number: r.number, customerId: r.customer_id, customerName: r.customer_name,
     amountFils: r.amount_fils, method: r.method,
-    reference: r.reference, chequeDate: r.cheque_date, receivedAt: r.received_at, createdBy: r.created_by_name,
+    reference: r.reference, chequeDate: r.cheque_date, reason: r.reason, documentId: r.document_id, receivedAt: r.received_at, createdBy: r.created_by_name,
     allocations: allocations.map((a) => ({ id: a.id, documentId: a.document_id, number: a.number, amountFils: a.amount_fils, createdAt: a.created_at })),
     allocatedFils: allocated,
     unallocatedFils: r.amount_fils > 0 ? r.amount_fils - allocated : 0,
@@ -59,7 +60,7 @@ export function receiptOut(db: Db, id: string) {
 function planAllocations(db: Db, input: ReceiptInput): Allocation[] {
   if (input.amountFils < 0) {
     if (input.allocations?.length) throw badRequest("A refund can't be put against invoices");
-    const credit = customerBalance(db, input.customerId).creditFils;
+    const credit = availableCreditFils(db, input.customerId);
     if (-input.amountFils > credit) throw badRequest(`The refund is more than the customer's credit of ${formatAED(credit)}`);
     return [];
   }
@@ -109,6 +110,32 @@ function insertAllocations(db: Db, receiptId: string, allocations: Allocation[],
 
 const numberOf = (db: Db, id: string) => db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [id])?.number ?? null;
 
+/**
+ * Records a payment or refund: plans what it goes against, takes its number, inserts it, allocates it and logs it.
+ * Runs inside the caller's transaction (it nests safely in a bigger one, e.g. cancelling an invoice); the number
+ * is reserved by the caller beforehand. Throws a plain 400 on anything wrong. Returns the receipt id.
+ */
+export function recordReceipt(db: Db, numbers: NumberSource | undefined, input: ReceiptInput, user: SessionUser, reserved: Reserved | null): string {
+  const allocations = planAllocations(db, input);
+  const { series, seq } = takeNumber(db, "receipt", reserved, numbers);
+  const receiptId = newId();
+  const t = now();
+  const number = formatNumberOf("receipt", seq, series, prefixOf(getSettings(db), "receipt"));
+  db.run(
+    `INSERT INTO receipts (id, series, seq, number, customer_id, amount_fils, method, reference, cheque_date, received_at, created_by, created_at, reason, document_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [receiptId, series, seq, number, input.customerId, input.amountFils, input.method, input.reference, input.chequeDate ?? null,
+      input.receivedAt ?? t, user.id, t, input.reason ?? null, input.documentId ?? null],
+  );
+  insertAllocations(db, receiptId, allocations, user.id);
+  const customer = db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [input.customerId])!.name;
+  audit(db, {
+    action: "receipt.create", entity: "receipt", entityId: receiptId, userId: user.id,
+    after: { receipt: number, customer, amountFils: input.amountFils, allocations: allocations.map((a) => ({ document: numberOf(db, a.documentId), amountFils: a.amountFils })) },
+  });
+  return receiptId;
+}
+
 export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSource): void {
   app.get<{ Querystring: { customerId?: string; q?: string } }>("/api/receipts", async (req) => {
     sessionUser(db, req);
@@ -142,26 +169,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSour
     // Everything that can refuse it runs before a number is taken (on a linked PC, from the cloud's series).
     planAllocations(db, input);
     const reserved = await reserveNumber(numbers, "receipt");
-    const id = db.tx(() => {
-      const allocations = planAllocations(db, input);
-      const { series, seq } = takeNumber(db, "receipt", reserved, numbers);
-      const receiptId = newId();
-      const t = now();
-      const number = formatNumberOf("receipt", seq, series, prefixOf(getSettings(db), "receipt"));
-      db.run(
-        `INSERT INTO receipts (id, series, seq, number, customer_id, amount_fils, method, reference, cheque_date, received_at, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [receiptId, series, seq, number, input.customerId, input.amountFils, input.method, input.reference, input.chequeDate ?? null,
-          input.receivedAt ?? t, user.id, t],
-      );
-      insertAllocations(db, receiptId, allocations, user.id);
-      const customer = db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [input.customerId])!.name;
-      audit(db, {
-        action: "receipt.create", entity: "receipt", entityId: receiptId, userId: user.id,
-        after: { receipt: number, customer, amountFils: input.amountFils, allocations: allocations.map((a) => ({ document: numberOf(db, a.documentId), amountFils: a.amountFils })) },
-      });
-      return receiptId;
-    });
+    const id = db.tx(() => recordReceipt(db, numbers, input, user, reserved));
     return { receipt: receiptOut(db, id) };
   });
 
@@ -183,7 +191,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSour
       const added = allocations.reduce((s, a) => s + a.amountFils, 0);
       if (added > r.unallocatedFils) throw badRequest(`Only ${formatAED(r.unallocatedFils)} of ${r.number} is left to put against invoices`);
       // A receipt's leftover may already have paid the opening balance or been refunded: only real credit can be used.
-      const credit = customerBalance(db, r.customerId).creditFils;
+      const credit = availableCreditFils(db, r.customerId);
       if (added > 0 && added > credit) throw badRequest(`Only ${formatAED(credit)} of the customer's credit is left`);
       insertAllocations(db, r.id, allocations, user.id);
       audit(db, {

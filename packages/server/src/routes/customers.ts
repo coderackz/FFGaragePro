@@ -3,7 +3,7 @@ import { z } from "zod";
 import { can, customerSchema, dubaiDate, MAKE_NAMES, modelsOf, nameKey, samePlate, similarPlate, VEHICLE_FILE_KINDS, vehicleFileSchema, vehicleSchema, type CustomerInput, type VehicleFileKind } from "@ffgp/shared";
 import { audit } from "../audit";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
-import { customerBalance, customerLedger } from "../ledger";
+import { customerBalance, customerLedger, heldCreditFils } from "../ledger";
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors";
 import { resolveAddress, saveAddress, sentAddress, shownAddress, type AddressRow } from "../address";
@@ -33,7 +33,8 @@ export const customerOut = (c: CustomerRow) => ({
 /** A customer with where their account stands (balance, overdue, credit, over the credit limit). */
 export function customerWithBalance(db: Db, c: CustomerRow) {
   const b = customerBalance(db, c.id);
-  return { ...customerOut(c), ...b, overLimit: c.credit_limit_fils > 0 && b.balanceFils > c.credit_limit_fils };
+  const held = heldCreditFils(db, c.id);
+  return { ...customerOut(c), ...b, availableCreditFils: Math.max(b.creditFils - held, 0), heldCreditFils: held, overLimit: c.credit_limit_fils > 0 && b.balanceFils > c.credit_limit_fils };
 }
 
 const CREDIT_FIELDS = ["creditAllowed", "creditLimitFils", "termsDays", "discountPct", "lpoRequired", "openingBalanceFils", "openingBalanceDate"] as const;

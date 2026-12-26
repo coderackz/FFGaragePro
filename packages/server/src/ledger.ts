@@ -73,6 +73,23 @@ export function customerBalance(db: Db, customerId: string, asOf: string = today
   return { balanceFils, overdueFils, creditFils, openingDueFils };
 }
 
+/**
+ * Money a customer's cancelled invoice left on an open corrected draft (it will pay that draft when issued). It still
+ * belongs to the customer of the invoice it came from, even if the draft is later moved to someone else.
+ */
+export function heldCreditFils(db: Db, customerId: string): number {
+  return db.get<{ v: number }>(
+    `SELECT COALESCE(SUM(d.held_fils), 0) AS v FROM documents d JOIN documents o ON o.id = d.reissue_of
+     WHERE o.customer_id = ? AND d.type = 'invoice' AND d.status = 'draft' AND d.reissue_of IS NOT NULL AND d.cancelled_at IS NULL`,
+    [customerId],
+  )!.v;
+}
+
+/** What can be refunded or used now: the customer's credit less what is held for a corrected draft; never below 0. */
+export function availableCreditFils(db: Db, customerId: string): number {
+  return Math.max(customerBalance(db, customerId).creditFils - heldCreditFils(db, customerId), 0);
+}
+
 export interface LedgerRow {
   date: string;
   kind: "opening" | "invoice" | "credit_note" | "receipt";

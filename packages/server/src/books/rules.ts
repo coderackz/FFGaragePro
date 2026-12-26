@@ -66,8 +66,10 @@ export function postSalesDocuments(c: PostCtx): number {
 /** Receipts: Dr the method's account / Cr receivables (customer). A refund (negative) is the other way round. */
 export function postReceipts(c: PostCtx): number {
   let n = 0;
-  const rows = c.db.all<{ id: string; number: string; customer_id: string; amount_fils: number; method: string; day: string }>(
-    `SELECT r.id, r.number, r.customer_id, r.amount_fils, r.method, date(r.received_at, ${DUBAI}) AS day FROM receipts r
+  const rows = c.db.all<{ id: string; number: string; customer_id: string; amount_fils: number; method: string; day: string; customer: string; linked: string | null; linked_cancelled: number | null }>(
+    `SELECT r.id, r.number, r.customer_id, r.amount_fils, r.method, date(r.received_at, ${DUBAI}) AS day, cu.name AS customer,
+            ld.number AS linked, ld.cancelled_at IS NOT NULL AS linked_cancelled
+     FROM receipts r JOIN customers cu ON cu.id = r.customer_id LEFT JOIN documents ld ON ld.id = r.document_id
      WHERE date(r.received_at, ${DUBAI}) >= ? AND ${unposted("'receipt:' || r.id")} ORDER BY r.received_at`,
     [c.start],
   );
@@ -75,7 +77,9 @@ export function postReceipts(c: PostCtx): number {
     if (c.full()) break;
     const money = (c.methodAccounts as Record<string, string>)[r.method] ?? c.methodAccounts.cash;
     const id = c.post({
-      date: r.day, narration: `${r.amount_fils < 0 ? "Refund" : "Receipt"} ${r.number}`, sourceType: "receipt", sourceId: r.id, postKey: `receipt:${r.id}`,
+      date: r.day, narration: r.amount_fils < 0
+        ? `Refund ${r.number} to ${r.customer}${r.linked ? ` (${r.linked}${r.linked_cancelled ? " cancelled" : ""})` : ""}`
+        : `Receipt ${r.number}`, sourceType: "receipt", sourceId: r.id, postKey: `receipt:${r.id}`,
       userId: null, lines: [debit(money, r.amount_fils), credit(A.receivables.id, r.amount_fils, { customerId: r.customer_id })],
     });
     if (id) n++;
