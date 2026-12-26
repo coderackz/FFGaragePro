@@ -44,6 +44,28 @@ describe("credit note: parts left on the car", () => {
     expect(res.body.document.lines.map((l: { noReturn: boolean }) => l.noReturn)).toEqual([true, false]);
   });
 
+  it("a kit left on the car keeps all its parts sold", async () => {
+    const { app, owner, invoice, credit } = await garage();
+    const filter = await createPart(app, owner, { partNo: "F-1" }, { qty: 10, unitCostFils: 2000 });
+    const oil = await createPart(app, owner, { partNo: "O-1", name: "Oil" }, { qty: 20, unitCostFils: 1000 });
+    const kit = (await call(app, "POST", "/api/parts", owner, { partNo: "KIT-1", name: "Service", stocked: false, sellPriceFils: 15000, isKit: true, components: [{ partId: filter.id, qty: 1 }, { partId: oil.id, qty: 4 }] })).body.part;
+    const inv = await invoice([partLine(kit.id, "Service", 1)]);
+    expect([await onHand(app, owner, filter.id), await onHand(app, owner, oil.id)]).toEqual([9, 16]);
+    const res = await credit(inv.id, { reason: "Cancelled", noReturnLineIds: [inv.lines[0].id] });
+    expect(res.status).toBe(200);
+    expect(res.body.document.lines[0].noReturn).toBe(true);
+    expect([await onHand(app, owner, filter.id), await onHand(app, owner, oil.id)]).toEqual([9, 16]);
+  });
+
+  it("a partly credited kept line leaves stock alone", async () => {
+    const { app, owner, invoice, credit } = await garage();
+    const part = await createPart(app, owner, {}, { qty: 10, unitCostFils: 2000 });
+    const inv = await invoice([partLine(part.id, "Oil filter")]);
+    const res = await credit(inv.id, { reason: "One kept", lines: [{ lineId: inv.lines[0].id, qty: 1 }], noReturnLineIds: [inv.lines[0].id] });
+    expect(res.status).toBe(200);
+    expect(await onHand(app, owner, part.id)).toBe(8);
+  });
+
   it("a line that isn't on the invoice is refused", async () => {
     const { app, owner, invoice, credit } = await garage();
     const part = await createPart(app, owner, {}, { qty: 10, unitCostFils: 2000 });

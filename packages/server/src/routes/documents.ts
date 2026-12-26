@@ -1286,17 +1286,17 @@ export function documentRoutes(
 
   type CreditNoteInput = z.infer<typeof creditNoteSchema>;
 
-  /**
-   * Issues a credit note against an issued invoice (call inside db.tx, with the number reserved before it): its lines,
-   * the stocked parts back on the shelf, the invoice's money recomputed and any overpayment released. Returns its id.
-   * Used by the credit-note route and by cancelling an issued invoice.
-   */
   /** Parts left on the car must be lines of the invoice. */
   function checkNoReturn(inv: DocRow, input: CreditNoteInput): void {
     const onInvoice = new Set(db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ?", [inv.id]).map((r) => r.id));
     for (const lineId of input.noReturnLineIds) if (!onInvoice.has(lineId)) throw badRequest(`That line isn't on ${inv.number}`);
   }
 
+  /**
+   * Issues a credit note against an issued invoice (call inside db.tx, with the number reserved before it): its lines,
+   * the stocked parts back on the shelf, the invoice's money recomputed and any overpayment released. Returns its id.
+   * Used by the credit-note route and by cancelling an issued invoice.
+   */
   function issueCreditNote(inv: DocRow, input: CreditNoteInput, user: SessionUser, reserved: Reserved | null): string {
     const lines = creditLines(inv, input.lines);
     checkNoReturn(inv, input);
@@ -1329,6 +1329,7 @@ export function documentRoutes(
         : lineTotals({ qty, unitPriceFils: line.unit_price_fils, discountPct: line.discount_pct }, rate, !!inv.prices_include_vat);
       net += tt.netFils; vat += tt.vatFils; gross += tt.grossFils;
       // Tyres and batteries coming back: the ones named (or the line's last ones) go back on the shelf.
+      // Recorded even when returnToStock is false: the credit note says what was left on the car.
       const stays = noReturn.has(line.id);
       const kit = line.kind === "part" && line.part_id && line.supplied_by === "garage" && !line.part_stocked && (line.kit_json || line.part_is_kit) ? kitPartsOf(db, line.part_id, line.kit_json) : [];
       const back = input.returnToStock && !stays && line.kind === "part" && line.part_id && line.part_stocked && line.supplied_by === "garage"
