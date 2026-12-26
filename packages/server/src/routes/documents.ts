@@ -13,7 +13,8 @@ import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, ty
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
-import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
+import { availableCreditFils, availableOf, creditNoteRefundFils, customerBalance, heldCreditFils } from "../ledger";
+import { transferCredit } from "../credit-transfers";
 import { recordReceipt, settleHeldCredit } from "./receipts";
 import { checkStockAvailable, checkStockDifference, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, stockDifference, unchargedPurchases } from "../stock";
 import { chainOf, checkLineUnits, lineUnits, returnUnits } from "../units";
@@ -682,7 +683,8 @@ export function documentRoutes(
       if (input.baseUpdatedAt !== undefined && input.baseUpdatedAt !== d.updated_at) {
         throw conflict("This document was changed on another computer. Reload it to see the changes.");
       }
-      const changesContent = input.lines !== undefined || input.vehicleId !== undefined || input.odometer !== undefined || input.notes !== undefined
+      const customerChanged = input.customerId !== undefined && input.customerId !== d.customer_id;
+      const changesContent = customerChanged || input.lines !== undefined || input.vehicleId !== undefined || input.odometer !== undefined || input.notes !== undefined
         || input.lpoNumber !== undefined || input.driverName !== undefined || input.driverPhone !== undefined
         || input.docDate !== undefined || input.promisedDate !== undefined || input.validUntil !== undefined;
       if (changesContent && !linesEditable(d)) throw conflict(`${d.number} can no longer be edited`);
@@ -690,7 +692,18 @@ export function documentRoutes(
         if (!MANUAL_STATUSES[d.type].includes(input.status)) throw badRequest("That status can't be set directly");
         if (d.status === "converted") throw conflict(`${d.number} has already been converted`);
       }
-      if (input.vehicleId !== undefined) checkVehicle(d.customer_id, input.vehicleId, { vehicleId: d.vehicle_id });
+      if (customerChanged) {
+        // An invoice made out to the wrong customer: only its corrected draft changes hands (its held money follows at
+        // issue). The vehicle goes with it if it's the new customer's, else it is left off unless one of theirs is chosen.
+        if (d.type !== "invoice" || !d.reissue_of) throw badRequest("Only a corrected invoice's customer can be changed");
+        const to = input.customerId!;
+        const vehicleId = input.vehicleId !== undefined ? input.vehicleId
+          : d.vehicle_id && db.get("SELECT 1 FROM vehicles WHERE id = ? AND customer_id = ?", [d.vehicle_id, to]) ? d.vehicle_id : null;
+        checkVehicle(to, vehicleId);
+        db.run("UPDATE documents SET customer_id = ?, vehicle_id = ? WHERE id = ?", [to, vehicleId, d.id]);
+        d.customer_id = to;
+        d.vehicle_id = vehicleId;
+      } else if (input.vehicleId !== undefined) checkVehicle(d.customer_id, input.vehicleId, { vehicleId: d.vehicle_id });
       // A job card's or estimate's own date can't be cleared; a draft invoice's can (it is then the day it's issued).
       const docDate = input.docDate !== undefined && (input.docDate !== null || d.type === "invoice") ? input.docDate : d.doc_date;
       const promised = d.type === "jobcard" && input.promisedDate !== undefined ? input.promisedDate : d.promised_date;
@@ -1281,7 +1294,13 @@ export function documentRoutes(
       const t = now();
       const day = input.date ?? d.doc_date ?? dubaiDate(t);
       checkInvoiceDay(day);
-      const limit = checkCreditLimit(user, d.customer_id, d.gross_fils, input.approval);
+      // A corrected draft made out to another customer: the money held for it moves to them at issue (as much of it as
+      // the old customer still has), so it pays their invoice and doesn't count against their credit limit.
+      const old = d.type === "invoice" && d.reissue_of && d.held_fils > 0 ? getDoc(d.reissue_of) : undefined;
+      const moveFrom = old && old.customer_id !== d.customer_id ? old.customer_id : null;
+      const moving = moveFrom
+        ? Math.min(d.held_fils, availableOf(customerBalance(db, moveFrom).creditFils, heldCreditFils(db, moveFrom) - d.held_fils)) : 0;
+      const limit = checkCreditLimit(user, d.customer_id, d.gross_fils - moving, input.approval);
       const difference = heldDifference(d, input, user);
       // The draft changed since the checks above (now a refund is due, and no number was asked for it): issue it again.
       if (difference && !refundAsked) throw conflict(`${d.number} was changed: try issuing it again`);
@@ -1292,6 +1311,14 @@ export function documentRoutes(
       const issuedAt = timeForDay(day, t);
       const due = dueDate(issuedAt, c.terms_days ?? getSettings(db).credit.defaultTermsDays, !!c.credit_allowed);
       db.run("UPDATE documents SET status = 'issued', issued_at = ?, doc_date = ?, due_date = ?, lpo_number = ?, updated_at = ? WHERE id = ?", [issuedAt, day, due, lpo, t, d.id]);
+      let moved: string | null = null;
+      if (moveFrom) {
+        if (moving > 0) transferCredit(db, moveFrom, d.customer_id, moving, d.id, user.id);
+        // Only what moved is held for it now (the new customer's own credit isn't used without asking).
+        if (moving < d.held_fils) db.run("UPDATE documents SET held_fils = ? WHERE id = ?", [moving, d.id]);
+        const name = (id: string) => db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [id])!.name;
+        if (moving > 0) moved = `${formatAED(moving)} of credit moved from ${name(moveFrom)} to ${name(d.customer_id)}`;
+      }
       // The money held for a corrected invoice goes against it; what's left over is refunded or stays as credit.
       settleHeldCredit(db, d.id, user);
       if (difference) {
@@ -1305,7 +1332,7 @@ export function documentRoutes(
       }
       if (day !== dubaiDate(t)) audit(db, { action: "document.dated", entity: "document", entityId: d.id, after: { document: d.number, date: day }, userId: user.id });
       const order = outOfOrder(d, day);
-      return { ...limit, warning: [limit.warning, order].filter(Boolean).join(" ") || undefined };
+      return { ...limit, warning: [moved, limit.warning, order].filter(Boolean).join(" ") || undefined };
     });
     return { document: full(req.params.id, user), ...(result.warning ? { warning: result.warning } : {}) };
   });

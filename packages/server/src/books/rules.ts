@@ -87,6 +87,30 @@ export function postReceipts(c: PostCtx): number {
   return n;
 }
 
+/**
+ * Credit moved between customers (a corrected invoice made out to someone else): Dr receivables (the customer it came
+ * from) / Cr receivables (the one it went to), on the day it moved. Goes after receipts.
+ */
+export function postCreditTransfers(c: PostCtx): number {
+  let n = 0;
+  const rows = c.db.all<{ id: string; from_customer_id: string; to_customer_id: string; amount_fils: number; day: string; from_name: string; to_name: string; number: string | null }>(
+    `SELECT t.id, t.from_customer_id, t.to_customer_id, t.amount_fils, date(t.created_at, ${DUBAI}) AS day, f.name AS from_name, o.name AS to_name, d.number
+     FROM credit_transfers t JOIN customers f ON f.id = t.from_customer_id JOIN customers o ON o.id = t.to_customer_id LEFT JOIN documents d ON d.id = t.document_id
+     WHERE date(t.created_at, ${DUBAI}) >= ? AND ${unposted("'credit_transfer:' || t.id")} ORDER BY t.created_at, t.id`,
+    [c.start],
+  );
+  for (const t of rows) {
+    if (c.full()) break;
+    const id = c.post({
+      date: t.day, narration: `Credit moved from ${t.from_name} to ${t.to_name}${t.number ? ` (${t.number})` : ""}`, sourceType: "credit_transfer", sourceId: t.id,
+      postKey: `credit_transfer:${t.id}`, userId: null,
+      lines: [debit(A.receivables.id, t.amount_fils, { customerId: t.from_customer_id }), credit(A.receivables.id, t.amount_fils, { customerId: t.to_customer_id })],
+    });
+    if (id) n++;
+  }
+  return n;
+}
+
 /** The job's invoice is issued (so parts bought for it later are a cost now, not work in progress). */
 const jobInvoiced = (db: Db, jobId: string) =>
   !!db.get("SELECT 1 FROM documents WHERE type = 'invoice' AND status <> 'draft' AND (id = ? OR source_id = ?)", [jobId, jobId]);

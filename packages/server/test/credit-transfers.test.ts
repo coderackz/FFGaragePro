@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { dubaiDate, SYSTEM_ACCOUNTS } from "@ffgp/shared";
+import { postPending } from "../src/books/pending";
+import { call, createPart, makeApp, setUp } from "./helpers";
+
+const dayOffset = (days: number) => dubaiDate(new Date(Date.now() + days * 86_400_000).toISOString());
+const today = () => dayOffset(0);
+const line = (partId: string, qty: number, unitPriceFils = 5000) => ({ kind: "part", partId, description: "Oil filter", qty, unitPriceFils, discountPct: 0 });
+const RECEIVABLES = SYSTEM_ACCOUNTS.receivables.id;
+
+/** Gulf Fleet (A) paid 10500 for an invoice made out to them by mistake; Desert Motors (B) is who it should have been. */
+async function world(postsBooks = true) {
+  const app = await makeApp(undefined, { postsBooks });
+  const owner = await setUp(app);
+  expect((await call(app, "PUT", "/api/settings/books", owner, { startDate: dayOffset(-10) })).status).toBe(200);
+  const a = (await call(app, "POST", "/api/customers", owner, { kind: "company", name: "Gulf Fleet LLC", creditAllowed: true })).body.customer;
+  const b = (await call(app, "POST", "/api/customers", owner, { kind: "company", name: "Desert Motors LLC", creditAllowed: true })).body.customer;
+  const cash = (await call(app, "POST", "/api/customers", owner, { name: "Cash", walkIn: true })).body.customer;
+  const filter = await createPart(app, owner, { partNo: "OF-1", name: "Oil filter" }, { qty: 10, unitCostFils: 2000 });
+  const get = async (id: string) => (await call(app, "GET", `/api/documents/${id}`, owner)).body.document;
+  const issue = (id: string, body: Record<string, unknown> = {}) => call(app, "POST", `/api/documents/${id}/issue`, owner, body);
+  const balance = async (id: string) => (await call(app, "GET", `/api/customers/${id}`, owner)).body.customer;
+  const statement = async (id: string, to = today()) => (await call(app, "GET", `/api/customers/${id}/statement?from=${dayOffset(-5)}&to=${to}`, owner)).body.statement;
+  /** An invoice for A, paid in full, cancelled and re-issued: the corrected draft, moved to `to`. */
+  const movedDraft = async (to = b.id, lines = [line(filter.id, 2)]) => {
+    const d = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: a.id, lines })).body.document;
+    const inv = (await issue(d.id)).body.document;
+    expect((await call(app, "POST", "/api/receipts", owner, { customerId: a.id, amountFils: inv.totals.grossFils, method: "cash" })).status).toBe(200);
+    const res = await call(app, "POST", `/api/documents/${inv.id}/cancel`, owner, { remark: "Wrong customer", money: "reissue" });
+    expect(res.status).toBe(200);
+    const moved = await call(app, "PATCH", `/api/documents/${res.body.correctedId}`, owner, { customerId: to });
+    expect(moved.status).toBe(200);
+    return { inv, draft: moved.body.document };
+  };
+  const receivablesBy = () => {
+    postPending(app.db);
+    return Object.fromEntries(app.db.all<{ customer_id: string; v: number }>(
+      "SELECT customer_id, SUM(debit_fils - credit_fils) AS v FROM journal_lines WHERE account_id = ? GROUP BY customer_id", [RECEIVABLES],
+    ).map((r) => [r.customer_id, r.v]));
+  };
+  const trialBalance = () => app.db.get<{ d: number }>("SELECT SUM(debit_fils) - SUM(credit_fils) AS d FROM journal_lines")!.d;
+  return { app, owner, a, b, cash, filter, get, issue, balance, statement, movedDraft, receivablesBy, trialBalance };
+}
+
+describe("credit moved to another customer on a corrected draft", () => {
+  it("changing a corrected draft's customer: the draft is the new customer's, still correcting the old invoice", async () => {
+    const w = await world();
+    const { inv, draft } = await w.movedDraft();
+    expect(draft.customer.id).toBe(w.b.id);
+    expect(draft.reissueOf).toEqual({ id: inv.id, number: inv.number, customerId: w.a.id, customerName: "Gulf Fleet LLC" });
+    expect(draft.heldFils).toBe(10500);
+    // The money stays held for A until the draft is issued.
+    expect([(await w.balance(w.a.id)).heldCreditFils, (await w.balance(w.a.id)).availableCreditFils]).toEqual([10500, 0]);
+    expect((await w.balance(w.b.id)).creditFils).toBe(0);
+    // Only a corrected draft can change customer.
+    const plain = (await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: w.a.id, lines: [line(w.filter.id, 1)] })).body.document;
+    const refused = await call(w.app, "PATCH", `/api/documents/${plain.id}`, w.owner, { customerId: w.b.id });
+    expect([refused.status, refused.body.error]).toEqual([400, "Only a corrected invoice's customer can be changed"]);
+  });
+
+  it("issue moves the held credit to the new customer and pays the invoice", async () => {
+    const w = await world();
+    const { inv, draft } = await w.movedDraft();
+    const res = await w.issue(draft.id);
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toBe("AED 105.00 of credit moved from Gulf Fleet LLC to Desert Motors LLC");
+    expect(res.body.document).toMatchObject({ status: "paid", heldFils: 0, paidFils: 10500 });
+    const ca = await w.balance(w.a.id);
+    expect([ca.balanceFils, ca.creditFils, ca.availableCreditFils, ca.heldCreditFils]).toEqual([0, 0, 0, 0]);
+    const cb = await w.balance(w.b.id);
+    expect([cb.balanceFils, cb.creditFils, cb.availableCreditFils]).toEqual([0, 0, 0]);
+    const t = w.app.db.get<{ from_customer_id: string; to_customer_id: string; amount_fils: number; document_id: string }>("SELECT * FROM credit_transfers")!;
+    expect(t).toEqual(expect.objectContaining({ from_customer_id: w.a.id, to_customer_id: w.b.id, amount_fils: 10500, document_id: draft.id }));
+
+    // Statements: B is credited with A's money; A's credit goes out.
+    const sb = await w.statement(w.b.id);
+    expect(sb.rows.map((r: { kind: string; description: string; debitFils: number; creditFils: number }) => [r.kind, r.description, r.debitFils, r.creditFils])).toEqual([
+      ["invoice", expect.stringMatching(/^Tax invoice/), 10500, 0],
+      ["transfer", "Credit from Gulf Fleet LLC", 0, 10500],
+    ]);
+    expect(sb.rows[1]).toMatchObject({ date: today(), number: draft.number, balanceFils: 0 });
+    expect([sb.closingFils, sb.creditFils]).toEqual([0, 0]);
+    const sa = await w.statement(w.a.id);
+    expect(sa.rows.filter((r: { kind: string }) => r.kind === "transfer")).toEqual([
+      expect.objectContaining({ description: "Credit moved to Desert Motors LLC", number: draft.number, debitFils: 10500, creditFils: 0, date: today() }),
+    ]);
+    expect([sa.closingFils, sa.creditFils]).toEqual([0, 0]);
+    // Aging: nobody owes and nobody is in credit.
+    const aging = (await call(w.app, "GET", "/api/reports/aging", w.owner)).body;
+    expect(aging.customers.filter((c: { id: string }) => c.id === w.a.id || c.id === w.b.id)).toEqual([]);
+
+    // The journal: Dr 1100 (A) / Cr 1100 (B).
+    postPending(w.app.db);
+    const e = w.app.db.get<{ id: string; narration: string; post_key: string; date: string }>("SELECT * FROM journal_entries WHERE source_type = 'credit_transfer'")!;
+    expect(e).toMatchObject({ narration: `Credit moved from Gulf Fleet LLC to Desert Motors LLC (${draft.number})`, date: today() });
+    expect(e.post_key).toMatch(/^credit_transfer:/);
+    expect(w.app.db.all("SELECT account_id, debit_fils, credit_fils, customer_id FROM journal_lines WHERE entry_id = ? ORDER BY position", [e.id])).toEqual([
+      { account_id: RECEIVABLES, debit_fils: 10500, credit_fils: 0, customer_id: w.a.id },
+      { account_id: RECEIVABLES, debit_fils: 0, credit_fils: 10500, customer_id: w.b.id },
+    ]);
+    expect(w.receivablesBy()).toMatchObject({ [w.a.id]: 0, [w.b.id]: 0 });
+    expect(w.trialBalance()).toBe(0);
+
+    // The activity log names both customers.
+    const log = w.app.db.get<{ after: string }>("SELECT after FROM audit_log WHERE action = 'credit.transfer'")!;
+    expect(JSON.parse(log.after)).toEqual({ document: draft.number, reissueOf: inv.number, from: "Gulf Fleet LLC", to: "Desert Motors LLC", amountFils: 10500 });
+  });
+
+  it("books posted later: trial balance balances and each customer's receivable is 0", async () => {
+    const w = await world(false);
+    const { draft } = await w.movedDraft();
+    expect((await w.issue(draft.id)).status).toBe(200);
+    expect(w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM journal_entries WHERE source_type = 'credit_transfer'")!.n).toBe(0);
+    const by = w.receivablesBy();
+    expect([by[w.a.id], by[w.b.id]]).toEqual([0, 0]);
+    expect(w.trialBalance()).toBe(0);
+    expect(w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM journal_entries WHERE source_type = 'credit_transfer'")!.n).toBe(1);
+    expect(w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM book_failures")!.n).toBe(0);
+  });
+
+  it("smaller corrected invoice for the new customer: the difference is refunded by the new customer", async () => {
+    const w = await world();
+    const { inv, draft } = await w.movedDraft();
+    await call(w.app, "PUT", `/api/documents/${draft.id}/lines`, w.owner, { lines: [line(w.filter.id, 2, 4000)] });
+    const res = await w.issue(draft.id, { difference: "refund", refund: { amountFils: 2100, method: "cash", date: today() } });
+    expect(res.status).toBe(200);
+    expect(res.body.document).toMatchObject({ status: "paid", paidFils: 8400, heldFils: 0 });
+    expect(w.app.db.get<{ amount_fils: number }>("SELECT amount_fils FROM credit_transfers")!.amount_fils).toBe(10500);
+    const r = w.app.db.get<{ customer_id: string; amount_fils: number; document_id: string; reason: string }>("SELECT * FROM receipts WHERE amount_fils < 0")!;
+    expect(r).toEqual(expect.objectContaining({ customer_id: w.b.id, amount_fils: -2100, document_id: draft.id, reason: `Difference on re-issue of ${inv.number}` }));
+    for (const id of [w.a.id, w.b.id]) expect([(await w.balance(id)).balanceFils, (await w.balance(id)).creditFils]).toEqual([0, 0]);
+    expect(w.receivablesBy()).toMatchObject({ [w.a.id]: 0, [w.b.id]: 0 });
+    expect(w.trialBalance()).toBe(0);
+  });
+
+  it("smaller corrected invoice: the difference kept is the new customer's credit; a walk-in new customer must refund it", async () => {
+    const w = await world();
+    const { draft } = await w.movedDraft();
+    await call(w.app, "PUT", `/api/documents/${draft.id}/lines`, w.owner, { lines: [line(w.filter.id, 2, 4000)] });
+    expect((await w.issue(draft.id, { difference: "credit" })).status).toBe(200);
+    expect([(await w.balance(w.a.id)).balanceFils, (await w.balance(w.a.id)).creditFils]).toEqual([0, 0]);
+    const cb = await w.balance(w.b.id);
+    expect([cb.balanceFils, cb.creditFils, cb.availableCreditFils]).toEqual([-2100, 2100, 2100]);
+
+    const toCash = await w.movedDraft(w.cash.id);
+    await call(w.app, "PUT", `/api/documents/${toCash.draft.id}/lines`, w.owner, { lines: [line(w.filter.id, 2, 4000)] });
+    const refused = await w.issue(toCash.draft.id, { difference: "credit" });
+    expect([refused.status, refused.body.error]).toEqual([400, "A walk-in customer can't be left with credit: refund the AED 21.00"]);
+  });
+
+  it("a corrected invoice dated earlier: the new customer owes it until the day the credit moved", async () => {
+    const w = await world();
+    const { draft } = await w.movedDraft();
+    expect((await call(w.app, "PATCH", `/api/documents/${draft.id}`, w.owner, { docDate: dayOffset(-1) })).status).toBe(200);
+    expect((await w.issue(draft.id)).status).toBe(200);
+    const before = await w.statement(w.b.id, dayOffset(-1));
+    expect(before.closingFils).toBe(10500);
+    expect(Object.values(before.aging as Record<string, number>).reduce((s, v) => s + v, 0) - before.creditFils).toBe(10500);
+    const now = await w.statement(w.b.id);
+    expect([now.closingFils, now.creditFils]).toEqual([0, 0]);
+  });
+
+  it("the new customer's corrected invoice cancelled and re-issued again is paid from the moved money", async () => {
+    const w = await world();
+    const { draft } = await w.movedDraft();
+    const first = (await w.issue(draft.id)).body.document;
+    const res = await call(w.app, "POST", `/api/documents/${first.id}/cancel`, w.owner, { remark: "Wrong prices", money: "reissue" });
+    expect(res.status).toBe(200);
+    expect((await w.balance(w.b.id)).heldCreditFils).toBe(10500);
+    const again = await w.issue(res.body.correctedId);
+    expect(again.status).toBe(200);
+    expect(again.body.warning).toBeUndefined();
+    expect(again.body.document).toMatchObject({ status: "paid", paidFils: 10500, heldFils: 0 });
+    for (const id of [w.a.id, w.b.id]) expect([(await w.balance(id)).balanceFils, (await w.balance(id)).creditFils]).toEqual([0, 0]);
+    expect(w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM credit_transfers")!.n).toBe(1);
+    expect(w.trialBalance()).toBe(0);
+  });
+
+  it("the held money doesn't count against the new customer's credit limit", async () => {
+    const w = await world();
+    expect((await call(w.app, "PATCH", `/api/customers/${w.b.id}`, w.owner, { creditLimitFils: 5000 })).status).toBe(200);
+    const { draft } = await w.movedDraft();
+    const res = await w.issue(draft.id);
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toBe("AED 105.00 of credit moved from Gulf Fleet LLC to Desert Motors LLC");
+  });
+});

@@ -7,6 +7,7 @@ import { checkNotLocked } from "../books/journals";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, notFound } from "../errors";
+import { CREDIT_SOURCES } from "../credit-transfers";
 import { recomputeInvoiceMoney } from "../invoice-money";
 import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
@@ -154,7 +155,8 @@ export function recordReceipt(db: Db, numbers: NumberSource | undefined, input: 
 
 /**
  * Puts up to `amountFils` of what's left on the customer's receipts (oldest first) against one of their issued
- * invoices, never more than it owes. The caller caps the amount at the customer's credit (a receipt's leftover may
+ * invoices, never more than it owes. Credit moved to them from another customer is still on that customer's receipts:
+ * those are used after their own. The caller caps the amount at the customer's credit (a receipt's leftover may
  * already have paid the opening balance or been refunded). Call inside db.tx. Returns what was put against it.
  */
 export function allocateFromLeftovers(db: Db, customerId: string, invoiceId: string, amountFils: number, userId: string): number {
@@ -163,8 +165,9 @@ export function allocateFromLeftovers(db: Db, customerId: string, invoiceId: str
   let left = Math.min(amountFils, Math.max(inv.owed, 0));
   const receipts = db.all<{ id: string; number: string; leftover: number }>(
     `SELECT r.id, r.number, r.amount_fils - COALESCE((SELECT SUM(a.amount_fils) FROM receipt_allocations a WHERE a.receipt_id = r.id), 0) AS leftover
-     FROM receipts r WHERE r.customer_id = ? AND r.amount_fils > 0 ORDER BY r.received_at, r.seq, r.rowid`,
-    [customerId],
+     FROM receipts r WHERE r.customer_id IN (${CREDIT_SOURCES}) AND r.amount_fils > 0
+     ORDER BY r.customer_id <> ?, r.received_at, r.seq, r.rowid`,
+    [customerId, customerId],
   );
   let put = 0;
   for (const r of receipts) {

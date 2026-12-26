@@ -155,6 +155,8 @@ export const documentCreateSchema = z.object({
 export type DocumentCreateInput = z.infer<typeof documentCreateSchema>;
 
 export const documentUpdateSchema = z.object({
+  /** A corrected (re-issued) draft invoice only: made out to another customer; the held money moves to them at issue. */
+  customerId: z.string().uuid().optional(),
   vehicleId: z.string().uuid().optional().nullable(),
   odometer: z.number().int().min(0).optional().nullable(),
   notes: patchText(4000),

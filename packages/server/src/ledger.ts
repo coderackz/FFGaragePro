@@ -34,14 +34,16 @@ interface OpenInvoice { id: string; due: string; owed: number }
 
 /**
  * Each issued invoice's amount still owed as it stood on `asOf`: its total, less credit notes issued by then and
- * payments received by then (an allocation counts from its receipt's date).
+ * payments received by then (an allocation counts from its receipt's date; one from another customer's receipt, with
+ * credit moved from them, from the day it was made: the money wasn't this customer's before).
  */
 function invoicesAsOf(db: Db, customerId: string, asOf: string): OpenInvoice[] {
   return db.all<OpenInvoice>(
     `SELECT d.id, COALESCE(d.due_date, ${D("d.issued_at")}) AS due,
        d.gross_fils
        - COALESCE((SELECT SUM(c.gross_fils) FROM documents c WHERE c.source_id = d.id AND c.type = 'credit_note' AND c.status = 'issued' AND ${D("c.issued_at")} <= :asOf), 0)
-       - COALESCE((SELECT SUM(a.amount_fils) FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id WHERE a.document_id = d.id AND ${D("r.received_at")} <= :asOf), 0)
+       - COALESCE((SELECT SUM(a.amount_fils) FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
+           WHERE a.document_id = d.id AND ${D("CASE WHEN r.customer_id = d.customer_id THEN r.received_at ELSE a.created_at END")} <= :asOf), 0)
        AS owed
      FROM documents d WHERE d.customer_id = :customer AND d.type = 'invoice' AND d.status <> 'draft' AND ${D("d.issued_at")} <= :asOf`,
     { customer: customerId, asOf },
@@ -55,7 +57,10 @@ function accountAsOf(db: Db, customerId: string, asOf: string): Balance & { invo
   const sum = (sql: string) => db.get<{ v: number }>(sql, [customerId, asOf])!.v;
   const invoiced = sum(`SELECT COALESCE(SUM(gross_fils), 0) AS v FROM documents WHERE customer_id = ? AND type = 'invoice' AND status <> 'draft' AND ${D("issued_at")} <= ?`);
   const credited = sum(`SELECT COALESCE(SUM(gross_fils), 0) AS v FROM documents WHERE customer_id = ? AND type = 'credit_note' AND status = 'issued' AND ${D("issued_at")} <= ?`);
-  const received = sum(`SELECT COALESCE(SUM(amount_fils), 0) AS v FROM receipts WHERE customer_id = ? AND ${D("received_at")} <= ?`);
+  // Received: payments less refunds, plus credit moved in from other customers, less credit moved out (from its day).
+  const received = sum(`SELECT COALESCE(SUM(amount_fils), 0) AS v FROM receipts WHERE customer_id = ? AND ${D("received_at")} <= ?`)
+    + sum(`SELECT COALESCE(SUM(amount_fils), 0) AS v FROM credit_transfers WHERE to_customer_id = ? AND ${D("created_at")} <= ?`)
+    - sum(`SELECT COALESCE(SUM(amount_fils), 0) AS v FROM credit_transfers WHERE from_customer_id = ? AND ${D("created_at")} <= ?`);
   const opening = openingBy(c, asOf);
   const balance = opening + invoiced - credited - received;
   const invoices = invoicesAsOf(db, customerId, asOf);
@@ -123,7 +128,7 @@ export function creditNoteRefundFils(db: Db, id: string): { customerId: string; 
 
 export interface LedgerRow {
   date: string;
-  kind: "opening" | "invoice" | "credit_note" | "receipt";
+  kind: "opening" | "invoice" | "credit_note" | "transfer" | "receipt";
   number: string;
   description: string;
   debitFils: number;
@@ -172,7 +177,19 @@ export function customerLedger(db: Db, customerId: string, from: string, to: str
       debitFils: refund ? -r.amount_fils : 0, creditFils: refund ? 0 : r.amount_fils,
     });
   }
-  const order = { opening: 0, invoice: 1, credit_note: 2, receipt: 3 } as const;
+  // Credit moved between customers, dated the day it moved, numbered with the corrected invoice it paid.
+  for (const t of db.all<{ day: string; number: string | null; amount_fils: number; incoming: number; other: string }>(
+    `SELECT ${D("t.created_at")} AS day, d.number, t.amount_fils, t.to_customer_id = :customer AS incoming, o.name AS other
+     FROM credit_transfers t LEFT JOIN documents d ON d.id = t.document_id
+     JOIN customers o ON o.id = CASE WHEN t.to_customer_id = :customer THEN t.from_customer_id ELSE t.to_customer_id END
+     WHERE (t.to_customer_id = :customer OR t.from_customer_id = :customer) AND ${D("t.created_at")} BETWEEN :from AND :to`,
+    { customer: customerId, from, to },
+  )) {
+    entries.push(t.incoming
+      ? { date: t.day, kind: "transfer", number: t.number ?? "", description: `Credit from ${t.other}`, debitFils: 0, creditFils: t.amount_fils }
+      : { date: t.day, kind: "transfer", number: t.number ?? "", description: `Credit moved to ${t.other}`, debitFils: t.amount_fils, creditFils: 0 });
+  }
+  const order = { opening: 0, invoice: 1, credit_note: 2, transfer: 3, receipt: 4 } as const;
   entries.sort((a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] || a.number.localeCompare(b.number));
   let running = openingFils;
   const rows = entries.map((e) => ({ ...e, balanceFils: (running += e.debitFils - e.creditFils) }));

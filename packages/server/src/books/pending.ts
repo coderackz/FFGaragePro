@@ -2,7 +2,7 @@ import { now, type Db } from "../db";
 import { getSettings } from "../settings";
 import { postEntry, type PostInput } from "./post";
 import {
-  postCancelledJobs, postCogs, postUncancelledJobs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, postManualJournals, type PostCtx,
+  postCancelledJobs, postCogs, postCreditTransfers, postUncancelledJobs, postCustomerOpenings, postGoodsReceipts, postReceipts, postSalesDocuments, postStock, postExpenses, postMoneyMovements, postDepreciation, postDisposals, postPayrollOpenings, postPayrollPayments, postPayrollRuns, postSettlements, postStaffAdvances, postStockCorrection, postSupplierBills, postSupplierReturns, postCoreWriteoffs, postSupplierOpenings, postSupplierPayments, postManualJournals, type PostCtx,
 } from "./rules";
 
 /** Changes on this database connection when it last had nothing left to post: nothing changed since, nothing to do. */
@@ -63,6 +63,7 @@ export function postPending(db: Db, o: { limit?: number } = {}): number {
   db.tx(() => {
     postSalesDocuments(ctx);
     postReceipts(ctx);
+    postCreditTransfers(ctx);
     postGoodsReceipts(ctx);
     postStock(ctx);
     postSupplierReturns(ctx);

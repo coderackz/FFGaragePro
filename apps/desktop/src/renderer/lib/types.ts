@@ -268,7 +268,7 @@ export interface Receipt {
 
 export type AgingBucket = "current" | "1-30" | "31-60" | "61-90" | "90+";
 export interface LedgerRow {
-  date: string; kind: "opening" | "invoice" | "credit_note" | "receipt"; number: string; description: string; debitFils: number; creditFils: number; balanceFils: number;
+  date: string; kind: "opening" | "invoice" | "credit_note" | "transfer" | "receipt"; number: string; description: string; debitFils: number; creditFils: number; balanceFils: number;
 }
 export interface Statement { openingFils: number; rows: LedgerRow[]; closingFils: number; aging: Record<AgingBucket, number>; creditFils: number }
 

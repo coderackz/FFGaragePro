@@ -119,8 +119,10 @@ export async function pushPending(
          WHERE ra.receipt_id = r.id AND ra.amount_fils > 0 AND date(i.issued_at, '+4 hours') < :from)
      ORDER BY r.received_at`, args,
   )) {
+    // Only this customer's invoices: what paid another customer's (credit moved to them) stays unapplied credit there.
     const allocs = db.all<{ document_id: string; amount: number }>(
-      "SELECT document_id, SUM(amount_fils) AS amount FROM receipt_allocations WHERE receipt_id = ? GROUP BY document_id HAVING SUM(amount_fils) > 0", [r.id],
+      `SELECT a.document_id, SUM(a.amount_fils) AS amount FROM receipt_allocations a JOIN documents i ON i.id = a.document_id
+       WHERE a.receipt_id = ? AND i.customer_id = ? GROUP BY a.document_id HAVING SUM(a.amount_fils) > 0`, [r.id, r.customer_id],
     );
     const exts = allocs.map((a) => ({ invoiceExt: linked(db, p, "invoice", a.document_id, account), amountFils: a.amount }));
     // Paying an invoice that isn't there yet: waits.

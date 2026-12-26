@@ -21,6 +21,11 @@ describe("activity log in plain words", () => {
       .toBe("Cancelled JC-00001: Customer took the car away");
   });
 
+  it("credit moved to another customer names both", () => {
+    expect(describeAudit(entry({ action: "credit.transfer", entity: "document", after: { document: "INV-00002", reissueOf: "INV-00001", from: "Gulf Fleet LLC", to: "Desert Motors LLC", amountFils: 10500 } })))
+      .toBe("Moved AED 105.00 of credit from Gulf Fleet LLC to Desert Motors LLC for INV-00002");
+  });
+
   it("images say so", () => {
     expect(describeAudit(entry({ entityId: "documents", before: { logo: null }, after: { logo: "(image)" } })))
       .toBe("Changed Documents & printing — Logo: not set → new image");
