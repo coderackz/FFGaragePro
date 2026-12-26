@@ -1,7 +1,7 @@
 import { refuseArchived } from "../archive";
 import type { FastifyInstance } from "fastify";
 import {
-  type ApprovalInput, approvalSchema, can, cancelSchema, CONVERTS_TO, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
+  type ApprovalInput, approvalSchema, can, cancelSchema, CONVERTS_TO, refundSchema, docAction, estimateApprovalSchema, estimateSignSchema, jobStepSchema, type JobStep, creditNoteSchema, DOC_STATUSES, DOC_TYPES, docTotals, type DocType, documentCreateSchema, documentUpdateSchema, dubaiDate, dueDate, formatDay, timeForDay, formatAED, formatDocNumber, formatNumberOf, issueSchema, type LineCondition, type LineInput, lineSchema, lineTotals, paymentSchema, prefixOf, promoShares, type PromoTerms, discountSchema, discountPct, needsConfirmation, warrantyUntil,
 } from "@ffgp/shared";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -14,6 +14,7 @@ import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
 import { creditNoteRefundFils, customerBalance } from "../ledger";
+import { recordReceipt } from "./receipts";
 import { checkStockAvailable, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, unchargedPurchases } from "../stock";
 import { chainOf, checkLineUnits, lineUnits, returnUnits } from "../units";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
@@ -1565,10 +1566,35 @@ export function documentRoutes(
     assertCancellable(db, req.params.id, user);
     // (by quantity left on its lines, so free parts still go back on the shelf)
     const inv = getDoc(req.params.id)!;
-    const credit = inv.type === "invoice" && inv.status !== "draft" && creditLeft(inv).length > 0;
+    const issuedInvoice = inv.type === "invoice" && inv.status !== "draft";
+    const credit = issuedInvoice && creditLeft(inv).length > 0;
+    // What happens to the money paid on an issued invoice (an unpaid one has none: `money` is ignored for it).
+    // All the rules run before any number is reserved.
+    let refund: z.infer<typeof refundSchema> | null = null;
+    if (issuedInvoice && inv.paid_fils > 0) {
+      if (!input.money) throw badRequest(`Choose what happens to the ${formatAED(inv.paid_fils)} paid`);
+      // TODO(Task 5): cancel and re-issue as a corrected draft replaces this refusal.
+      if (input.money === "reissue") throw badRequest("Cancel and re-issue isn't available yet");
+      const info = cancelCheck(db, inv.id, user).creditNote!;
+      if (input.money === "credit" && info.walkIn) throw badRequest("A walk-in customer can't be left with credit: refund it or move it to a corrected invoice");
+      if (input.money === "refund") {
+        requireAction(user, "payments.record");
+        if (!input.refund) throw badRequest("Enter the refund amount, method and date");
+        refund = input.refund;
+        if (refund.amountFils > info.refundableFils) throw badRequest(`You can refund up to ${formatAED(info.refundableFils)}`);
+        if (refund.date > dubaiDate(now())) throw badRequest("The payment date can't be in the future");
+        if (refund.date < info.invoiceDate) throw badRequest(`A refund can't be dated before its invoice (${formatDay(info.invoiceDate)})`);
+        checkNotLocked(db, refund.date);
+      }
+    }
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
-    db.tx(() => cancelDocument(db, req.params.id, input, user, () =>
-      credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true, noReturnLineIds: [] }, user, reserved) : null));
+    const refundReserved = refund ? await reserveNumber(numbers, "receipt") : null;
+    db.tx(() => cancelDocument(db, req.params.id, input, user,
+      () => credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true, noReturnLineIds: input.noReturnLineIds }, user, reserved) : null,
+      refund ? () => recordReceipt(db, numbers, {
+        customerId: inv.customer_id, amountFils: -refund.amountFils, method: refund.method, reference: null, receivedAt: timeForDay(refund.date, now()),
+        reason: input.remark, documentId: inv.id,
+      }, user, refundReserved) : undefined));
     return { document: full(req.params.id, user) };
   });
 

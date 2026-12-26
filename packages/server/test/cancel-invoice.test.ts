@@ -66,7 +66,7 @@ describe("cancelling an issued invoice", () => {
     await w.pay(gross);
     expect((await w.get(inv.id)).status).toBe("paid");
     expect(await w.check(inv.id)).toMatchObject({ allowed: true, needs: "credit_notes.issue", creditNote: { creditFils: gross, paidFils: gross, leavesCreditFils: gross } });
-    expect((await w.cancel(inv.id)).status).toBe(200);
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/cancel`, w.owner, { remark: "Customer returned the car", money: "credit" })).status).toBe(200);
     expect(await w.balance()).toBe(-gross);
     expect(w.app.db.get<{ cancelled_from: string }>("SELECT cancelled_from FROM documents WHERE id = ?", [inv.id])!.cancelled_from).toBe("paid");
   });

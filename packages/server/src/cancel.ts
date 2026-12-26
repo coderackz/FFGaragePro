@@ -1,8 +1,9 @@
-import { can, cancelAction, CANCELLABLE_FROM, poLineTotalFils, STATUS_LABELS, type Action, type CancelInput, type DocType } from "@ffgp/shared";
+import { can, cancelAction, CANCELLABLE_FROM, dubaiDate, poLineTotalFils, STATUS_LABELS, type Action, type CancelInput, type DocType, PAYMENT_METHODS } from "@ffgp/shared";
 import { audit } from "./audit";
 import type { SessionUser } from "./auth";
 import { now, type Db } from "./db";
 import { badRequest, forbidden, HttpError, notFound } from "./errors";
+import { availableCreditFils } from "./ledger";
 import { reconcileDocumentStock } from "./stock";
 
 // Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
@@ -10,6 +11,8 @@ import { reconcileDocumentStock } from "./stock";
 // ordered yet are cancelled, and a draft invoice frees its job card to be invoiced again. An issued invoice is cancelled
 // by a credit note for everything left on it (issued by the caller, who holds the number reserved for it); its job card
 // stays invoiced (the credit note puts the parts back, so billing again is a new invoice, not the job card again).
+
+type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 interface CancelDoc {
   id: string; type: DocType; number: string; status: string; source_id: string | null; for_job_id: string | null; cancelled_at: string | null;
@@ -40,6 +43,35 @@ function moneyOf(db: Db, id: string): { leftFils: number; paidFils: number; leav
   const leftFils = Math.max(0, m.gross_fils - m.credited_fils);
   // Paid beyond what's owed once it's all credited: the customer keeps that as credit.
   return { leftFils, paidFils: m.paid_fils, leavesCreditFils: Math.max(0, m.paid_fils - (m.gross_fils - m.credited_fils - leftFils)) };
+}
+
+/** The parts of an issued invoice that a credit note for what's left puts back on the shelf (same rule as issueCreditNote). */
+const invoiceShelfParts = (db: Db, invoiceId: string) =>
+  db.all<{ lineId: string; description: string; qty: number }>(
+    `SELECT dl.id AS lineId, COALESCE(NULLIF(TRIM(dl.description), ''), p.name) AS description,
+       ROUND(dl.qty - COALESCE((SELECT SUM(cl.qty) FROM document_lines cl JOIN documents c ON c.id = cl.document_id
+         WHERE cl.source_line_id = dl.id AND c.type = 'credit_note' AND c.status = 'issued'), 0), 3) AS qty
+     FROM document_lines dl JOIN parts p ON p.id = dl.part_id
+     WHERE dl.document_id = ? AND dl.kind = 'part' AND dl.supplied_by = 'garage' AND (p.stocked = 1 OR p.is_kit = 1 OR dl.kit_json IS NOT NULL)
+     ORDER BY dl.position`,
+    [invoiceId],
+  ).filter((l) => l.qty > 0);
+
+/** The money side of the cancel window for an issued invoice. */
+function creditNoteOf(db: Db, id: string): NonNullable<CancelCheck["creditNote"]> {
+  const m = moneyOf(db, id);
+  const d = db.get<{ customer_id: string; doc_date: string | null; issued_at: string | null }>("SELECT customer_id, doc_date, issued_at FROM documents WHERE id = ?", [id])!;
+  const last = db.get<{ method: PaymentMethod }>(
+    `SELECT r.method FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
+     WHERE a.document_id = ? AND r.amount_fils > 0 AND a.amount_fils > 0 ORDER BY r.received_at DESC, r.seq DESC, r.rowid DESC LIMIT 1`,
+    [id],
+  );
+  const walkIn = !!db.get<{ w: number }>("SELECT walk_in AS w FROM customers WHERE id = ?", [d.customer_id])?.w;
+  return {
+    creditFils: m.leftFils, paidFils: m.paidFils, leavesCreditFils: m.leavesCreditFils,
+    refundableFils: Math.min(m.paidFils, availableCreditFils(db, d.customer_id) + m.leavesCreditFils),
+    lastMethod: last?.method ?? null, walkIn, invoiceDate: d.doc_date ?? dubaiDate(d.issued_at ?? now()),
+  };
 }
 
 /** The checks of cancelling (exists, may, can be), for a caller that reserves a number before cancelling. */
@@ -116,7 +148,16 @@ export interface CancelCheck {
   ordered: { poNumber: string; supplier: string; description: string; qty: number }[];
   requestsToCancel: number;
   linked: string | null;
-  creditNote: { creditFils: number; paidFils: number; leavesCreditFils: number } | null;
+  /**
+   * `refundableFils`: the most that can be refunded in the same action (what was paid on it, never more than the
+   * customer's credit once the credit note is in). `lastMethod`: how the newest payment on it was made.
+   */
+  creditNote: {
+    creditFils: number; paidFils: number; leavesCreditFils: number; refundableFils: number; lastMethod: PaymentMethod | null;
+    walkIn: boolean; invoiceDate: string;
+  } | null;
+  /** An issued invoice: its garage-supplied shelf parts that would go back on the shelf (what's still uncredited). */
+  invoiceParts: { lineId: string; description: string; qty: number }[];
   /** A job card: what the books write off when it's cancelled with every shelf part going back (more if some are kept). */
   writeOff: { fils: number; bought: { description: string; qty: number }[] } | null;
 }
@@ -145,7 +186,7 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
   const refused = refusal(d);
   const allowed = !refused && can(user, needs);
   const job = d.type === "jobcard" && !d.cancelled_at;
-  const money = isIssuedInvoice(d) && !d.cancelled_at ? moneyOf(db, d.id) : null;
+  const money = isIssuedInvoice(d) && !d.cancelled_at;
   return {
     allowed,
     reason: refused?.message ?? (allowed ? null : forbidden().message),
@@ -161,7 +202,8 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
       : [],
     requestsToCancel: job ? openRequests(db, d.id).length : 0,
     linked: d.cancelled_at ? null : linkedNote(db, d),
-    creditNote: money ? { creditFils: money.leftFils, paidFils: money.paidFils, leavesCreditFils: money.leavesCreditFils } : null,
+    creditNote: money ? creditNoteOf(db, d.id) : null,
+    invoiceParts: money ? invoiceShelfParts(db, d.id) : [],
     writeOff: job ? writeOffOf(db, d.id) : null,
   };
 }
@@ -193,7 +235,7 @@ function cancelRequests(db: Db, jobId: string): void {
  * other parts go back on the shelf. An issued invoice is credited first: `issueCredit` issues the full credit note (the
  * route reserves its number beforehand) and returns its id, or null when there is nothing left to credit.
  */
-export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser, issueCredit?: () => string | null): void {
+export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser, issueCredit?: () => string | null, refund?: () => string | null): void {
   const d = getDoc(db, docId);
   if (!d) throw notFound("Document not found");
   if (!can(user, cancelAction(d.type, d.status))) throw forbidden();
@@ -203,9 +245,12 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
   const keep = keepsParts(d) ? [...new Set(input.keepLineIds)] : [];
   for (const id of keep) if (!parts.some((p) => p.lineId === id)) throw badRequest(`That line isn't one of the parts on ${d.number}`);
   let creditNoteId: string | null = null;
+  let refundId: string | null = null;
   if (isIssuedInvoice(d)) {
     if (!issueCredit) throw new Error("Cancelling an issued invoice needs its credit note");
     creditNoteId = issueCredit();
+    // The refund goes out after the credit note is in (it is the credit note that frees the money to refund).
+    refundId = refund ? refund() : null;
   }
   // Cancelled at the very moment of its credit note (that is how the invoice names the credit note that cancelled it).
   const t = creditNoteId ? db.get<{ created_at: string }>("SELECT created_at FROM documents WHERE id = ?", [creditNoteId])!.created_at : now();
@@ -228,6 +273,6 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
   if (d.type === "estimate") db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [t, d.id]);
   audit(db, {
     action: "document.cancel", entity: "document", entityId: d.id, userId: user.id,
-    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned, ...(creditNoteId ? { creditNoteId } : {}) },
+    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned, ...(creditNoteId ? { creditNoteId } : {}), ...(refundId ? { refundId } : {}) },
   });
 }
