@@ -34,7 +34,8 @@ async function garage(seed?: (app: App, token: string) => Promise<void>) {
   const pull = (pc: App, code: string) => applyAtPc(pc.db, changesFor(C.db, Number(getState(pc.db, "last_pulled_seq") ?? 0), code));
   const sync = (pc: App, code: string) => {
     const entries = localChanges(pc.db, Number(getState(pc.db, "last_pushed_seq") ?? 0));
-    const pushed = applyAtCloud(C.db, code, entries);
+    // As the client does: it says how far it had pulled (it pushes before it pulls).
+    const pushed = applyAtCloud(C.db, code, entries, Number(getState(pc.db, "last_pulled_seq") ?? 0));
     postPending(C.db);
     if (entries.length) setState(pc.db, "last_pushed_seq", String(entries.at(-1)!.seq));
     return { pushed, pulled: pull(pc, code) };
@@ -290,21 +291,26 @@ describe("only held credit settled in this push is taken back", () => {
    */
   it("a plain double use of a receipt leaves an old corrected invoice alone", async () => {
     let ahmed = "";
-    let draft = "";
+    let inv1 = "";
     let r0 = "";
     let inv2 = "";
     let inv3 = "";
     const g = await garage(async (app, t) => {
       ahmed = await customer(app, t, "Ahmed");
-      const inv1 = await invoice(app, t, ahmed);
+      inv1 = await invoice(app, t, ahmed);
       await pay(app, t, ahmed, 10500);
-      draft = (await call(app, "POST", `/api/documents/${inv1}/cancel`, t, { remark: "Wrong prices", money: "reissue" })).body.correctedId;
-      expect((await call(app, "POST", `/api/documents/${draft}/issue`, t, {})).status).toBe(200);
       r0 = await pay(app, t, ahmed, 10500);
       inv2 = await invoice(app, t, ahmed);
       inv3 = await invoice(app, t, ahmed);
     });
     const { A, B, C, token } = g;
+    // The correction is made and issued with sync on, and both PCs hear of it before they split.
+    const draft = (await call(A, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong prices", money: "reissue" })).body.correctedId as string;
+    expect((await call(A, "POST", `/api/documents/${draft}/issue`, token, {})).status).toBe(200);
+    g.syncA();
+    g.syncB();
+    expect(money(B, draft)).toMatchObject({ status: "paid", paid_fils: 10500 });
+    expect(C.db.get(`SELECT 1 FROM change_log WHERE table_name = 'documents' AND row_id = ? AND changed LIKE '%"held_fils"%'`, [draft])).toBeDefined();
     await useCredit(A, token, r0, inv2, 10500);
     await useCredit(B, token, r0, inv3, 10500);
     g.settle(true);
@@ -314,6 +320,49 @@ describe("only held credit settled in this push is taken back", () => {
       expect(owed(app, inv3)).toBe(0);
     }
     expect(issues(C)).toEqual([]);
+  }, T);
+
+  /**
+   * The correction is made and issued at the cloud itself (staff use the cloud app), with Ahmed's other credit used there
+   * too; P2, offline, uses the same advance. The cloud's corrected invoice gives back what was used twice.
+   */
+  it("a correction issued at the cloud is trimmed too", async () => {
+    let ahmed = "";
+    let r0 = "";
+    let inv1 = "";
+    let inv2 = "";
+    let inv3 = "";
+    const g = await garage(async (app, t) => {
+      ahmed = await customer(app, t, "Ahmed");
+      r0 = await pay(app, t, ahmed, 10500);
+      inv1 = await invoice(app, t, ahmed);
+      await pay(app, t, ahmed, 10500);
+      inv2 = await invoice(app, t, ahmed);
+      inv3 = await invoice(app, t, ahmed);
+    });
+    const { A, B, C, token } = g;
+    const res = await call(C, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong prices", money: "reissue" });
+    expect(res.status).toBe(200);
+    const draft = res.body.correctedId as string;
+    await useCredit(C, token, r0, inv3, 10500);
+    expect((await call(C, "POST", `/api/documents/${draft}/issue`, token, {})).status).toBe(200);
+    await useCredit(B, token, r0, inv2, 10500);
+    g.syncB();
+    g.syncA();
+    g.syncB();
+
+    const number = numberOf(C, draft);
+    for (const app of [A, B, C]) {
+      expect(money(app, draft)).toMatchObject({ status: "issued", paid_fils: 0 });
+      expect(owed(app, draft)).toBe(10500);
+      expect(owed(app, inv2)).toBe(0);
+      expect(owed(app, inv3)).toBe(0);
+      expect(customerBalance(app.db, ahmed)).toMatchObject({ balanceFils: 10500, creditFils: 0 });
+    }
+    // Issued at the cloud itself: the issue is the cloud's (for no PC).
+    expect(issues(C, "held_credit_short").map((i) => [i.row_id, i.message, i.for_device])).toEqual([
+      [draft, `${number} couldn't take AED 105.00 of held credit: it was used on another PC. ${number} still owes AED 105.00.`, null],
+    ]);
   }, T);
 
   /**

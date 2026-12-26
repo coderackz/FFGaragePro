@@ -94,8 +94,12 @@ interface Ctx {
   afterWrite: (() => void)[];
   /** Work to do once every entry is applied (what arrives after a row, in the same change set, counts too). */
   afterAll: (() => void)[];
-  /** The cloud's last change_log seq before this change set, and when the earliest use of money in it was made. */
+  /**
+   * The cloud's last change_log seq before this change set; how far the pushing PC had pulled (it pushes before it
+   * pulls: everything after that it hadn't seen), or else when the earliest use of money in the change set was made.
+   */
   startSeq: number;
+  pulledSeq: number | null;
   moneyAt: string | null;
 }
 
@@ -806,19 +810,21 @@ const MONEY_TABLES = new Set(["receipts", "receipt_allocations", "credit_transfe
 /**
  * What a corrected invoice's issue put against it from its held money, as the cloud has it: the allocations the place
  * that issued it made before it held nothing any more (the held money set to 0 ends the settlement, in one transaction),
- * by receipt, and that entry's seq here and when it arrived. Null when nothing was settled (or it predates this log).
+ * by receipt, and that entry's seq here and when it arrived. Issued at the cloud itself, its own entries come before
+ * that one in the cloud's log; from a PC, in that PC's numbering. Null when nothing was settled (or it predates the log).
  */
 function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; fils: number; receipts: string[] } | null {
-  const end = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number }>(
-    `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update' AND origin <> ?
-       AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq DESC LIMIT 1`, [docId, c.own],
+  const end = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number | null }>(
+    `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update'
+       AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq DESC LIMIT 1`, [docId],
   );
   if (!end) return null;
+  const before = end.origin === c.own ? ["l.seq < ?", end.seq] as const : ["l.origin_seq < ?", end.origin_seq ?? 0] as const;
   const rows = c.db.all<{ receipt_id: string; amount: number }>(
     `SELECT a.receipt_id, SUM(a.amount_fils) AS amount FROM receipt_allocations a
      WHERE a.document_id = ? AND a.amount_fils > 0 AND EXISTS (SELECT 1 FROM change_log l WHERE l.table_name = 'receipt_allocations' AND l.row_id = a.id
-       AND l.op = 'insert' AND l.origin = ? AND l.origin_seq < ?)
-     GROUP BY a.receipt_id`, [docId, end.origin, end.origin_seq],
+       AND l.op = 'insert' AND l.origin = ? AND ${before[0]})
+     GROUP BY a.receipt_id`, [docId, end.origin, before[1]],
   );
   return { seq: end.seq, at: end.at, fils: rows.reduce((s, r) => s + r.amount, 0), receipts: rows.map((r) => r.receipt_id) };
 }
@@ -850,7 +856,10 @@ function trimHeldCredit(c: Ctx): void {
        WHERE o.customer_id = ? AND d.type = 'invoice' AND d.status <> 'draft' AND d.paid_fils > 0 ORDER BY d.issued_at DESC, d.rowid DESC`, [customerId],
     ).flatMap((d) => {
       const settled = heldSettlement(c, d.id);
-      const clashes = settled && settled.fils > 0 && (settled.seq > c.startSeq || (c.moneyAt !== null && settled.at > c.moneyAt));
+      // In this change set, or one the pushing PC hadn't pulled yet when it pushed (without its cursor: arrived after
+      // the change set's earliest use of money was made).
+      const unseen = (s: { seq: number; at: string }) => (c.pulledSeq !== null ? s.seq > c.pulledSeq : c.moneyAt !== null && s.at > c.moneyAt);
+      const clashes = settled && settled.fils > 0 && (settled.seq > c.startSeq || unseen(settled));
       return clashes ? [{ ...d, settled, now: settled.seq > c.startSeq }] : [];
     }).sort((a, b) => Number(b.now) - Number(a.now));
     for (const inv of corrected) {
@@ -970,6 +979,7 @@ const newCtx = (db: Db, mode: Ctx["mode"], from: string): Ctx => ({
   afterWrite: [],
   afterAll: [],
   startSeq: db.get<{ n: number }>("SELECT COALESCE(MAX(seq), 0) AS n FROM change_log")!.n,
+  pulledSeq: null,
   moneyAt: null,
 });
 
@@ -977,13 +987,15 @@ const newCtx = (db: Db, mode: Ctx["mode"], from: string): Ctx => ({
  * The cloud applies a PC's pushed changes, field by field, in one transaction. Entries it already applied from
  * that PC (a page sent again after a lost reply) are skipped.
  */
-export function applyAtCloud(db: Db, from: string, entries: ChangeEntry[]): ApplyResult & { lastOriginSeq: number } {
+/** `pulledSeq`: how far the pushing PC had pulled from the cloud when it pushed (its last_pulled_seq). */
+export function applyAtCloud(db: Db, from: string, entries: ChangeEntry[], pulledSeq?: number): ApplyResult & { lastOriginSeq: number } {
   return db.tx(() => {
     const last = db.get<{ last_origin_seq: number }>("SELECT last_origin_seq FROM sync_peers WHERE device_code = ?", [from])?.last_origin_seq ?? 0;
     // Integration keys are only ever set at the cloud: one arriving from a PC (made or changed there) is ignored,
     // so a PC can't point the cloud's provider calls, with their tokens, somewhere else.
     const fresh = entries.filter((e) => e.originSeq > last && !(e.table === "settings" && e.rowId.startsWith("secret.integration.")));
     const c = newCtx(db, "cloud", from);
+    c.pulledSeq = pulledSeq ?? null;
     const applied = applyAll(c, fresh, (e) => [from, e.originSeq]);
     const lastOriginSeq = Math.max(last, ...entries.map((e) => e.originSeq));
     db.run(

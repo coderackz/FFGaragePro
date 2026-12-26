@@ -217,7 +217,8 @@ export class SyncClient {
         const { body } = await request<{ issues: SyncIssue[]; licence: string }>(this.f, `${this.link.url}/api/cloud/sync/push`, {
           method: "POST",
           headers: this.headers(true),
-          body: JSON.stringify({ schema: SCHEMA_VERSION, entries }),
+          // How far this PC had pulled (it pushes first): the cloud knows what it hadn't seen yet.
+          body: JSON.stringify({ schema: SCHEMA_VERSION, entries, pulledSeq: numState(db, "last_pulled_seq") }),
         });
         db.tx(() => {
           recordIssues(db, body.issues);

@@ -177,6 +177,22 @@ describe("PC sync client", () => {
     expect(list.body.customers.map((x: { name: string }) => x.name).sort()).toEqual(["After linking", "Old customer"]);
   });
 
+  it("a push says how far the PC had pulled", async () => {
+    const { net, app, client, pcToken } = await cloudAndPc();
+    const sent: number[] = [];
+    net.state.rewrite = (url, init) => {
+      if (init?.body && typeof init.body === "string" && url.includes("/sync/push")) sent.push(JSON.parse(init.body).pulledSeq);
+      return [url, init];
+    };
+    await call(app, "POST", "/api/customers", pcToken, { name: "First" });
+    expect(await client.syncOnce()).toMatchObject({ ok: true });
+    const pulled = Number(getState(app.db, "last_pulled_seq"));
+    await call(app, "POST", "/api/customers", pcToken, { name: "Second" });
+    expect(await client.syncOnce()).toMatchObject({ ok: true });
+    expect(sent.at(-1)).toBe(pulled);
+    expect(sent.every((n) => Number.isInteger(n))).toBe(true);
+  });
+
   it("PC older than cloud → update_app, and the PC still saves locally", async () => {
     const { net, app, client, pcToken } = await cloudAndPc();
     net.state.rewrite = (url, init) => {

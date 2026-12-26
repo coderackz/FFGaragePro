@@ -35,7 +35,8 @@ const entrySchema = z
   })
   // A PC's own changes are numbered by its own log.
   .refine((e) => e.originSeq === e.seq, "originSeq must equal seq");
-const pushSchema = z.object({ schema: z.number().int(), entries: z.array(entrySchema).max(2000) });
+/** `pulledSeq`: how far the PC had pulled when it pushed (it pushes first), for the cloud's referee. */
+const pushSchema = z.object({ schema: z.number().int(), entries: z.array(entrySchema).max(2000), pulledSeq: z.number().int().min(0).optional() });
 const pullSchema = z.object({ since: z.coerce.number().int().min(0), issuesSince: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(500).default(500), schema: z.coerce.number().int() });
 const numbersSchema = z.object({ kind: z.enum(NUMBER_KINDS) });
 
@@ -210,7 +211,7 @@ export function syncRoutes(
       checkSchema(input.schema);
       // A read-only garage's PC is read-only itself; what it sends was made before, so it's still taken.
       const result = await withGarage(g, (a) => {
-        const applied = applyAtCloud(a.db, device.device_code, input.entries);
+        const applied = applyAtCloud(a.db, device.device_code, input.entries, input.pulledSeq);
         // What the PC sent is in: the books catch up before anyone pulls (never failing the push).
         try {
           postPending(a.db);
