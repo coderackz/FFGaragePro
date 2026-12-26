@@ -2142,8 +2142,8 @@ CREATE INDEX sync_issues_device ON sync_issues(for_device);
     // invoice it corrects (reissue_of) and the credit held for it (held_fils); a refund receipt knows why and which
     // invoice or credit note it is for; a credit note line can stay on the car (no_return). Credit moved between
     // customers is its own record (credit_transfers) with the journal source "credit_transfer"; sync issues gain "held
-    // credit ran short". Both CHECKs are rebuilt as migration 36 did (foreign keys off). The sync triggers of the tables
-    // changed go first (the app puts them back when it starts), as migration 36.
+    // credit ran short". Both CHECKs are rebuilt as migration 37 did (foreign keys off). The sync triggers of the tables
+    // changed go first (the app puts them back when it starts), as migration 37.
     foreignKeysOff: ["journal_entries", "journal_lines", "vat_returns", "credit_transfers"],
     sql: `
 DROP TRIGGER IF EXISTS sync_customers_ins;
@@ -2174,6 +2174,11 @@ CREATE TABLE credit_transfers (
   created_by TEXT REFERENCES users(id),
   created_at TEXT NOT NULL
 );
+CREATE INDEX credit_transfers_from ON credit_transfers(from_customer_id);
+CREATE INDEX credit_transfers_to ON credit_transfers(to_customer_id);
+CREATE INDEX credit_transfers_document ON credit_transfers(document_id);
+CREATE INDEX documents_reissue_of ON documents(reissue_of) WHERE reissue_of IS NOT NULL;
+CREATE INDEX receipts_document ON receipts(document_id) WHERE document_id IS NOT NULL;
 CREATE TABLE sync_issues_new (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,

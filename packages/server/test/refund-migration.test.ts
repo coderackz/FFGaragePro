@@ -45,7 +45,18 @@ describe("migration 38: refunds, held credit, walk-in customers", () => {
   });
 
   it("accepts the new journal source and sync issue kind and keeps what was there", () => {
-    const db = new Db(garageAt37());
+    const file = garageAt37();
+    const before = new Db(file, { migrateTo: 37 });
+    const entries = before.all("SELECT * FROM journal_entries ORDER BY id");
+    const issues = before.all("SELECT rowid, * FROM sync_issues ORDER BY rowid");
+    before.close();
+    const db = new Db(file);
+    expect(db.all("SELECT * FROM journal_entries ORDER BY id")).toEqual(entries);
+    expect(db.all("SELECT rowid, * FROM sync_issues ORDER BY rowid")).toEqual(issues);
+    expect(() => db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, post_key, created_at) VALUES ('e9', '', 9, 'JV-9', '2026-12-01', 'x', 'manual', 'k1', ?)", [T])).toThrow(/UNIQUE/);
+    expect(() => db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e8', '', 1, 'JV-8', '2026-12-01', 'x', 'manual', ?)", [T])).toThrow(/UNIQUE/);
+    expect(db.all("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('documents_reissue_of', 'receipts_document', 'credit_transfers_from', 'credit_transfers_to', 'credit_transfers_document') ORDER BY name"))
+      .toHaveLength(5);
     db.run("INSERT INTO journal_entries (id, series, seq, number, date, narration, source_type, created_at) VALUES ('e3', '', 3, 'JV-00003', '2026-12-01', 'x', 'credit_transfer', ?)", [T]);
     db.run("INSERT INTO sync_issues (id, at, kind, table_name, row_id, message) VALUES ('i10', ?, 'held_credit_short', 'documents', 'd1', 'x')", [T]);
     expect(db.get("SELECT id, number, source_type, post_key, reverses_id, edit_reversal, fingerprint, vat_net_fils FROM journal_entries WHERE id = 'e2'"))
