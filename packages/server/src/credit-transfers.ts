@@ -32,6 +32,13 @@ export function transferCredit(db: Db, from: string, to: string, amountFils: num
 
 /**
  * The customers whose receipts may hold `customerId`'s money: the customer, and everyone whose credit was moved to
- * them (and, in turn, to those). SQL for `customer_id IN (…)`, with the customer id as its one parameter.
+ * them (and, in turn, to those). SQL for `customer_id IN (…)`, with the customer id as its one parameter (`param`,
+ * `?` by default, or a named one such as `:credit`).
  */
-export const CREDIT_SOURCES = `WITH RECURSIVE src(id) AS (SELECT ? UNION SELECT t.from_customer_id FROM credit_transfers t JOIN src ON t.to_customer_id = src.id) SELECT id FROM src`;
+export const creditSources = (param = "?") =>
+  `WITH RECURSIVE src(id) AS (SELECT ${param} UNION SELECT t.from_customer_id FROM credit_transfers t JOIN src ON t.to_customer_id = src.id) SELECT id FROM src`;
+export const CREDIT_SOURCES = creditSources();
+
+/** Credit was moved from `from` to `to` (directly or through others): `from`'s receipts may pay `to`'s invoices. */
+export const creditMovedFrom = (db: Db, from: string, to: string): boolean =>
+  from !== to && !!db.get(`SELECT 1 WHERE ? IN (${CREDIT_SOURCES})`, [from, to]);

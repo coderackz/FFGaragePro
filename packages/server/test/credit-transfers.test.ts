@@ -184,4 +184,74 @@ describe("credit moved to another customer on a corrected draft", () => {
     expect(res.status).toBe(200);
     expect(res.body.warning).toBe("AED 105.00 of credit moved from Gulf Fleet LLC to Desert Motors LLC");
   });
+  describe("credit moved in can be used on the new customer's invoices", () => {
+    /** The receipts the account card's Use credit takes credit from (the customer's own, and those of whoever moved credit to them). */
+    const usable = async (w: Awaited<ReturnType<typeof world>>, customerId: string) =>
+      ((await call(w.app, "GET", `/api/receipts?creditFor=${customerId}`, w.owner)).body.receipts as { id: string; customerId: string; unallocatedFils: number }[])
+        .filter((r) => r.unallocatedFils > 0);
+    const allocate = (w: Awaited<ReturnType<typeof world>>, receiptId: string, documentId: string, amountFils: number) =>
+      call(w.app, "POST", `/api/receipts/${receiptId}/allocations`, w.owner, { allocations: [{ documentId, amountFils }] });
+
+    it("a moved payment undone on the new customer's invoice can be put back", async () => {
+      const w = await world();
+      const { draft } = await w.movedDraft();
+      const inv = (await w.issue(draft.id)).body.document;
+      const rcpt = w.app.db.get<{ id: string }>("SELECT id FROM receipts WHERE customer_id = ?", [w.a.id])!.id;
+      // Undo on the invoice's payment row: taken back off, it's B's credit.
+      expect((await allocate(w, rcpt, inv.id, -10500)).status).toBe(200);
+      expect((await w.get(inv.id))).toMatchObject({ status: "issued", paidFils: 0 });
+      expect([(await w.balance(w.b.id)).creditFils, (await w.balance(w.b.id)).availableCreditFils, (await w.balance(w.a.id)).creditFils]).toEqual([10500, 10500, 0]);
+      // A's own credit is 0: A can't use that leftover on A's invoices.
+      const aInv = (await w.issue((await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: w.a.id, lines: [line(w.filter.id, 1)] })).body.document.id)).body.document;
+      const refusedA = await allocate(w, rcpt, aInv.id, 5250);
+      expect([refusedA.status, refusedA.body.error]).toEqual([400, "Only AED 0.00 of the customer's credit is left"]);
+      // Use credit for B finds A's receipt and puts it back.
+      expect((await usable(w, w.b.id)).map((r) => [r.id, r.unallocatedFils])).toEqual([[rcpt, 10500]]);
+      expect((await allocate(w, rcpt, inv.id, 10500)).status).toBe(200);
+      expect((await w.get(inv.id))).toMatchObject({ status: "paid", paidFils: 10500 });
+      for (const id of [w.a.id, w.b.id]) expect([(await w.balance(id)).balanceFils, (await w.balance(id)).creditFils]).toEqual(id === w.a.id ? [5250, 0] : [0, 0]);
+    });
+
+    it("the difference kept as the new customer's credit pays their next invoice, never more than their credit", async () => {
+      const w = await world();
+      const { draft } = await w.movedDraft();
+      await call(w.app, "PUT", `/api/documents/${draft.id}/lines`, w.owner, { lines: [line(w.filter.id, 2, 4000)] });
+      expect((await w.issue(draft.id, { difference: "credit" })).status).toBe(200);
+      // A pays 5000 more, kept as A's own credit.
+      expect((await call(w.app, "POST", "/api/receipts", w.owner, { customerId: w.a.id, amountFils: 5000, method: "cash" })).status).toBe(200);
+      const next = (await w.issue((await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: w.b.id, lines: [line(w.filter.id, 1)] })).body.document.id)).body.document;
+      const from = await usable(w, w.b.id);
+      expect(from.map((r) => [r.customerId, r.unallocatedFils]).sort()).toEqual([[w.a.id, 2100], [w.a.id, 5000]].sort());
+      // B has only 2100 of credit, whichever of A's receipts it comes from.
+      const second = from.find((r) => r.unallocatedFils === 5000)!;
+      const over = await allocate(w, second.id, next.id, 2101);
+      expect([over.status, over.body.error]).toEqual([400, "Only AED 21.00 of Desert Motors LLC's credit is left"]);
+      const first = from.find((r) => r.unallocatedFils === 2100)!;
+      expect((await allocate(w, first.id, next.id, 2100)).status).toBe(200);
+      expect((await w.get(next.id))).toMatchObject({ status: "part_paid", paidFils: 2100 });
+      const cb = await w.balance(w.b.id);
+      expect([cb.balanceFils, cb.creditFils]).toEqual([3150, 0]);
+      expect([(await w.balance(w.a.id)).creditFils, (await w.balance(w.a.id)).availableCreditFils]).toEqual([5000, 5000]);
+      // A customer nobody moved credit to still can't be paid from A's receipt.
+      const other = (await call(w.app, "POST", "/api/customers", w.owner, { kind: "company", name: "Other LLC", creditAllowed: true })).body.customer;
+      const otherInv = (await w.issue((await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: other.id, lines: [line(w.filter.id, 1)] })).body.document.id)).body.document;
+      const refused = await allocate(w, second.id, otherInv.id, 100);
+      expect([refused.status, refused.body.error]).toEqual([400, `${otherInv.number} is another customer's invoice`]);
+      expect(w.receivablesBy()).toMatchObject({ [w.a.id]: -5000, [w.b.id]: 3150 });
+      expect(w.trialBalance()).toBe(0);
+    });
+
+    it("B's corrected invoice cancelled keeping the credit: B can use it", async () => {
+      const w = await world();
+      const { draft } = await w.movedDraft();
+      const inv = (await w.issue(draft.id)).body.document;
+      expect((await call(w.app, "POST", `/api/documents/${inv.id}/cancel`, w.owner, { remark: "Not needed", money: "credit" })).status).toBe(200);
+      expect((await w.balance(w.b.id)).availableCreditFils).toBe(10500);
+      const next = (await w.issue((await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: w.b.id, lines: [line(w.filter.id, 1)] })).body.document.id)).body.document;
+      const [r] = await usable(w, w.b.id);
+      expect((await allocate(w, r!.id, next.id, 5250)).status).toBe(200);
+      expect((await w.get(next.id)).status).toBe("paid");
+      expect((await w.balance(w.b.id)).creditFils).toBe(5250);
+    });
+  });
 });

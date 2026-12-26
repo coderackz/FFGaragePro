@@ -155,10 +155,14 @@ const oldestFirst = (amount: number, list: Open[]) =>
 /** An opening balance still owed is the oldest debt: shown as a row; what goes to it isn't put against an invoice. */
 export const OPENING_ROW = "opening-balance";
 
-/** Puts a customer's credit against invoices, taking it from their oldest receipts with something left. */
+/**
+ * Puts a customer's credit against invoices, taking it from their oldest receipts with something left, then from the
+ * receipts of a customer whose credit was moved to them (a corrected invoice made out to them).
+ */
 async function allocateCredit(customerId: string, wanted: { documentId: string; amountFils: number }[]): Promise<void> {
-  const { receipts } = await get<{ receipts: Receipt[] }>(`/api/receipts?customerId=${customerId}`);
-  const withCredit = receipts.filter((r) => r.unallocatedFils > 0).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+  const { receipts } = await get<{ receipts: Receipt[] }>(`/api/receipts?creditFor=${customerId}`);
+  const withCredit = receipts.filter((r) => r.unallocatedFils > 0)
+    .sort((a, b) => Number(a.customerId !== customerId) - Number(b.customerId !== customerId) || a.receivedAt.localeCompare(b.receivedAt));
   const queue = wanted.map((w) => ({ ...w }));
   for (const r of withCredit) {
     let left = r.unallocatedFils;

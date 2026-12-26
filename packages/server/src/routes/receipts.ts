@@ -7,7 +7,7 @@ import { checkNotLocked } from "../books/journals";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, notFound } from "../errors";
-import { CREDIT_SOURCES } from "../credit-transfers";
+import { CREDIT_SOURCES, creditMovedFrom, creditSources } from "../credit-transfers";
 import { recomputeInvoiceMoney } from "../invoice-money";
 import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
@@ -100,15 +100,21 @@ function checkRefundDocument(db: Db, input: ReceiptInput): void {
   }
 }
 
-/** Each positive allocation: to one of this customer's issued invoices, at most what it still owes. */
-function checkAllocations(db: Db, customerId: string, allocations: Allocation[]): void {
+/**
+ * Each positive allocation: to one of this customer's issued invoices, at most what it still owes. With `movedCredit`
+ * (more of an existing receipt put against invoices), also to invoices of a customer this one's credit was moved to:
+ * their money is still on this customer's receipts.
+ */
+function checkAllocations(db: Db, customerId: string, allocations: Allocation[], o: { movedCredit?: boolean } = {}): void {
   const perInvoice = new Map<string, number>();
   for (const a of allocations) perInvoice.set(a.documentId, (perInvoice.get(a.documentId) ?? 0) + a.amountFils);
   for (const [documentId, amount] of perInvoice) {
     if (amount <= 0) continue;
     const inv = invoiceOf(db, documentId);
     if (!inv || inv.type !== "invoice") throw badRequest("That isn't an invoice");
-    if (inv.customer_id !== customerId) throw badRequest(`${inv.number} is another customer's invoice`);
+    if (inv.customer_id !== customerId && !(o.movedCredit && creditMovedFrom(db, customerId, inv.customer_id))) {
+      throw badRequest(`${inv.number} is another customer's invoice`);
+    }
     if (inv.status === "draft") throw badRequest(`${inv.number} hasn't been issued`);
     if (amount > inv.owed) throw badRequest(`${inv.number} only owes ${formatAED(Math.max(inv.owed, 0))}`);
   }
@@ -199,14 +205,16 @@ export function settleHeldCredit(db: Db, invoiceId: string, user: SessionUser): 
 }
 
 export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSource): void {
-  app.get<{ Querystring: { customerId?: string; q?: string } }>("/api/receipts", async (req) => {
+  /** `creditFor`: the receipts a customer's credit is on (their own, and those of customers who moved credit to them). */
+  app.get<{ Querystring: { customerId?: string; creditFor?: string; q?: string } }>("/api/receipts", async (req) => {
     sessionUser(db, req);
     const q = req.query.q?.trim() || null;
     const rows = db.all<{ id: string }>(
       `SELECT r.id FROM receipts r JOIN customers c ON c.id = r.customer_id
-       WHERE (:customer IS NULL OR r.customer_id = :customer) AND (:q IS NULL OR r.number LIKE :like OR c.name LIKE :like OR r.reference LIKE :like)
+       WHERE (:customer IS NULL OR r.customer_id = :customer) AND (:credit IS NULL OR r.customer_id IN (${creditSources(":credit")}))
+         AND (:q IS NULL OR r.number LIKE :like OR c.name LIKE :like OR r.reference LIKE :like)
        ORDER BY r.received_at DESC, r.seq DESC LIMIT 500`,
-      { customer: req.query.customerId ?? null, q, like: `%${q ?? ""}%` },
+      { customer: req.query.customerId ?? null, credit: req.query.creditFor ?? null, q, like: `%${q ?? ""}%` },
     );
     return { receipts: rows.map((r) => receiptOut(db, r.id)!) };
   });
@@ -244,7 +252,7 @@ export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSour
       const r = receiptOut(db, req.params.id);
       if (!r) throw notFound("Receipt not found");
       if (r.amountFils < 0) throw badRequest("A refund can't be put against invoices");
-      checkAllocations(db, r.customerId, allocations);
+      checkAllocations(db, r.customerId, allocations, { movedCredit: true });
       for (const [documentId, amount] of allocations.reduce((m, a) => m.set(a.documentId, (m.get(a.documentId) ?? 0) + a.amountFils), new Map<string, number>())) {
         if (amount >= 0) continue;
         const onIt = r.allocations.filter((a) => a.documentId === documentId).reduce((s, a) => s + a.amountFils, 0);
@@ -252,9 +260,21 @@ export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSour
       }
       const added = allocations.reduce((s, a) => s + a.amountFils, 0);
       if (added > r.unallocatedFils) throw badRequest(`Only ${formatAED(r.unallocatedFils)} of ${r.number} is left to put against invoices`);
-      // A receipt's leftover may already have paid the opening balance or been refunded: only real credit can be used.
-      const credit = availableCreditFils(db, r.customerId);
-      if (added > 0 && added > credit) throw badRequest(`Only ${formatAED(credit)} of the customer's credit is left`);
+      // A receipt's leftover may already have paid the opening balance or been refunded: only real credit can be used,
+      // the credit of the customer whose invoices it goes on (moved credit is the new customer's, not the receipt's).
+      // Each customer's part counts on its own: money taken back off one customer's invoice isn't another's credit.
+      const byCustomer = new Map<string, number>();
+      for (const a of allocations) {
+        const c = db.get<{ customer_id: string }>("SELECT customer_id FROM documents WHERE id = ?", [a.documentId])?.customer_id ?? r.customerId;
+        byCustomer.set(c, (byCustomer.get(c) ?? 0) + a.amountFils);
+      }
+      for (const [customerId, amount] of byCustomer) {
+        const credit = availableCreditFils(db, customerId);
+        if (amount <= 0 || amount <= credit) continue;
+        if (customerId === r.customerId) throw badRequest(`Only ${formatAED(credit)} of the customer's credit is left`);
+        const name = db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [customerId])!.name;
+        throw badRequest(`Only ${formatAED(credit)} of ${name}'s credit is left`);
+      }
       insertAllocations(db, r.id, allocations, user.id);
       audit(db, {
         action: "receipt.allocate", entity: "receipt", entityId: r.id, userId: user.id,
