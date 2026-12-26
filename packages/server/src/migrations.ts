@@ -2232,6 +2232,26 @@ CREATE INDEX journal_entries_source ON journal_entries(source_type, source_id);
 CREATE INDEX journal_entries_reverses ON journal_entries(reverses_id);
 `,
   },
+  {
+    id: 39,
+    // Moving a customer's credit to another customer (issuing a corrected invoice made out to someone else) needs the
+    // new right "Move credit between customers". The built-in Admin / Accountant and Admin roles get it; roles the
+    // owner made keep their ticks.
+    sql: "",
+    run(db) {
+      for (const r of db.all<{ id: string; permissions: string }>("SELECT id, permissions FROM roles WHERE built_in IN ('accountant', 'admin')")) {
+        let p: { rights?: unknown };
+        try {
+          p = JSON.parse(r.permissions) as { rights?: unknown };
+        } catch {
+          continue;
+        }
+        const rights = Array.isArray(p.rights) ? (p.rights as unknown[]) : [];
+        if (rights.includes("credit.move")) continue;
+        db.run("UPDATE roles SET permissions = ? WHERE id = ?", [JSON.stringify({ ...p, rights: [...rights, "credit.move"] }), r.id]);
+      }
+    },
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

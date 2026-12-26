@@ -27,6 +27,7 @@ export const ACTIONS = [
   "audit.view",
   "credit_notes.issue",
   "credit.override",
+  "credit.move",
   "messages.send",
   "books.view",
   "books.post",

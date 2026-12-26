@@ -16,8 +16,15 @@ const swapDoc = (set: string[]): string[] => set.flatMap((a) => (a === "document
 const sorted = (s: Iterable<string>) => [...s].sort();
 
 describe("starter roles", () => {
+  it("Move credit between customers: Admin / Accountant, Admin and the Owner, nobody else", () => {
+    expect(builtIn("accountant").permissions.rights).toContain("credit.move");
+    expect(builtIn("admin").permissions.rights).toContain("credit.move");
+    expect(actionsFor(OWNER_ROLE_ID, null).has("credit.move")).toBe(true);
+    for (const id of ["advisor", "cashier", "purchase_manager", "hr_manager"]) expect(actionsFor(id, builtIn(id).permissions).has("credit.move")).toBe(false);
+    expect(RIGHTS.find((r) => r.key === "credit.move")).toEqual({ key: "credit.move", label: "Move credit between customers", needs: "invoices" });
+  });
   it("Admin / Accountant is today's accountant plus the views (and Delete & void in Books, with Books like Zoho)", () => {
-    const want = [...swapDoc(TODAY_ACCOUNTANT), "books.delete", "customers.view", "jobs.view", "invoices.view", "payments.view", "inventory.view", "purchases.view", "payables.view", "books.view", "payroll.view", "reports.view"];
+    const want = [...swapDoc(TODAY_ACCOUNTANT), "books.delete", "credit.move", "customers.view", "jobs.view", "invoices.view", "payments.view", "inventory.view", "purchases.view", "payables.view", "books.view", "payroll.view", "reports.view"];
     expect(sorted(actionsFor("accountant", builtIn("accountant").permissions))).toEqual(sorted(new Set(want)));
   });
   it("Service Advisor is today's advisor plus the views", () => {
