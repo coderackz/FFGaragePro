@@ -21,8 +21,8 @@ async function openInvoices(customerId: string): Promise<Open[]> {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.issuedAt.localeCompare(b.issuedAt));
 }
 
-/** A refund for one credit note: at most what can still be refunded against it; its reason to start with. */
-export interface RefundFor { id: string; number: string; refundableFils: number; reason?: string | null }
+/** A refund for one credit note: at most what can still be refunded against it, never dated before it; its reason to start with. */
+export interface RefundFor { id: string; number: string; refundableFils: number; reason?: string | null; minDate?: string }
 
 /**
  * Customer page money actions. receive: a payment split across invoices (oldest due first, editable); what isn't
@@ -106,7 +106,8 @@ export function ReceivePaymentDialog({ customer, mode, forDocument, onClose, onD
 
   const title = mode === "receive" ? "Receive payment" : mode === "allocate" ? "Use credit" : forDocument ? `Refund ${forDocument.number}` : "Refund credit";
   const action = mode === "receive" ? `Save ${formatAED(amount)}` : mode === "allocate" ? `Use ${formatAED(allocated)}` : `Refund ${formatAED(amount)}`;
-  const disabled = !invoices || amount <= 0 || !!tooMuch || (mode !== "receive" && amount > credit) || (mode === "allocate" && allocated <= 0);
+  const tooEarly = mode === "refund" && !!forDocument?.minDate && !!day && day < forDocument.minDate;
+  const disabled = !invoices || amount <= 0 || !!tooMuch || (mode !== "receive" && amount > credit) || (mode === "allocate" && allocated <= 0) || tooEarly;
   return (
     <Modal open={mode !== null} onClose={onClose} title={`${title} — ${customer.name}`} width="max-w-2xl"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={disabled} onClick={() => void submit()}>{action}</Button></>}>
@@ -129,7 +130,8 @@ export function ReceivePaymentDialog({ customer, mode, forDocument, onClose, onD
                 </Select>
               </Field>
               <Field label={mode === "refund" ? "Paid on" : "Received on"}>
-                <Input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} aria-label={mode === "refund" ? "Paid on" : "Received on"} />
+                <Input type="date" value={day} min={mode === "refund" ? forDocument?.minDate : undefined} max={today} onChange={(e) => setDay(e.target.value)}
+                  aria-label={mode === "refund" ? "Paid on" : "Received on"} />
               </Field>
               <Field label="Reference" hint="Transfer, card slip or cheque number">
                 <Input value={reference} onChange={(e) => setReference(e.target.value)} aria-label="Reference" />
@@ -162,6 +164,7 @@ export function ReceivePaymentDialog({ customer, mode, forDocument, onClose, onD
             )
           )}
           {mode === "receive" && kept > 0 && <div className="text-sm text-zinc-700">Kept as credit: <b className="tabular">{formatAED(kept)}</b></div>}
+          {tooEarly && <div className="text-sm text-red-700">A refund can't be dated before {forDocument!.number}.</div>}
           {tooMuch && <div className="text-sm text-red-700">That's more than an invoice owes, or more than the payment.</div>}
           {mode !== "receive" && amount > credit && <div className="text-sm text-red-700">{forDocument ? `That's more than can be refunded on ${forDocument.number}.` : "That's more than the customer's credit."}</div>}
         </div>

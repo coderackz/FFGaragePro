@@ -1140,7 +1140,7 @@ function DocumentScreen() {
       {doc && <CancelDialog doc={doc} open={cancelling} onClose={() => setCancelling(false)} onDone={() => void docQuery.reload()} />}
       {doc && type === "credit_note" && customerDetail.data && (
         <ReceivePaymentDialog customer={customerDetail.data.customer} mode={refunding ? "refund" : null} onClose={() => setRefunding(false)}
-          forDocument={{ id: doc.id, number: doc.number, refundableFils: doc.refundableFils ?? 0, reason: doc.reason }}
+          forDocument={{ id: doc.id, number: doc.number, refundableFils: doc.refundableFils ?? 0, reason: doc.reason, minDate: doc.docDate ?? (doc.issuedAt ? dubaiDate(doc.issuedAt) : undefined) }}
           onDone={() => { void docQuery.reload(); void customerDetail.reload(); }} />
       )}
       <StockChangesDialog ask={stockAsk} />
@@ -1259,22 +1259,27 @@ function StockChangesDialog({ ask }: { ask: StockAsk | null }) {
 
 function LeftOverDialog({ ask, canRefund }: { ask: LeftAsk | null; canRefund: boolean }) {
   const today = dubaiDate(new Date().toISOString());
+  const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState<string>("cash");
   const [day, setDay] = useState(today);
   useEffect(() => {
     if (!ask) return;
+    setAmount(ask.leftFils);
     setMethod("cash");
     setDay(dubaiDate(new Date().toISOString()));
   }, [ask]);
   const dayOk = !!day && day <= today && !!ask && day >= ask.minDate;
-  const refund = () => ask?.resolve({ difference: "refund", refund: { amountFils: ask.leftFils, method, date: day } });
+  // A walk-in is refunded all of it; anyone else may refund part, the rest staying as credit.
+  const amountOk = !!ask && amount > 0 && amount <= ask.leftFils && (!ask.walkIn || amount === ask.leftFils);
+  const rest = ask && amount > 0 && amount < ask.leftFils ? ask.leftFils - amount : 0;
+  const refund = () => ask?.resolve({ difference: "refund", refund: { amountFils: amount, method, date: day } });
   return (
     <Modal open={!!ask} onClose={() => ask?.resolve(null)} title={ask ? `${formatAED(ask.leftFils)} is left over from ${ask.oldNumber}` : ""} width="max-w-md"
       footer={ask && (
         <>
           <Button onClick={() => ask.resolve(null)}>Go back</Button>
           {!ask.walkIn && <Button onClick={() => ask.resolve({ difference: "credit" })}>Keep as credit</Button>}
-          {canRefund && <Button variant="primary" disabled={!dayOk} onClick={refund}>Refund it</Button>}
+          {canRefund && <Button variant="primary" disabled={!dayOk || !amountOk} onClick={refund}>Refund it</Button>}
         </>
       )}>
       {ask && (
@@ -1284,15 +1289,22 @@ function LeftOverDialog({ ask, canRefund }: { ask: LeftAsk | null; canRefund: bo
             The corrected invoice comes to less than what was paid on {ask.oldNumber}. Refund the difference now, or keep it as credit for {ask.customerName}.
           </p>
           {canRefund ? (
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Refund method">
+            <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Amount (AED)" hint={ask.walkIn ? "A walk-in customer is refunded in full" : undefined}>
+                <MoneyInput fils={amount} onChange={setAmount} disabled={ask.walkIn} aria-label="Refund amount" />
+              </Field>
+              <Field label="Method">
                 <Select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Refund method">
                   {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
                 </Select>
               </Field>
-              <Field label="Refund date">
+              <Field label="Date">
                 <Input type="date" value={day} min={ask.minDate} max={today} onChange={(e) => setDay(e.target.value)} aria-label="Refund date" />
               </Field>
+            </div>
+            {amount > ask.leftFils && <p className="text-red-700">You can refund up to {formatAED(ask.leftFils)}.</p>}
+            {rest > 0 && <p className="text-zinc-700">{formatAED(rest)} stays as credit for {ask.customerName}</p>}
             </div>
           ) : (
             <p className="text-zinc-600">You can't record payments{ask.walkIn ? ": a walk-in customer is refunded, so ask someone who can to issue it" : ", so it stays as credit"}.</p>

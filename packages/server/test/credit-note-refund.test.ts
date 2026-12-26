@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addDays, dubaiDate, formatDay } from "@ffgp/shared";
 import { call, createPart, makeApp, onHand, setUp } from "./helpers";
 
 async function garage() {
@@ -94,6 +95,22 @@ describe("refund on a credit note", () => {
     expect(more.status).toBe(400);
     expect(more.body.error).toBe(`Only AED 0.00 of ${cn.number} can be refunded`);
     expect(app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils = -100")).toEqual({ n: 0 });
+  });
+
+  it("can't be dated before the credit note", async () => {
+    const { app, invoice, credit, refund, customer, owner } = await garage();
+    const inv = await invoice([{ kind: "labour", description: "Fitting", qty: 1, unitPriceFils: 5000, discountPct: 0 }]);
+    await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 5250, method: "cash" });
+    const cn = (await credit(inv.id, { reason: "Goodwill" })).body.document;
+    const day = dubaiDate(cn.issuedAt);
+    const before = addDays(day, -1);
+    const early = await call(app, "POST", "/api/receipts", owner, {
+      customerId: customer.id, amountFils: -5250, method: "cash", documentId: cn.id, receivedAt: `${before}T08:00:00.000Z`,
+    });
+    expect([early.status, early.body.error]).toEqual([400, `A refund can't be dated before ${cn.number} (${formatDay(day)})`]);
+    expect(app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils < 0")).toEqual({ n: 0 });
+    // Dated the credit note's own day (today), it's fine.
+    expect((await refund(-5250, cn.id)).status).toBe(200);
   });
 
   it("refuses a bad documentId", async () => {

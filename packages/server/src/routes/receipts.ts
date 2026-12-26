@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  allocateOldestFirst, allocationSchema, dubaiDate, formatAED, formatNumberOf, prefixOf, receiptSchema, type ReceiptInput,
+  allocateOldestFirst, allocationSchema, dubaiDate, formatAED, formatDay, formatNumberOf, prefixOf, receiptSchema, type ReceiptInput,
 } from "@ffgp/shared";
 import { audit } from "../audit";
 import { checkNotLocked } from "../books/journals";
@@ -87,13 +87,22 @@ function planAllocations(db: Db, input: ReceiptInput): Allocation[] {
   return input.allocations;
 }
 
-/** What a refund is for: one of this customer's invoices or credit notes (a credit note's refunds are capped). Payments carry no document. */
+/**
+ * What a refund is for: one of this customer's invoices or credit notes (a credit note's refunds are capped), and never
+ * dated before it. Payments carry no document.
+ */
 function checkRefundDocument(db: Db, input: ReceiptInput): void {
   if (input.amountFils > 0) throw badRequest("Only a refund can be linked to a document");
-  const d = db.get<{ type: string; customer_id: string; number: string }>("SELECT type, customer_id, number FROM documents WHERE id = ?", [input.documentId!]);
+  const d = db.get<{ type: string; customer_id: string; number: string; doc_date: string | null; issued_at: string | null }>(
+    "SELECT type, customer_id, number, doc_date, issued_at FROM documents WHERE id = ?", [input.documentId!],
+  );
   if (!d) throw badRequest("That document doesn't exist");
   if (d.type !== "invoice" && d.type !== "credit_note") throw badRequest("A refund is for an invoice or a credit note");
   if (d.customer_id !== input.customerId) throw badRequest(`${d.number} is another customer's`);
+  const docDay = d.doc_date ?? (d.issued_at ? dubaiDate(d.issued_at) : null);
+  if (docDay && dubaiDate(input.receivedAt ?? new Date().toISOString()) < docDay) {
+    throw badRequest(`A refund can't be dated before ${d.number} (${formatDay(docDay)})`);
+  }
   if (d.type === "credit_note") {
     const cn = creditNoteRefundFils(db, input.documentId!);
     if (!cn) throw badRequest(`${d.number} hasn't been issued`);

@@ -144,6 +144,13 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     await page.getByRole("button", { name: "Refund", exact: true }).click();
     await expect(dialog.getByLabel("Amount")).toHaveValue("105.00");
     await expect(dialog.getByLabel("Reason")).toHaveValue("Goodwill");
+    // Never dated before the credit note.
+    await expect(dialog.getByLabel("Paid on")).toHaveAttribute("min", cn.docDate);
+    const dayBefore = new Date(Date.parse(`${cn.docDate}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    await dialog.getByLabel("Paid on").fill(dayBefore);
+    await expect(dialog.getByText(`A refund can't be dated before ${cn.number}.`)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Refund AED 105.00" })).toBeDisabled();
+    await dialog.getByLabel("Paid on").fill(cn.docDate);
     await dialog.getByRole("button", { name: "Refund AED 105.00" }).click();
     await expect(page.getByTestId("refunds")).toContainText(/RCT-\d+/);
     await expect(page.getByTestId("refunds")).toContainText("AED 105.00");
@@ -207,5 +214,26 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     await page.getByRole("button", { name: "Re-issue", exact: true }).click();
     await expect(page.getByRole("link", { name: `Corrects ${inv.number}` })).toBeVisible();
     await expect(page.locator("h1").getByText("Draft", { exact: true })).toBeVisible();
+  });
+
+  await test.step("(g) part of a re-issue's difference refunded, the rest stays as credit", async () => {
+    const creditBefore = (await api("get", `/api/customers/${customer.id}`)).customer.creditFils as number;
+    const extra = { kind: "labour", description: "Wheel alignment", qty: 1, unitPriceFils: 5000, discountPct: 0 };
+    const inv = await paidInvoice(customer.id, [LABOUR, extra], "cash"); // AED 157.50
+    const { correctedId } = await api("post", `/api/documents/${inv.id}/cancel`, { remark: "Alignment not done", money: "reissue" });
+    await page.goto(`/#/documents/${correctedId}`);
+    await expect(page.getByRole("link", { name: `Corrects ${inv.number}` })).toBeVisible();
+    await page.getByRole("button", { name: "Remove line" }).nth(1).click();
+    await waitSaved(page);
+    await page.getByRole("button", { name: "Issue invoice" }).click();
+    await expect(dialog.getByRole("heading", { name: `AED 52.50 is left over from ${inv.number}` })).toBeVisible();
+    await expect(dialog.getByLabel("Refund amount")).toHaveValue("52.50");
+    await dialog.getByLabel("Refund amount").fill("20");
+    await expect(dialog.getByText("AED 32.50 stays as credit for Ahmed")).toBeVisible();
+    await shot("08-left-over-part");
+    await dialog.getByRole("button", { name: "Refund it" }).click();
+    await expect(page.locator("h1").getByText("Paid", { exact: true })).toBeVisible();
+    await expect(page.getByText(/AED 20\.00 refunded \(RCT-\d+\)/)).toBeVisible();
+    expect((await api("get", `/api/customers/${customer.id}`)).customer.creditFils).toBe(creditBefore + 3250);
   });
 });
