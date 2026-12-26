@@ -49,6 +49,7 @@
   - `receiptSchema` adds `reason: optionalText(500)`, `documentId: z.string().uuid().optional()`
   - customer create/update schema adds `walkIn: z.boolean().optional()`
 - `credit_transfers` registered in sync tables as `insertOnly`.
+- The customers route stores `walkIn` as `walk_in` and returns `walkIn: boolean` on every customer output (add to the test: create with `walkIn: true`, GET returns it).
 
 - [ ] **Step 1: Write the failing test** — `refund-migration.test.ts`: build a schema-37 database (follow `cancel-migration.test.ts`'s pattern), insert customers named `"Cash"`, `" walk-in "`, `"CASH CUSTOMER"`, `"Walk in"`, `"Cashew Trading"`, run migrations; assert `walk_in` is 1 for the first four and 0 for `Cashew Trading`; assert inserting a `journal_entries` row with `source_type = 'credit_transfer'` and a `sync_issues` row with `kind = 'held_credit_short'` succeeds; assert existing journal entries and sync issues survive with identical rows.
 - [ ] **Step 2: Run** `npx vitest run packages/server/test/refund-migration.test.ts` — Expected: FAIL (no migration 38).
