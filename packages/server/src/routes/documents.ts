@@ -147,7 +147,10 @@ export function documentRoutes(
    * `allowed` says so for their role as it stands now. Returns their name, or throws `refuse()` when missing, wrong
    * or not allowed.
    */
-  function approvalBy(approval: ApprovalInput | undefined, allowed: (u: SessionUser) => boolean, refuse: () => HttpError): string {
+  function approvalBy(
+    approval: ApprovalInput | undefined, allowed: (u: SessionUser) => boolean, refuse: () => HttpError,
+    notAllowed: (name: string) => string = (name) => `${name} isn't allowed to approve this`,
+  ): string {
     if (!approval) throw refuse();
     const locked = auth.throttle.lockedMinutes(approval.username, auth.clock());
     if (locked) throw tooManyRequests(`Too many wrong passwords. This login is locked — try again in ${locked} minute${locked === 1 ? "" : "s"}.`);
@@ -160,7 +163,7 @@ export function documentRoutes(
     const approver = userById(db, row.id);
     if (!approver) throw refuse();
     // The password was right, so say what's wrong: this person can't approve it (the box still reopens).
-    if (!allowed(approver)) throw new HttpError(403, `${approver.name} isn't allowed to approve this`, "not_allowed_approval");
+    if (!allowed(approver)) throw new HttpError(403, notAllowed(approver.name), "not_allowed_approval");
     return approver.name;
   }
 
@@ -1303,6 +1306,13 @@ export function documentRoutes(
       const moveFrom = old && old.customer_id !== d.customer_id ? old.customer_id : null;
       const moving = moveFrom
         ? Math.min(d.held_fils, availableOf(customerBalance(db, moveFrom).creditFils, heldCreditFils(db, moveFrom) - d.held_fils)) : 0;
+      const customerName = (id: string) => db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [id])!.name;
+      // Moving a customer's money to someone else is for Accounts and Admin (the Move credit right), or their approval on the spot.
+      const moveApprovedBy = moveFrom && moving > 0 && !can(user, "credit.move")
+        ? approvalBy(input.approval, (u) => can(u, "credit.move"), () => new HttpError(403,
+          `Moving ${formatAED(moving)} of credit from ${customerName(moveFrom)} to ${customerName(d.customer_id)} needs someone allowed to move credit`,
+          "credit_move_approval"), (n) => `${n} isn't allowed to move credit`)
+        : undefined;
       const limit = checkCreditLimit(user, d.customer_id, d.gross_fils - moving, input.approval);
       const difference = heldDifference(d, input, user);
       // The draft changed since the checks above (now a refund is due, and no number was asked for it): issue it again.
@@ -1316,11 +1326,10 @@ export function documentRoutes(
       db.run("UPDATE documents SET status = 'issued', issued_at = ?, doc_date = ?, due_date = ?, lpo_number = ?, updated_at = ? WHERE id = ?", [issuedAt, day, due, lpo, t, d.id]);
       let moved: string | null = null;
       if (moveFrom) {
-        if (moving > 0) transferCredit(db, moveFrom, d.customer_id, moving, d.id, user.id);
+        if (moving > 0) transferCredit(db, moveFrom, d.customer_id, moving, d.id, user.id, moveApprovedBy);
         // Only what moved is held for it now (the new customer's own credit isn't used without asking).
         if (moving < d.held_fils) db.run("UPDATE documents SET held_fils = ? WHERE id = ?", [moving, d.id]);
-        const name = (id: string) => db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [id])!.name;
-        if (moving > 0) moved = `${formatAED(moving)} of credit moved from ${name(moveFrom)} to ${name(d.customer_id)}`;
+        if (moving > 0) moved = `${formatAED(moving)} of credit moved from ${customerName(moveFrom)} to ${customerName(d.customer_id)}`;
       }
       // The money held for a corrected invoice goes against it; what's left over is refunded or stays as credit.
       settleHeldCredit(db, d.id, user);

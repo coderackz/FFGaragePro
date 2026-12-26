@@ -10,9 +10,9 @@ import { newId, now, type Db } from "./db";
 
 /**
  * Records `amountFils` of credit moving `from` → `to` for document `documentId`, and logs it with both customers'
- * names. Call inside db.tx. Returns the transfer id.
+ * names (and who approved it, when someone had to). Call inside db.tx. Returns the transfer id.
  */
-export function transferCredit(db: Db, from: string, to: string, amountFils: number, documentId: string, userId: string): string {
+export function transferCredit(db: Db, from: string, to: string, amountFils: number, documentId: string, userId: string, approvedBy?: string): string {
   if (!Number.isInteger(amountFils) || amountFils <= 0) throw new Error("transferCredit: amount must be whole fils above 0");
   if (from === to) throw new Error("transferCredit: the same customer");
   const id = newId();
@@ -25,7 +25,7 @@ export function transferCredit(db: Db, from: string, to: string, amountFils: num
   const reissueOf = doc?.reissue_of ? db.get<{ number: string }>("SELECT number FROM documents WHERE id = ?", [doc.reissue_of])?.number ?? null : null;
   audit(db, {
     action: "credit.transfer", entity: "document", entityId: documentId, userId,
-    after: { document: doc?.number ?? null, reissueOf, from: name(from), to: name(to), amountFils },
+    after: { document: doc?.number ?? null, reissueOf, from: name(from), to: name(to), amountFils, ...(approvedBy ? { approvedBy } : {}) },
   });
   return id;
 }

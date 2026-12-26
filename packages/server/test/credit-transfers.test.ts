@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dubaiDate, SYSTEM_ACCOUNTS } from "@ffgp/shared";
 import { postPending } from "../src/books/pending";
-import { call, createPart, makeApp, setUp } from "./helpers";
+import { addUser, call, createPart, makeApp, setUp } from "./helpers";
 
 const dayOffset = (days: number) => dubaiDate(new Date(Date.now() + days * 86_400_000).toISOString());
 const today = () => dayOffset(0);
@@ -253,5 +253,94 @@ describe("credit moved to another customer on a corrected draft", () => {
       expect((await w.get(next.id)).status).toBe("paid");
       expect((await w.balance(w.b.id)).creditFils).toBe(5250);
     });
+  });
+});
+
+describe("moving credit needs the Move credit right", () => {
+  const OWNER = { username: "owner", password: "owner-pass-1" };
+  const auditOf = (w: Awaited<ReturnType<typeof world>>, draftId: string) =>
+    JSON.parse(w.app.db.get<{ after: string }>("SELECT after FROM audit_log WHERE action = 'credit.transfer' AND entity_id = ?", [draftId])!.after) as Record<string, unknown>;
+  const issueAs = (w: Awaited<ReturnType<typeof world>>, token: string, id: string, body: Record<string, unknown> = {}) =>
+    call(w.app, "POST", `/api/documents/${id}/issue`, token, body);
+  const untouched = async (w: Awaited<ReturnType<typeof world>>, draftId: string) => {
+    expect(await w.get(draftId)).toMatchObject({ status: "draft", heldFils: 10500 });
+    expect(w.app.db.get("SELECT COUNT(*) AS n FROM credit_transfers")).toEqual({ n: 0 });
+  };
+
+  it("an advisor's issue that moves credit is refused, and nothing is issued", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    const { draft } = await w.movedDraft();
+    const res = await issueAs(w, advisor, draft.id);
+    expect([res.status, res.body.code, res.body.error]).toEqual([403, "credit_move_approval", "Moving AED 105.00 of credit from Gulf Fleet LLC to Desert Motors LLC needs someone allowed to move credit"]);
+    await untouched(w, draft.id);
+  });
+
+  it("an Admin / Accountant approves on the spot", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    await addUser(w.app, w.owner, "accountant");
+    const { draft } = await w.movedDraft();
+    const res = await issueAs(w, advisor, draft.id, { approval: { username: "accountant", password: "accountant-pass-1" } });
+    expect(res.status).toBe(200);
+    expect(res.body.document).toMatchObject({ status: "paid", paidFils: 10500 });
+    expect(w.app.db.get("SELECT COUNT(*) AS n FROM credit_transfers")).toEqual({ n: 1 });
+    expect(auditOf(w, draft.id).approvedBy).toBe("accountant user");
+  });
+
+  it("an approver without the right is refused", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    await addUser(w.app, w.owner, "advisor", "advisor2");
+    const { draft } = await w.movedDraft();
+    const res = await issueAs(w, advisor, draft.id, { approval: { username: "advisor2", password: "advisor-pass-1" } });
+    expect([res.status, res.body.code, res.body.error]).toEqual([403, "not_allowed_approval", "advisor user isn't allowed to move credit"]);
+    await untouched(w, draft.id);
+  });
+
+  it("a wrong password is refused", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    const { draft } = await w.movedDraft();
+    const res = await issueAs(w, advisor, draft.id, { approval: { username: "owner", password: "not-it" } });
+    expect([res.status, res.body.code]).toEqual([403, "credit_move_approval"]);
+    await untouched(w, draft.id);
+  });
+
+  it("an accountant issuing it needs no approval", async () => {
+    const w = await world();
+    const accountant = await addUser(w.app, w.owner, "accountant");
+    const { draft } = await w.movedDraft();
+    const res = await issueAs(w, accountant, draft.id);
+    expect(res.status).toBe(200);
+    expect(auditOf(w, draft.id)).not.toHaveProperty("approvedBy");
+  });
+
+  it("nothing to move, nothing to approve", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    // Gulf Fleet owed an old 10500, so the money released by the cancel pays that: nothing is held for the draft.
+    expect((await call(w.app, "PATCH", `/api/customers/${w.a.id}`, w.owner, { openingBalanceFils: 10500 })).status).toBe(200);
+    const { draft } = await w.movedDraft();
+    expect(draft.heldFils).toBe(0);
+    const res = await issueAs(w, advisor, draft.id);
+    expect(res.status).toBe(200);
+    expect(w.app.db.get("SELECT COUNT(*) AS n FROM credit_transfers")).toEqual({ n: 0 });
+  });
+
+  it("over the credit limit as well: the approver needs both rights", async () => {
+    const w = await world();
+    const advisor = await addUser(w.app, w.owner, "advisor");
+    await addUser(w.app, w.owner, "accountant");
+    expect((await call(w.app, "PUT", "/api/settings/credit", w.owner, { overLimit: "approve" })).status).toBe(200);
+    const c = (await call(w.app, "POST", "/api/customers", w.owner, { kind: "company", name: "Sand Cars LLC", creditAllowed: true, creditLimitFils: 10000, openingBalanceFils: 15000 })).body.customer;
+    const { draft } = await w.movedDraft(c.id);
+    // The accountant may move credit but not approve going over a credit limit.
+    const refused = await issueAs(w, advisor, draft.id, { approval: { username: "accountant", password: "accountant-pass-1" } });
+    expect([refused.status, refused.body.code]).toEqual([403, "not_allowed_approval"]);
+    await untouched(w, draft.id);
+    const ok = await issueAs(w, advisor, draft.id, { approval: OWNER });
+    expect(ok.status).toBe(200);
+    expect(auditOf(w, draft.id).approvedBy).toBe("Owner One");
   });
 });
