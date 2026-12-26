@@ -256,4 +256,37 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     await expect.poll(async () => (await page.locator("iframe").last().getAttribute("srcdoc")) ?? "").toContain("Refund voucher");
     await shot("09-credit-note-cancel-refund");
   });
+
+  await test.step("(i) a cancelled corrected draft: its held money becomes credit, or a walk-in is refunded it", async () => {
+    const inv = await paidInvoice(customer.id, [LABOUR], "cash"); // AED 105.00
+    const { correctedId } = await api("post", `/api/documents/${inv.id}/cancel`, { remark: "Wrong date", money: "reissue" });
+    await page.goto(`/#/documents/${correctedId}`);
+    await expect(page.getByRole("link", { name: `Corrects ${inv.number}` })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel invoice", exact: true }).click();
+    await expect(dialog.getByTestId("held-note")).toHaveText("AED 105.00 held for it becomes Ahmed's credit.");
+    await dialog.getByRole("button", { name: "Keep it" }).click();
+
+    const { customer: walkIn } = await api("post", "/api/customers", { name: "Walk-in", walkIn: true });
+    const winv = await paidInvoice(walkIn.id, [LABOUR], "card");
+    const walkInDraft = (await api("post", `/api/documents/${winv.id}/cancel`, { remark: "Wrong date", money: "reissue" })).correctedId as string;
+    await page.goto(`/#/documents/${walkInDraft}`);
+    await expect(page.getByRole("link", { name: `Corrects ${winv.number}` })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel invoice", exact: true }).click();
+    const held = dialog.getByTestId("held-refund");
+    await expect(held).toContainText("AED 105.00 held for it: refund it now");
+    await expect(held).toContainText("Walk-in is a walk-in customer: it is refunded, never left as credit.");
+    await expect(dialog.getByLabel("Refund amount")).toHaveValue("105.00");
+    await expect(dialog.getByLabel("Refund amount")).toBeDisabled();
+    await expect(dialog.getByLabel("Refund method")).toHaveValue("card"); // how it was paid
+    await dialog.getByLabel("Refund method").selectOption("cash");
+    await dialog.getByLabel("Remark").fill("Customer left");
+    await shot("10-walk-in-held-refund");
+    await dialog.getByRole("button", { name: "Cancel invoice" }).click();
+    await expect(page.getByText(/AED 105\.00 refunded \(RCT-\d+\)/)).toBeVisible();
+    await expect(page.getByTestId("cancelled-banner")).toBeVisible();
+    expect((await api("get", `/api/customers/${walkIn.id}`)).customer).toMatchObject({ balanceFils: 0, creditFils: 0 });
+    // The invoice it corrected lists the refund.
+    await page.goto(`/#/documents/${winv.id}`);
+    await expect(page.getByTestId("refunds")).toContainText(/RCT-\d+ · Cash/);
+  });
 });

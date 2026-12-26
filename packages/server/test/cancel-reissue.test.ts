@@ -327,6 +327,64 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect(await w.shelf(w.filter.id)).toBe(8);
   });
 
+  it("the cancel window says the held money becomes the customer's credit", async () => {
+    const w = await world();
+    const inv = await w.invoice([line(w.filter.id, 2)]);
+    await w.pay(10500);
+    const draft = await w.reissue(inv.id);
+    const check = (await call(w.app, "GET", `/api/documents/${draft.id}/cancel-check`, w.owner)).body;
+    expect(check.held).toEqual({
+      heldFils: 10500, refundableFils: 10500, customerName: "Gulf Fleet LLC", walkIn: false, oldNumber: inv.number, invoiceDate: inv.docDate, lastMethod: "cash",
+    });
+  });
+
+  it("a walk-in's corrected draft: cancelled only with the held money refunded, linked to the invoice it corrected", async () => {
+    const w = await world();
+    const inv = await w.invoice([line(w.filter.id, 2)], w.walkIn.id);
+    await w.pay(10500, "card", w.walkIn.id);
+    const draft = await w.reissue(inv.id);
+    const check = (await call(w.app, "GET", `/api/documents/${draft.id}/cancel-check`, w.owner)).body;
+    expect(check.held).toMatchObject({ heldFils: 10500, refundableFils: 10500, customerName: "Cash", walkIn: true, lastMethod: "card" });
+    const refund = (amountFils: number, date = today()) => ({ money: "refund", refund: { amountFils, method: "cash", date } });
+    const left = await w.cancel(draft.id);
+    expect([left.status, left.body.error]).toEqual([400, "A walk-in customer can't be left with credit: refund the AED 105.00 held for it"]);
+    const part = await w.cancel(draft.id, refund(5000));
+    expect([part.status, part.body.error]).toEqual([400, "A walk-in customer can't be left with credit: refund all AED 105.00"]);
+    const more = await w.cancel(draft.id, refund(20000));
+    expect([more.status, more.body.error]).toEqual([400, "You can refund up to AED 105.00"]);
+    const future = await w.cancel(draft.id, refund(10500, dayOffset(2)));
+    expect([future.status, future.body.error]).toEqual([400, "The payment date can't be in the future"]);
+    const early = await w.cancel(draft.id, refund(10500, dayOffset(-1)));
+    expect(early.status).toBe(400);
+    const cashier = await addUser(w.app, w.owner, "advisor");
+    w.app.db.run("UPDATE roles SET permissions = ? WHERE id = 'advisor'", [JSON.stringify({ areas: { customers: "view", invoices: "edit", payments: "view" }, rights: [] })]);
+    expect((await w.cancel(draft.id, refund(10500), cashier)).status).toBe(403);
+    expect(w.app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils < 0")).toEqual({ n: 0 });
+    expect((await w.get(draft.id)).cancelled).toBeNull();
+
+    const ok = await w.cancel(draft.id, refund(10500));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.refundId).toEqual(expect.any(String));
+    expect(w.app.db.get("SELECT customer_id, amount_fils, method, document_id FROM receipts WHERE id = ?", [ok.body.refundId]))
+      .toEqual({ customer_id: w.walkIn.id, amount_fils: -10500, method: "cash", document_id: inv.id });
+    const c = await w.balance(w.walkIn.id);
+    expect([c.balanceFils, c.creditFils]).toEqual([0, 0]);
+    // The invoice it corrected and its credit note show the refund; nothing more to refund on the credit note.
+    expect((await w.get(inv.id)).refunds).toEqual([expect.objectContaining({ id: ok.body.refundId, amountFils: -10500 })]);
+    const cnId = w.app.db.get<{ id: string }>("SELECT id FROM documents WHERE type = 'credit_note' AND source_id = ?", [inv.id])!.id;
+    expect(await w.get(cnId)).toMatchObject({ refundableFils: 0, refunds: [expect.objectContaining({ id: ok.body.refundId })] });
+  });
+
+  it("a customer's corrected draft can have its held money refunded too, up to what it held", async () => {
+    const w = await world();
+    const inv = await w.invoice([line(w.filter.id, 2)]);
+    await w.pay(10500);
+    const draft = await w.reissue(inv.id);
+    const res = await w.cancel(draft.id, { money: "refund", refund: { amountFils: 4000, method: "cash", date: today() } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await w.balance()).availableCreditFils).toBe(6500);
+  });
+
   it("a cancelled corrected draft: the invoice is re-issued again", async () => {
     const w = await world();
     const { job, inv } = await w.fromJob([line(w.filter.id, 2), line(w.pads.id, 1, "Brake pads")]);

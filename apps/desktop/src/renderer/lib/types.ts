@@ -100,6 +100,13 @@ export interface CancelCheck {
   creditNote: {
     creditFils: number; paidFils: number; leavesCreditFils: number; refundableFils: number; lastMethod: string | null; walkIn: boolean; invoiceDate: string;
   } | null;
+  /**
+   * A corrected draft holding money: it becomes the old invoice's customer's credit when the draft is cancelled (as much
+   * of it as they still have, `refundableFils`); a walk-in is refunded that instead (dated no earlier than that invoice).
+   */
+  held?: {
+    heldFils: number; refundableFils: number; customerName: string; walkIn: boolean; oldNumber: string; invoiceDate: string; lastMethod: string | null;
+  } | null;
   /** An issued invoice: its shelf parts that go back on the shelf unless unticked. */
   invoiceParts: { lineId: string; description: string; qty: number }[];
   writeOff: { fils: number; bought: { description: string; qty: number }[] } | null;

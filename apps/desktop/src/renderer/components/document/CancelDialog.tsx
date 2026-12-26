@@ -15,7 +15,8 @@ type Money = "refund" | "credit" | "reissue";
  * Cancelling an estimate, job card or invoice: a remark, and what happens to the records around it (parts back on the
  * shelf, orders left open, the credit note an issued invoice gets). An issued invoice with money paid on it also asks
  * what happens to that money — refund it now, keep it as credit, or move it to a corrected invoice — all in one action.
- * Refusals come back as toasts and the window stays.
+ * A corrected draft holding money says it becomes the customer's credit; a walk-in is refunded it instead. A choice that
+ * can't be made says why. Refusals come back as toasts and the window stays.
  */
 export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull; open: boolean; onClose: () => void; onDone: (doc: DocumentFull) => void }) {
   const { can, garage, settings } = useAuth();
@@ -49,6 +50,10 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
         // Refund first; a walk-in is never left with credit.
         setMoney(canRefund && m.refundableFils > 0 ? "refund" : !m.walkIn ? "credit" : canReissue ? "reissue" : null);
       }
+      if (c.held) {
+        setAmount(c.held.refundableFils);
+        setMethod(c.held.lastMethod ?? "cash");
+      }
     }).catch((err: Error) => { toast.error(err.message); onClose(); });
   }, [open, doc.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -56,6 +61,9 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
   const cn = check?.creditNote ?? null;
   const paid = !!cn && cn.paidFils > 0;
   const customer = doc.customer.name;
+  // A corrected draft holding money; a walk-in's is refunded (never left as credit).
+  const held = check?.held ?? null;
+  const heldRefund = !!held && held.walkIn && held.refundableFils > 0;
 
   /** The refund's voucher, offered once the cancel is done. */
   const offerVoucher = async (refundId: string) => {
@@ -69,7 +77,7 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
   const submit = async (reissue: boolean) => {
     setBusy(reissue ? "reissue" : "cancel");
     try {
-      const choice: Money | null = reissue ? "reissue" : paid ? money : null;
+      const choice: Money | null = reissue ? "reissue" : paid ? money : heldRefund ? "refund" : null;
       const body = {
         remark: remark.trim(), keepLineIds: [...kept],
         ...(choice ? { money: choice } : {}),
@@ -99,8 +107,15 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
   const bought = check?.writeOff?.bought ?? [];
   const refundOk = !!cn && amount > 0 && amount <= cn.refundableFils && (!cn.walkIn || amount === cn.refundableFils)
     && !!day && day <= today && day >= cn.invoiceDate;
-  const ready = !!check?.allowed && !!remark.trim();
+  const heldRefundOk = !!held && canRefund && amount === held.refundableFils && !!day && day <= today && day >= held.invoiceDate;
+  const ready = !!check?.allowed && !!remark.trim() && (!heldRefund || heldRefundOk);
   const moneyOk = !paid || (money === "refund" ? refundOk : money !== null);
+  // Why no choice of what happens to the money can be made here.
+  const stuck = !!cn && paid && cn.walkIn && !canReissue && !(canRefund && cn.refundableFils > 0)
+    ? !canRefund
+      ? "A walk-in customer can't be left with credit, and you can't record payments or make corrected invoices: ask someone who can to cancel it."
+      : "Nothing can be refunded and a walk-in customer can't be left with credit: ask someone who can make corrected invoices to cancel it."
+    : null;
   const rest = cn && money === "refund" && amount < cn.refundableFils ? cn.refundableFils - amount : 0;
 
   const footer = !cn ? (
@@ -133,22 +148,12 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
                   <input type="radio" name="money" checked={money === "refund"} disabled={!canRefund || cn.refundableFils <= 0} onChange={() => setMoney("refund")} />
                   <span>Refund it now</span>
                   {!canRefund && <span className="text-xs text-zinc-500">You can't record payments</span>}
+                  {canRefund && cn.refundableFils <= 0 && <span className="text-xs text-zinc-500">Nothing to refund: none of it is left as {customer}'s credit</span>}
                 </label>
                 {money === "refund" && (
                   <div className="mt-2 ml-6 space-y-2">
-                    <div className="grid grid-cols-3 gap-3">
-                      <Field label="Amount (AED)" hint={cn.walkIn ? "A walk-in customer is refunded in full" : cn.refundableFils < cn.paidFils ? `Up to ${formatAED(cn.refundableFils)}` : undefined}>
-                        <MoneyInput fils={amount} onChange={setAmount} disabled={cn.walkIn} aria-label="Refund amount" />
-                      </Field>
-                      <Field label="Method">
-                        <Select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Refund method">
-                          {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
-                        </Select>
-                      </Field>
-                      <Field label="Date">
-                        <Input type="date" value={day} min={cn.invoiceDate} max={today} onChange={(e) => setDay(e.target.value)} aria-label="Refund date" />
-                      </Field>
-                    </div>
+                    <RefundFields amount={amount} onAmount={setAmount} method={method} onMethod={setMethod} day={day} onDay={setDay} min={cn.invoiceDate} max={today}
+                      fixed={cn.walkIn} hint={cn.walkIn ? "A walk-in customer is refunded in full" : cn.refundableFils < cn.paidFils ? `Up to ${formatAED(cn.refundableFils)}` : undefined} />
                     {amount > cn.refundableFils && <p className="text-red-700">You can refund up to {formatAED(cn.refundableFils)}.</p>}
                     {rest > 0 && amount > 0 && <p className="text-zinc-700">{formatAED(rest)} stays as credit for {customer}</p>}
                   </div>
@@ -168,6 +173,25 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
               )}
               {money === "reissue" && (
                 <p className="ml-6 text-zinc-600">A corrected draft copy is made and the money is held for it. Fix what was wrong, then issue it. The parts stay with the car.</p>
+              )}
+              {stuck && <p className="text-red-700" data-testid="money-stuck">{stuck}</p>}
+            </fieldset>
+          )}
+          {held && !heldRefund && (
+            <p data-testid="held-note">{formatAED(held.heldFils)} held for it becomes {held.customerName}'s credit.</p>
+          )}
+          {held && heldRefund && (
+            <fieldset className="space-y-2" data-testid="held-refund">
+              <legend className="mb-1 font-medium text-zinc-800">{formatAED(held.heldFils)} held for it: refund it now</legend>
+              <p className="text-zinc-600">{held.customerName} is a walk-in customer: it is refunded, never left as credit.</p>
+              {canRefund ? (
+                <>
+                  <RefundFields amount={amount} onAmount={setAmount} method={method} onMethod={setMethod} day={day} onDay={setDay} min={held.invoiceDate} max={today}
+                    fixed hint="A walk-in customer is refunded in full" />
+                  {held.refundableFils < held.heldFils && <p className="text-zinc-700">Only {formatAED(held.refundableFils)} of it is still {held.customerName}'s credit.</p>}
+                </>
+              ) : (
+                <p className="text-red-700">You can't record payments, so it can't be cancelled here. Ask someone who can record payments to refund {formatAED(held.refundableFils)}.</p>
               )}
             </fieldset>
           )}
@@ -225,5 +249,27 @@ export function CancelDialog({ doc, open, onClose, onDone }: { doc: DocumentFull
         </div>
       )}
     </Modal>
+  );
+}
+
+/** The refund's amount, method and date (one set for every refund the window can make). */
+function RefundFields({ amount, onAmount, method, onMethod, day, onDay, min, max, fixed, hint }: {
+  amount: number; onAmount: (fils: number) => void; method: string; onMethod: (m: string) => void; day: string; onDay: (d: string) => void;
+  min: string; max: string; fixed: boolean; hint?: string;
+}) {
+  return (
+    <div className="grid grid-cols-3 gap-3">
+      <Field label="Amount (AED)" hint={hint}>
+        <MoneyInput fils={amount} onChange={onAmount} disabled={fixed} aria-label="Refund amount" />
+      </Field>
+      <Field label="Method">
+        <Select value={method} onChange={(e) => onMethod(e.target.value)} aria-label="Refund method">
+          {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
+        </Select>
+      </Field>
+      <Field label="Date">
+        <Input type="date" value={day} min={min} max={max} onChange={(e) => onDay(e.target.value)} aria-label="Refund date" />
+      </Field>
+    </div>
   );
 }

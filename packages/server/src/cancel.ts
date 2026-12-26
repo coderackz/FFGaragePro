@@ -3,7 +3,7 @@ import { audit } from "./audit";
 import type { SessionUser } from "./auth";
 import { now, type Db } from "./db";
 import { badRequest, forbidden, HttpError, notFound } from "./errors";
-import { availableCreditAfterCancelFils } from "./ledger";
+import { availableCreditAfterCancelFils, availableOf, customerBalance, heldCreditFils } from "./ledger";
 import { reconcileDocumentStock } from "./stock";
 
 // Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
@@ -62,16 +62,38 @@ const invoiceShelfParts = (db: Db, invoiceId: string) =>
 function creditNoteOf(db: Db, id: string): NonNullable<CancelCheck["creditNote"]> {
   const m = moneyOf(db, id);
   const d = db.get<{ customer_id: string; doc_date: string | null; issued_at: string | null }>("SELECT customer_id, doc_date, issued_at FROM documents WHERE id = ?", [id])!;
-  const last = db.get<{ method: PaymentMethod }>(
-    `SELECT r.method FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
-     WHERE a.document_id = ? AND r.amount_fils > 0 AND a.amount_fils > 0 ORDER BY r.received_at DESC, r.seq DESC, r.rowid DESC LIMIT 1`,
-    [id],
-  );
   const walkIn = !!db.get<{ w: number }>("SELECT walk_in AS w FROM customers WHERE id = ?", [d.customer_id])?.w;
   return {
     creditFils: m.leftFils, paidFils: m.paidFils, leavesCreditFils: m.leavesCreditFils,
     refundableFils: Math.min(m.paidFils, availableCreditAfterCancelFils(db, d.customer_id, id, m.leftFils)),
-    lastMethod: last?.method ?? null, walkIn, invoiceDate: d.doc_date ?? dubaiDate(d.issued_at ?? now()),
+    lastMethod: lastMethodOf(db, id), walkIn, invoiceDate: d.doc_date ?? dubaiDate(d.issued_at ?? now()),
+  };
+}
+
+/** How an invoice was last paid (its newest payment's method), or null when nothing was put against it. */
+const lastMethodOf = (db: Db, id: string) => db.get<{ method: PaymentMethod }>(
+  `SELECT r.method FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
+   WHERE a.document_id = ? AND r.amount_fils > 0 AND a.amount_fils > 0 ORDER BY r.received_at DESC, r.seq DESC, r.rowid DESC LIMIT 1`,
+  [id],
+)?.method ?? null;
+
+/**
+ * The money side of the cancel window for a corrected draft holding money: it becomes the credit of the old invoice's
+ * customer (who the money belongs to until the draft is issued), as much of it as they still have. Null when it holds
+ * nothing.
+ */
+function heldOf(db: Db, id: string): NonNullable<CancelCheck["held"]> | null {
+  const d = db.get<{ held_fils: number; reissue_of: string | null }>("SELECT held_fils, reissue_of FROM documents WHERE id = ?", [id])!;
+  if (!d.reissue_of || d.held_fils <= 0) return null;
+  const old = db.get<{ id: string; number: string; customer_id: string; doc_date: string | null; issued_at: string | null; name: string; walk_in: number }>(
+    "SELECT o.id, o.number, o.customer_id, o.doc_date, o.issued_at, c.name, c.walk_in FROM documents o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?",
+    [d.reissue_of],
+  )!;
+  // Once it's cancelled, what it held is ordinary credit again (the other drafts' held money stays held).
+  const refundableFils = Math.min(d.held_fils, availableOf(customerBalance(db, old.customer_id).creditFils, heldCreditFils(db, old.customer_id) - d.held_fils));
+  return {
+    heldFils: d.held_fils, refundableFils, customerName: old.name, walkIn: !!old.walk_in, oldNumber: old.number,
+    invoiceDate: old.doc_date ?? dubaiDate(old.issued_at ?? now()), lastMethod: lastMethodOf(db, old.id),
   };
 }
 
@@ -157,6 +179,13 @@ export interface CancelCheck {
     creditFils: number; paidFils: number; leavesCreditFils: number; refundableFils: number; lastMethod: PaymentMethod | null;
     walkIn: boolean; invoiceDate: string;
   } | null;
+  /**
+   * A corrected draft holding money: what it holds, which becomes the credit of the old invoice's customer when it's
+   * cancelled (`refundableFils`: as much of it as they still have; a walk-in is refunded that instead).
+   */
+  held: {
+    heldFils: number; refundableFils: number; customerName: string; walkIn: boolean; oldNumber: string; invoiceDate: string; lastMethod: PaymentMethod | null;
+  } | null;
   /** An issued invoice: its garage-supplied shelf parts that would go back on the shelf (what's still uncredited). */
   invoiceParts: { lineId: string; description: string; qty: number }[];
   /** A job card: what the books write off when it's cancelled with every shelf part going back (more if some are kept). */
@@ -204,6 +233,7 @@ export function cancelCheck(db: Db, docId: string, user: SessionUser): CancelChe
     requestsToCancel: job ? openRequests(db, d.id).length : 0,
     linked: d.cancelled_at ? null : linkedNote(db, d),
     creditNote: money ? creditNoteOf(db, d.id) : null,
+    held: d.type === "invoice" && d.status === "draft" && !d.cancelled_at ? heldOf(db, d.id) : null,
     invoiceParts: money ? invoiceShelfParts(db, d.id) : [],
     writeOff: job ? writeOffOf(db, d.id) : null,
   };

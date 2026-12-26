@@ -1800,6 +1800,23 @@ export function documentRoutes(
         checkNotLocked(db, refund.date);
       }
     }
+    // A corrected draft holding money: it becomes the old invoice's customer's credit, or is refunded now (a walk-in is
+    // always refunded: never left with credit). The refund is linked to the invoice the draft corrects.
+    const held = inv.type === "invoice" && inv.status === "draft" && inv.reissue_of ? cancelCheck(db, inv.id, user).held : null;
+    if (held) {
+      if (input.money === "refund") {
+        requireAction(user, "payments.record");
+        if (!input.refund) throw badRequest("Enter the refund amount, method and date");
+        refund = input.refund;
+        if (refund.amountFils > held.refundableFils) throw badRequest(`You can refund up to ${formatAED(held.refundableFils)}`);
+        if (held.walkIn && refund.amountFils < held.refundableFils) throw badRequest(`A walk-in customer can't be left with credit: refund all ${formatAED(held.refundableFils)}`);
+        if (refund.date > dubaiDate(now())) throw badRequest("The payment date can't be in the future");
+        if (refund.date < held.invoiceDate) throw badRequest(`A refund can't be dated before ${held.oldNumber} (${formatDay(held.invoiceDate)})`);
+        checkNotLocked(db, refund.date);
+      } else if (held.walkIn && held.refundableFils > 0) {
+        throw badRequest(`A walk-in customer can't be left with credit: refund the ${formatAED(held.refundableFils)} held for it`);
+      }
+    }
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
     const refundReserved = refund ? await reserveNumber(numbers, "receipt") : null;
     const draftReserved = reissue ? await reserveNumber(numbers, "invoice") : null;
@@ -1812,13 +1829,22 @@ export function documentRoutes(
       const noReturnLineIds = reissue
         ? db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ? AND kind = 'part'", [inv.id]).map((l) => l.id)
         : input.noReturnLineIds;
-      return cancelDocument(db, req.params.id, input, user,
+      const made = cancelDocument(db, req.params.id, input, user,
         () => credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true, noReturnLineIds }, user, reserved) : null,
-        refund ? () => (refundId = recordReceipt(db, numbers, {
+        refund && !held ? () => (refundId = recordReceipt(db, numbers, {
           customerId: inv.customer_id, amountFils: -refund.amountFils, method: refund.method, reference: null, receivedAt: timeForDay(refund.date, now()),
           reason: input.remark, documentId: inv.id,
         }, user, refundReserved)) : undefined,
         reissue ? () => correctedDraft(getDoc(req.params.id)!, paidFils, copy, user, draftReserved) : undefined);
+      // The draft's held money is credit again once it's cancelled: the refund comes out of that.
+      if (refund && held) {
+        const old = getDoc(inv.reissue_of!)!;
+        refundId = recordReceipt(db, numbers, {
+          customerId: old.customer_id, amountFils: -refund.amountFils, method: refund.method, reference: null, receivedAt: timeForDay(refund.date, now()),
+          reason: input.remark, documentId: old.id,
+        }, user, refundReserved);
+      }
+      return made;
     });
     // The refund's receipt, for its voucher.
     return { document: full(req.params.id, user), correctedId, refundId };
