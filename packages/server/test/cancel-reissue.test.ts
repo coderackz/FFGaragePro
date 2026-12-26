@@ -12,8 +12,8 @@ const line = (partId: string, qty: number, description = "Oil filter", unitPrice
   ({ kind: "part", partId, description, qty, unitPriceFils, discountPct: 0 });
 
 /** A garage with an oil filter (10 on the shelf), brake pads (6) and engine oil (4), books started 10 days ago. */
-async function world() {
-  const app = await makeApp(undefined, { postsBooks: true });
+async function world(postsBooks = true) {
+  const app = await makeApp(undefined, { postsBooks });
   const owner = await setUp(app);
   expect((await call(app, "PUT", "/api/settings/books", owner, { startDate: dayOffset(-10) })).status).toBe(200);
   const customer = (await call(app, "POST", "/api/customers", owner, { kind: "company", name: "Gulf Fleet LLC", creditAllowed: true })).body.customer;
@@ -227,6 +227,40 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect(w.entries(`narration = 'Oil filter sold on ${issued.number}'`)).toBe(0);
   });
 
+  it("books posted later: the job's parts cost goes to cost of parts once", async () => {
+    const w = await world(false);
+    const { inv } = await w.fromJob([line(w.filter.id, 2), line(w.pads.id, 1, "Brake pads")]);
+    const draft = await w.reissue(inv.id);
+    expect((await w.issue(draft.id)).status).toBe(200);
+    for (let i = 0; i < 50 && postPending(w.app.db) > 0; i++);
+    const bal = (code: string) => w.app.db.get<{ b: number }>(
+      "SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) AS b FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.code = ?", [code])!.b;
+    const wip = w.app.db.get<{ code: string }>("SELECT code FROM accounts WHERE id = (SELECT account_id FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.source_type = 'cogs' AND l.credit_fils > 0 LIMIT 1)")!.code;
+    expect([bal("5000"), bal(wip)]).toEqual([7000, 0]);
+    expect(w.entries("source_type = 'cogs'")).toBe(1);
+    // The trial balance still balances.
+    expect(w.app.db.get<{ d: number }>("SELECT SUM(debit_fils) - SUM(credit_fils) AS d FROM journal_lines")!.d).toBe(0);
+  });
+
+  it("earlier partial credit note: the copy charges only what's still charged, and nothing moves", async () => {
+    for (const returnToStock of [true, false]) {
+      const w = await world();
+      const inv = await w.invoice([LABOUR, line(w.filter.id, 2)]);
+      const cn = await call(w.app, "POST", `/api/documents/${inv.id}/credit-notes`, w.owner, {
+        reason: "One filter back", returnToStock, lines: [{ lineId: inv.lines[1].id, qty: 1 }, { lineId: inv.lines[0].id, qty: 1 }],
+        ...(returnToStock ? {} : { noReturnLineIds: [inv.lines[1].id] }),
+      });
+      expect(cn.status).toBe(200);
+      expect(await w.shelf(w.filter.id)).toBe(returnToStock ? 9 : 8);
+      const draft = await w.reissue(inv.id);
+      // The labour was credited in full: it isn't on the copy; one filter is left of two.
+      expect(draft.lines.map((l: { partId: string; qty: number }) => [l.partId, l.qty])).toEqual([[w.filter.id, 1]]);
+      expect(draft.stockChanges).toEqual([]);
+      expect((await w.issue(draft.id)).status).toBe(200);
+      expect(await w.shelf(w.filter.id)).toBe(returnToStock ? 9 : 8);
+    }
+  });
+
   it("a tyre stays fitted through the re-issue; one taken off goes back on the shelf", async () => {
     const w = await world();
     const tyre = await createPart(w.app, w.owner, { partNo: "MICH-1", name: "Michelin LTX", tracking: "dot" });
@@ -375,6 +409,35 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect(ok.status).toBe(200);
     const c = await w.balance(w.walkIn.id);
     expect([c.balanceFils, c.creditFils]).toEqual([0, 0]);
+  });
+
+  it("a difference refund's receipt number isn't taken for an issue that's refused", async () => {
+    const kinds: string[] = [];
+    let seq = 0;
+    const app = await buildApp({ dataDir: tempDir(), numbers: { next: async (kind: string) => (kinds.push(kind), { series: "", seq: ++seq }), offlineSeries: "P1" } });
+    const owner = await setUp(app);
+    try {
+      expect((await call(app, "PUT", "/api/settings/inventory", owner, { belowZero: "block" })).status).toBe(200);
+      const customer = (await call(app, "POST", "/api/customers", owner, { name: "Ahmed" })).body.customer;
+      const filter = await createPart(app, owner, { partNo: "OF-1", name: "Oil filter" }, { qty: 3, unitCostFils: 2000 });
+      const d = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: customer.id, lines: [LABOUR] })).body.document;
+      const inv = (await call(app, "POST", `/api/documents/${d.id}/issue`, owner, {})).body.document;
+      await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: inv.totals.grossFils, method: "cash" });
+      const draftId = (await call(app, "POST", `/api/documents/${inv.id}/cancel`, owner, { remark: "x", money: "reissue" })).body.correctedId;
+      const refund = { difference: "refund", refund: { amountFils: 10500 - 2100, method: "cash", date: today() } };
+      const before = kinds.length;
+      // More filters than the shelf has: refused before the receipt number is asked for.
+      expect((await call(app, "PUT", `/api/documents/${draftId}/lines`, owner, { lines: [line(filter.id, 4, "Oil filter", 500)] })).status).toBe(200);
+      expect((await call(app, "POST", `/api/documents/${draftId}/issue`, owner, { ...refund, refund: { ...refund.refund, amountFils: 10500 - 2100 } })).status).toBe(409);
+      // Dated in the future: refused before too.
+      expect((await call(app, "PUT", `/api/documents/${draftId}/lines`, owner, { lines: [line(filter.id, 1, "Oil filter", 2000)] })).status).toBe(200);
+      expect((await call(app, "POST", `/api/documents/${draftId}/issue`, owner, { ...refund, date: dayOffset(2) })).status).toBe(400);
+      expect(kinds.length).toBe(before);
+      expect((await call(app, "POST", `/api/documents/${draftId}/issue`, owner, refund)).status).toBe(200);
+      expect(kinds.slice(before)).toEqual(["receipt"]);
+    } finally {
+      await app.close();
+    }
   });
 
   it("a linked PC reserves the draft's number with the credit note's, and a receipt only for a difference refund", async () => {

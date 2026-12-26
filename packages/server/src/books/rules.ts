@@ -233,18 +233,25 @@ export function postStock(c: PostCtx): number {
 /**
  * When a job's invoice is issued, its work in progress becomes cost of parts sold. Posts whatever WIP balance the
  * job still has (so parts that reach the books later are moved too); `cogs:<invoice>:<n>` counts each posting.
+ * A job card can have more than one issued invoice (a cancelled one and the corrected one that re-issued it): the
+ * WIP is read again for each, so the first to post takes it and the next finds none.
  */
 export function postCogs(c: PostCtx): number {
   let n = 0;
+  const wipOf = (job: string) =>
+    c.db.get<{ v: number }>("SELECT COALESCE(SUM(debit_fils - credit_fils), 0) AS v FROM journal_lines WHERE account_id = ? AND document_id = ?", [A.wip.id, job])!.v;
   const rows = c.db.all<{ invoice: string; number: string; job: string; day: string; wip: number }>(
     `SELECT i.id AS invoice, i.number, j.id AS job, date(i.issued_at, ${DUBAI}) AS day,
             (SELECT COALESCE(SUM(l.debit_fils - l.credit_fils), 0) FROM journal_lines l WHERE l.account_id = ? AND l.document_id = j.id) AS wip
      FROM documents i JOIN documents j ON j.id = i.source_id AND j.type = 'jobcard'
-     WHERE i.type = 'invoice' AND i.status <> 'draft' AND i.issued_at IS NOT NULL AND date(i.issued_at, ${DUBAI}) >= ?`,
+     WHERE i.type = 'invoice' AND i.status <> 'draft' AND i.issued_at IS NOT NULL AND date(i.issued_at, ${DUBAI}) >= ?
+     ORDER BY i.issued_at, i.rowid`,
     [A.wip.id, c.start],
   );
   for (const r of rows) {
     if (c.full()) break;
+    if (r.wip === 0) continue;
+    r.wip = wipOf(r.job);
     if (r.wip === 0) continue;
     const k = c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM journal_entries WHERE source_type = 'cogs' AND source_id = ?", [r.invoice])!.n + 1;
     const id = c.post({

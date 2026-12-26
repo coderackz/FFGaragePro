@@ -51,17 +51,28 @@ interface ChainDoc { id: string; type: string; source_id: string | null }
 
 /**
  * The documents whose movements count for `doc`: itself, plus the job card it was converted from. A corrected invoice
- * (reissue_of) also counts the invoice it corrects, with that one's job card and credit notes (recursively, each id
- * once): what the cancelled invoice took stays taken for it, so issuing it moves only the difference.
+ * (reissue_of) also counts the invoice it corrects, with that one's job card (recursively, each id once): what the
+ * cancelled invoice took stays taken for it, so issuing it moves only the difference.
  */
-function chainIds(db: Db, doc: ChainDoc): string[] {
-  const ids = chainOf(db, doc.id);
-  const corrected = ids.filter((id) => id !== doc.id);
-  if (!corrected.length) return ids;
-  const notes = db.all<{ id: string }>(
-    `SELECT id FROM documents WHERE type = 'credit_note' AND source_id IN (${inList(corrected)})`, corrected,
-  ).map((r) => r.id);
-  return [...new Set([...ids, ...notes])];
+const chainIds = (db: Db, doc: ChainDoc): string[] => chainOf(db, doc.id);
+
+/**
+ * The stocked parts credited on the invoices a corrected one corrects, before it was re-issued: they are no longer
+ * charged, so the corrected copy doesn't carry them, and they no longer count as taken for it (those put back on the
+ * shelf went back on the credit note itself; those left on the car stay off the shelf). The credit note that cancelled
+ * each invoice for the re-issue doesn't count: what it credited is what the copy charges again.
+ */
+function creditedBefore(db: Db, doc: ChainDoc): Map<string, number> {
+  const corrected = chainIds(db, doc).filter((id) => id !== doc.id);
+  if (!corrected.length) return new Map();
+  return partsWanted(db, db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
+    `SELECT cl.part_id AS partId, cl.qty, cl.supplied_by AS suppliedBy, sl.kit_json AS kitJson
+     FROM document_lines cl JOIN documents c ON c.id = cl.document_id JOIN documents o ON o.id = c.source_id
+     LEFT JOIN document_lines sl ON sl.id = cl.source_line_id
+     WHERE c.type = 'credit_note' AND c.status = 'issued' AND cl.kind = 'part' AND o.type = 'invoice' AND c.source_id IN (${inList(corrected)})
+       AND (o.cancelled_at IS NULL OR c.created_at <> o.cancelled_at)`,
+    corrected,
+  ));
 }
 
 const inList = (ids: string[]) => ids.map(() => "?").join(", ");
@@ -127,6 +138,13 @@ function difference(db: Db, doc: StockDoc): { changes: StockChange[]; taken: Map
     ),
   );
   const taken = takenByPart(db, chainIds(db, doc));
+  // A corrected invoice: less what was credited on the invoice it corrects before the re-issue (no longer charged, and
+  // its stock already settled by that credit note: put back on the shelf by its own movement, or left on the car).
+  for (const [partId, qty] of creditedBefore(db, doc)) {
+    const t = taken.get(partId);
+    const left = round3((t?.qty ?? 0) - qty);
+    taken.set(partId, { qty: left, costFils: t && t.qty ? (t.costFils * left) / t.qty : 0 });
+  }
   const changes: StockChange[] = [];
   for (const partId of new Set([...wanted.keys(), ...taken.keys()])) {
     const qty = round3((wanted.get(partId) ?? 0) - (taken.get(partId)?.qty ?? 0));
@@ -145,6 +163,22 @@ export function stockDifference(db: Db, docId: string): StockChange[] {
   return doc ? difference(db, doc).changes : [];
 }
 
+/** Settings -> Inventory "block": stock can't be taken below zero (sync's own recalculation never blocks). */
+function refuseShort(db: Db, changes: StockChange[]): void {
+  for (const c of changes) {
+    if (c.qty <= 0) continue;
+    const p = db.get<{ on_hand: number; unit: string; part_no: string }>("SELECT on_hand, unit, part_no FROM parts WHERE id = ?", [c.partId]);
+    if (p && round3(p.on_hand - c.qty) < 0) {
+      throw new HttpError(409, `Only ${Math.max(0, p.on_hand)} ${p.unit} of ${p.part_no} in stock`, "out_of_stock");
+    }
+  }
+}
+
+/** The "block" refusal reconcileDocumentStock would make for this document, checked beforehand (before a number is taken). */
+export function checkStockDifference(db: Db, docId: string): void {
+  refuseShort(db, stockDifference(db, docId));
+}
+
 /**
  * Makes the stock taken for a document's chain equal to the stocked, garage-supplied part lines on it (none while a
  * job card is Open, waiting for the client's approval),
@@ -155,15 +189,7 @@ export function reconcileDocumentStock(db: Db, docId: string, userId: string, op
   const doc = stockDoc(db, docId);
   if (!doc || doc.type === "estimate" || doc.type === "credit_note") return [];
   const { changes, taken } = difference(db, doc);
-  for (const c of changes) {
-    if (c.qty > 0 && opts.block) {
-      // Settings -> Inventory "block": stock can't be taken below zero (sync's own recalculation never blocks).
-      const p = db.get<{ on_hand: number; unit: string; part_no: string }>("SELECT on_hand, unit, part_no FROM parts WHERE id = ?", [c.partId]);
-      if (p && round3(p.on_hand - c.qty) < 0) {
-        throw new HttpError(409, `Only ${Math.max(0, p.on_hand)} ${p.unit} of ${p.part_no} in stock`, "out_of_stock");
-      }
-    }
-  }
+  if (opts.block) refuseShort(db, changes);
   for (const c of changes) {
     // A corrected invoice puts back what the invoice it corrects took at the cost it left the shelf at.
     const t = taken.get(c.partId);

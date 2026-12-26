@@ -15,7 +15,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests }
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
 import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
 import { recordReceipt, settleHeldCredit } from "./receipts";
-import { checkStockAvailable, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, stockDifference, unchargedPurchases } from "../stock";
+import { checkStockAvailable, checkStockDifference, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, stockDifference, unchargedPurchases } from "../stock";
 import { chainOf, checkLineUnits, lineUnits, returnUnits } from "../units";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
 import { getSettings } from "../settings";
@@ -1239,9 +1239,16 @@ export function documentRoutes(
     const user = sessionUser(db, req);
     requireAction(user, "invoices.issue");
     const input = issueSchema.parse(req.body ?? {});
-    // A corrected draft's leftover money refunded at issue: checked, then its receipt number reserved (only then).
+    // A corrected draft's leftover money refunded at issue: checked, with the invoice's own cheap refusals (nothing to
+    // charge, its date, the shelf), and only then its receipt number reserved.
     const before = getDoc(req.params.id);
-    const refundReserved = before && heldDifference(before, input, user) ? await reserveNumber(numbers, "receipt") : null;
+    const refundAsked = !!before && !!heldDifference(before, input, user);
+    if (before && refundAsked) {
+      if (before.gross_fils <= 0) throw badRequest("Add at least one charged line before issuing");
+      checkInvoiceDay(input.date ?? before.doc_date ?? dubaiDate(now()));
+      if (blockStock()) checkStockDifference(db, before.id);
+    }
+    const refundReserved = refundAsked ? await reserveNumber(numbers, "receipt") : null;
     const result = db.tx(() => {
       const d = getDoc(req.params.id);
       if (!d) throw notFound("Document not found");
@@ -1274,6 +1281,8 @@ export function documentRoutes(
       checkInvoiceDay(day);
       const limit = checkCreditLimit(user, d.customer_id, d.gross_fils, input.approval);
       const difference = heldDifference(d, input, user);
+      // The draft changed since the checks above (now a refund is due, and no number was asked for it): issue it again.
+      if (difference && !refundAsked) throw conflict(`${d.number} was changed: try issuing it again`);
       // The tyres and batteries named may have been fitted elsewhere since the draft was saved.
       checkLineUnits(db, chainOf(db, d.id), currentLines(d.id));
       // A corrected draft moves only the difference from the invoice it corrects (its chain counts what that one took).
@@ -1620,13 +1629,12 @@ export function documentRoutes(
 
   /**
    * Cancel and re-issue: the corrected draft copy of a cancelled invoice (call inside db.tx, once it is cancelled — a
-   * job card has one live invoice), with its number reserved beforehand. Same customer, vehicle, job card, lines,
-   * prices, discount or promo code, LPO and notes; dated the day it's issued. It holds the money its credit note freed
+   * job card has one live invoice), with its number reserved beforehand. Same customer, vehicle, job card, lines still
+   * charged (`stillCharged`, taken before its credit note), prices, discount or promo code, LPO and notes; dated the day it's issued. It holds the money its credit note freed
    * (what was paid on it, as far as the customer still has it: an opening balance still owed takes it first).
    */
-  function correctedDraft(old: DocRow, paidFils: number, user: SessionUser, reserved: Reserved | null): string {
+  function correctedDraft(old: DocRow, paidFils: number, lines: LineWrite[], user: SessionUser, reserved: Reserved | null): string {
     const heldFils = Math.min(paidFils, availableCreditFils(db, old.customer_id));
-    const lines = currentLines(old.id);
     const job = old.source_id && getDoc(old.source_id)?.type === "jobcard" ? old.source_id : null;
     const id = insertDoc(user, {
       type: "invoice", customerId: old.customer_id, vehicleId: old.vehicle_id, odometer: old.odometer, notes: old.notes, sourceId: job,
@@ -1647,6 +1655,24 @@ export function documentRoutes(
       after: { document: getDoc(id)!.number, reissueOf: old.number, heldFils },
     });
     return id;
+  }
+
+  /**
+   * An issued invoice's lines as still charged: each line's quantity less what earlier credit notes credited, lines
+   * credited in full left out; tyres and batteries those credit notes took back aren't named any more.
+   */
+  function stillCharged(inv: DocRow): LineWrite[] {
+    const left = new Map(creditLeft(inv).map((x) => [x.line.id, x.qty]));
+    const ids = db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ? ORDER BY position", [inv.id]);
+    const back = new Set(db.all<{ unit_ids_json: string }>(
+      `SELECT cl.unit_ids_json FROM document_lines cl JOIN documents c ON c.id = cl.document_id
+       WHERE c.type = 'credit_note' AND c.status = 'issued' AND c.source_id = ?`, [inv.id],
+    ).flatMap((r) => JSON.parse(r.unit_ids_json || "[]") as string[]));
+    return currentLines(inv.id).flatMap((l, i) => {
+      const qty = left.get(ids[i]!.id);
+      if (!qty) return [];
+      return [{ ...l, qty, unitIds: (l.unitIds ?? []).filter((u) => !back.has(u)).slice(0, Math.floor(qty)) }];
+    });
   }
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/cancel", async (req) => {
@@ -1689,6 +1715,8 @@ export function documentRoutes(
     const correctedId = db.tx(() => {
       // What was paid on it before its credit note frees the money (a re-issue holds that for the corrected draft).
       const paidFils = getDoc(req.params.id)!.paid_fils;
+      // What the copy charges: what's still charged on it before its credit note credits the rest.
+      const copy = reissue ? stillCharged(getDoc(req.params.id)!) : [];
       const noReturnLineIds = reissue
         ? db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ? AND kind = 'part'", [inv.id]).map((l) => l.id)
         : input.noReturnLineIds;
@@ -1698,7 +1726,7 @@ export function documentRoutes(
           customerId: inv.customer_id, amountFils: -refund.amountFils, method: refund.method, reference: null, receivedAt: timeForDay(refund.date, now()),
           reason: input.remark, documentId: inv.id,
         }, user, refundReserved) : undefined,
-        reissue ? () => correctedDraft(getDoc(req.params.id)!, paidFils, user, draftReserved) : undefined);
+        reissue ? () => correctedDraft(getDoc(req.params.id)!, paidFils, copy, user, draftReserved) : undefined);
     });
     return { document: full(req.params.id, user), correctedId };
   });
