@@ -8,7 +8,7 @@ import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { badRequest, notFound } from "../errors";
 import { recomputeInvoiceMoney } from "../invoice-money";
-import { availableCreditFils, customerBalance } from "../ledger";
+import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
 import { getSettings } from "../settings";
 
@@ -58,6 +58,7 @@ export function receiptOut(db: Db, id: string) {
  * amount) is paid out of the customer's credit and goes against nothing. Throws a plain 400 on anything wrong.
  */
 function planAllocations(db: Db, input: ReceiptInput): Allocation[] {
+  if (input.documentId) checkRefundDocument(db, input);
   if (input.amountFils < 0) {
     if (input.allocations?.length) throw badRequest("A refund can't be put against invoices");
     const credit = availableCreditFils(db, input.customerId);
@@ -82,6 +83,20 @@ function planAllocations(db: Db, input: ReceiptInput): Allocation[] {
     throw badRequest("The amounts put against invoices add up to more than the payment");
   }
   return input.allocations;
+}
+
+/** What a refund is for: one of this customer's invoices or credit notes (a credit note's refunds are capped). Payments carry no document. */
+function checkRefundDocument(db: Db, input: ReceiptInput): void {
+  if (input.amountFils > 0) throw badRequest("Only a refund can be linked to a document");
+  const d = db.get<{ type: string; customer_id: string; number: string }>("SELECT type, customer_id, number FROM documents WHERE id = ?", [input.documentId!]);
+  if (!d) throw badRequest("That document doesn't exist");
+  if (d.type !== "invoice" && d.type !== "credit_note") throw badRequest("A refund is for an invoice or a credit note");
+  if (d.customer_id !== input.customerId) throw badRequest(`${d.number} is another customer's`);
+  if (d.type === "credit_note") {
+    const cn = creditNoteRefundFils(db, input.documentId!);
+    if (!cn) throw badRequest(`${d.number} hasn't been issued`);
+    if (-input.amountFils > cn.refundableFils) throw badRequest(`Only ${formatAED(cn.refundableFils)} of ${cn.number} can be refunded`);
+  }
 }
 
 /** Each positive allocation: to one of this customer's issued invoices, at most what it still owes. */

@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { call, createPart, makeApp, onHand, setUp } from "./helpers";
+
+async function garage() {
+  const app = await makeApp();
+  const owner = await setUp(app);
+  const customer = (await call(app, "POST", "/api/customers", owner, { name: "Fleet LLC", kind: "company", creditAllowed: true })).body.customer;
+  const invoice = async (lines: Record<string, unknown>[]) => {
+    const doc = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: customer.id, lines })).body.document;
+    return (await call(app, "POST", `/api/documents/${doc.id}/issue`, owner)).body.document;
+  };
+  const credit = (invId: string, body: Record<string, unknown>) => call(app, "POST", `/api/documents/${invId}/credit-notes`, owner, body);
+  const doc = async (id: string) => (await call(app, "GET", `/api/documents/${id}`, owner)).body.document;
+  const refund = (amountFils: number, documentId?: string) =>
+    call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils, method: "cash", documentId });
+  return { app, owner, customer, invoice, credit, doc, refund };
+}
+const partLine = (partId: string, description: string, qty = 2) => ({ kind: "part", description, qty, unitPriceFils: 5000, discountPct: 0, partId });
+
+describe("credit note: parts left on the car", () => {
+  it("a part left on the car stays sold", async () => {
+    const { app, owner, invoice, credit, doc } = await garage();
+    const part = await createPart(app, owner, {}, { qty: 10, unitCostFils: 2000 });
+    const inv = await invoice([partLine(part.id, "Oil filter")]);
+    expect(await onHand(app, owner, part.id)).toBe(8);
+    const res = await credit(inv.id, { reason: "Cancelled", noReturnLineIds: [inv.lines[0].id] });
+    expect(res.status).toBe(200);
+    expect(await onHand(app, owner, part.id)).toBe(8);
+    expect(res.body.document.lines[0].noReturn).toBe(true);
+    expect((await doc(inv.id)).lines[0].noReturn).toBe(false);
+    expect(app.db.get("SELECT no_return FROM document_lines WHERE document_id = ?", [res.body.document.id])).toEqual({ no_return: 1 });
+    expect(app.db.get("SELECT COUNT(*) AS n FROM stock_movements WHERE document_id = ?", [res.body.document.id])).toEqual({ n: 0 });
+  });
+
+  it("other parts still go back", async () => {
+    const { app, owner, invoice, credit } = await garage();
+    const a = await createPart(app, owner, { partNo: "A-1" }, { qty: 10, unitCostFils: 2000 });
+    const b = await createPart(app, owner, { partNo: "B-1", name: "Pads" }, { qty: 10, unitCostFils: 3000 });
+    const inv = await invoice([partLine(a.id, "Oil filter"), partLine(b.id, "Pads")]);
+    const res = await credit(inv.id, { reason: "Cancelled", noReturnLineIds: [inv.lines[0].id] });
+    expect(res.status).toBe(200);
+    expect(await onHand(app, owner, a.id)).toBe(8);
+    expect(await onHand(app, owner, b.id)).toBe(10);
+    expect(res.body.document.lines.map((l: { noReturn: boolean }) => l.noReturn)).toEqual([true, false]);
+  });
+
+  it("a line that isn't on the invoice is refused", async () => {
+    const { app, owner, invoice, credit } = await garage();
+    const part = await createPart(app, owner, {}, { qty: 10, unitCostFils: 2000 });
+    const inv = await invoice([partLine(part.id, "Oil filter")]);
+    const res = await credit(inv.id, { reason: "Wrong job", noReturnLineIds: ["nope"] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(`That line isn't on ${inv.number}`);
+  });
+});
+
+describe("refund on a credit note", () => {
+  it("is capped by what the credit note left refundable", async () => {
+    const { app, invoice, credit, doc, refund, customer, owner } = await garage();
+    const inv = await invoice([{ kind: "labour", description: "Fitting", qty: 2, unitPriceFils: 5000, discountPct: 0 }]);
+    await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 10500, method: "cash" });
+    const cn = (await credit(inv.id, { reason: "Half", lines: [{ lineId: inv.lines[0].id, qty: 1 }] })).body.document;
+    expect(cn.totals.grossFils).toBe(5250);
+    expect(cn.refundableFils).toBe(5250);
+    expect(cn.refunds).toEqual([]);
+    expect((await refund(-5250, cn.id)).status).toBe(200);
+    const after = await doc(cn.id);
+    expect(after.refundableFils).toBe(0);
+    expect(after.refunds).toHaveLength(1);
+    expect(after.refunds[0]).toMatchObject({ amountFils: -5250, method: "cash" });
+    const more = await refund(-100, cn.id);
+    expect(more.status).toBe(400);
+    expect(more.body.error).toBe(`Only AED 0.00 of ${cn.number} can be refunded`);
+    expect(app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils = -100")).toEqual({ n: 0 });
+  });
+
+  it("refuses a bad documentId", async () => {
+    const { app, invoice, refund, owner, customer } = await garage();
+    const inv = await invoice([{ kind: "labour", description: "Fitting", qty: 1, unitPriceFils: 5000, discountPct: 0 }]);
+    await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 5250, method: "cash" });
+    expect((await refund(-100, "3f2504e0-4f89-41d3-9a0c-0305e82c3301")).status).toBe(400);
+    expect((await refund(100, inv.id)).status).toBe(400);
+    const other = (await call(app, "POST", "/api/customers", owner, { name: "Other", kind: "individual" })).body.customer;
+    const oinv = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: other.id, lines: [{ kind: "labour", description: "x", qty: 1, unitPriceFils: 5000, discountPct: 0 }] })).body.document;
+    await call(app, "POST", `/api/documents/${oinv.id}/issue`, owner);
+    expect((await refund(-100, oinv.id)).status).toBe(400);
+    expect(app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils < 0")).toEqual({ n: 0 });
+  });
+});

@@ -93,6 +93,22 @@ export function availableCreditFils(db: Db, customerId: string): number {
   return availableOf(customerBalance(db, customerId).creditFils, heldCreditFils(db, customerId));
 }
 
+/**
+ * What can still be refunded against an issued credit note: its gross less the refunds already linked to it, never
+ * more than the customer's available credit. Null when `id` isn't an issued credit note.
+ */
+export function creditNoteRefundFils(db: Db, id: string): { customerId: string; number: string; refundableFils: number } | null {
+  const cn = db.get<{ customer_id: string; number: string; gross_fils: number }>(
+    "SELECT customer_id, number, gross_fils FROM documents WHERE id = ? AND type = 'credit_note' AND status = 'issued'", [id],
+  );
+  if (!cn) return null;
+  const refunded = db.get<{ n: number }>("SELECT COALESCE(-SUM(amount_fils), 0) AS n FROM receipts WHERE document_id = ? AND amount_fils < 0", [id])!.n;
+  return {
+    customerId: cn.customer_id, number: cn.number,
+    refundableFils: Math.max(Math.min(cn.gross_fils - refunded, availableCreditFils(db, cn.customer_id)), 0),
+  };
+}
+
 export interface LedgerRow {
   date: string;
   kind: "opening" | "invoice" | "credit_note" | "receipt";

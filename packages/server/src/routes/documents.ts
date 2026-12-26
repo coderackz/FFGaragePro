@@ -13,7 +13,7 @@ import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, ty
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
-import { customerBalance } from "../ledger";
+import { creditNoteRefundFils, customerBalance } from "../ledger";
 import { checkStockAvailable, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, unchargedPurchases } from "../stock";
 import { chainOf, checkLineUnits, lineUnits, returnUnits } from "../units";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
@@ -47,7 +47,7 @@ interface LineRow {
   promo_fils?: number; details?: string | null; unit?: string | null; condition: LineCondition; declined: number;
   po_condition?: LineCondition | null; po_warranty_days?: number | null; po_purchased_on?: string | null;
   po_line_id: string | null; part_no?: string | null; part_stocked?: number | null; part_on_hand?: number | null; part_unit?: string | null; po_qty?: number | null; po_received?: number | null; po_number?: string | null;
-  po_id?: string | null; po_status?: string | null; po_supplier_id?: string | null; po_requested_at?: string | null; po_ordered_at?: string | null; unit_ids_json?: string; part_tracking?: string | null; part_is_kit?: number | null; kit_json?: string | null;
+  po_id?: string | null; po_status?: string | null; po_supplier_id?: string | null; po_requested_at?: string | null; po_ordered_at?: string | null; unit_ids_json?: string; part_tracking?: string | null; part_is_kit?: number | null; kit_json?: string | null; no_return?: number;
 }
 const unitIdsOf = (l: { unit_ids_json?: string }) => JSON.parse(l.unit_ids_json || "[]") as string[];
 
@@ -470,6 +470,18 @@ export function documentRoutes(
     };
   }
 
+  /** An issued credit note: what can still be refunded against it, and the refunds so far. */
+  function creditNoteRefunds(d: DocRow) {
+    if (d.type !== "credit_note" || d.status !== "issued") return {};
+    const refunds = db.all<{ id: string; number: string; amount_fils: number; method: string }>(
+      "SELECT id, number, amount_fils, method FROM receipts WHERE document_id = ? AND amount_fils < 0 ORDER BY received_at, seq", [d.id],
+    );
+    return {
+      refundableFils: creditNoteRefundFils(db, d.id)?.refundableFils ?? 0,
+      refunds: refunds.map((r) => ({ id: r.id, number: r.number, amountFils: r.amount_fils, method: r.method })),
+    };
+  }
+
   function full(id: string, user: SessionUser) {
     const d = getDoc(id);
     if (!d) throw notFound("Document not found");
@@ -528,7 +540,7 @@ export function documentRoutes(
       owedFils: d.type === "invoice" && d.status !== "draft" ? d.gross_fils - d.credited_fils - d.paid_fils : 0,
       customerBalanceFils: customerBalance(db, d.customer_id).balanceFils,
       printCount: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM document_prints WHERE document_id = ?", [id])!.n,
-      customer, vehicle, source, derived, creditNotes,
+      customer, vehicle, source, derived, creditNotes, ...creditNoteRefunds(d),
       revision: d.revision ?? 0,
       approval: d.approved_at ? { ...approvalOf(d)!, signature: signatureOf(d) } : null,
       ...signingLinkOf(d),
@@ -546,7 +558,7 @@ export function documentRoutes(
         orderStatus: !l.po_line_id || l.po_status === "cancelled" ? null : (l.po_received ?? 0) >= (l.po_qty ?? 0) && (l.po_qty ?? 0) > 0 ? "received" : awaitingVendor(l) ? "requested" : "on_order",
         receivedQty: !l.po_line_id || l.po_status === "cancelled" ? null : l.po_received ?? 0,
         unitIds: unitIdsOf(l), units: lineUnits(db, l.unit_ids_json),
-        partTracking: l.part_id && l.part_stocked ? l.part_tracking ?? "none" : "none", partIsKit: !!l.part_is_kit,
+        partTracking: l.part_id && l.part_stocked ? l.part_tracking ?? "none" : "none", partIsKit: !!l.part_is_kit, noReturn: !!l.no_return,
         ...(cost ? { costFils: cost.lineCosts.get(l.id) ?? null } : {}),
       })),
       uncharged: unchargedPurchases(db, id).map(({ costFils, ...u }) => (cost ? { ...u, costFils } : u)),
@@ -1279,8 +1291,16 @@ export function documentRoutes(
    * the stocked parts back on the shelf, the invoice's money recomputed and any overpayment released. Returns its id.
    * Used by the credit-note route and by cancelling an issued invoice.
    */
+  /** Parts left on the car must be lines of the invoice. */
+  function checkNoReturn(inv: DocRow, input: CreditNoteInput): void {
+    const onInvoice = new Set(db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ?", [inv.id]).map((r) => r.id));
+    for (const lineId of input.noReturnLineIds) if (!onInvoice.has(lineId)) throw badRequest(`That line isn't on ${inv.number}`);
+  }
+
   function issueCreditNote(inv: DocRow, input: CreditNoteInput, user: SessionUser, reserved: Reserved | null): string {
     const lines = creditLines(inv, input.lines);
+    checkNoReturn(inv, input);
+    const noReturn = new Set(input.noReturnLineIds);
     const { series, seq, number } = nextNumber("credit_note", reserved);
     const cnId = newId();
     const t = now();
@@ -1309,19 +1329,21 @@ export function documentRoutes(
         : lineTotals({ qty, unitPriceFils: line.unit_price_fils, discountPct: line.discount_pct }, rate, !!inv.prices_include_vat);
       net += tt.netFils; vat += tt.vatFils; gross += tt.grossFils;
       // Tyres and batteries coming back: the ones named (or the line's last ones) go back on the shelf.
-      const back = input.returnToStock && line.kind === "part" && line.part_id && line.part_stocked && line.supplied_by === "garage"
+      const stays = noReturn.has(line.id);
+      const kit = line.kind === "part" && line.part_id && line.supplied_by === "garage" && !line.part_stocked && (line.kit_json || line.part_is_kit) ? kitPartsOf(db, line.part_id, line.kit_json) : [];
+      const back = input.returnToStock && !stays && line.kind === "part" && line.part_id && line.part_stocked && line.supplied_by === "garage"
         ? returnUnits(db, inv.id, unitIdsOf(line), qty, unitIds, line.description) : [];
       if (unitIds.length && !back.length) throw badRequest("Only parts going back on the shelf take units");
       db.run(
         `INSERT INTO document_lines (id, document_id, position, kind, description, qty, unit_price_fils, discount_pct, net_fils, vat_fils, gross_fils,
-           part_id, supplied_by, source_line_id, unit_ids_json, details, unit, condition)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           part_id, supplied_by, source_line_id, unit_ids_json, details, unit, condition, no_return)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [newId(), cnId, i, line.kind, line.description, qty, line.unit_price_fils, line.discount_pct, tt.netFils, tt.vatFils, tt.grossFils,
-          line.part_id, line.supplied_by, line.id, JSON.stringify(back), line.details ?? null, line.unit ?? null, line.condition],
+          line.part_id, line.supplied_by, line.id, JSON.stringify(back), line.details ?? null, line.unit ?? null, line.condition,
+          stays && line.kind === "part" && line.part_id && line.supplied_by === "garage" && (line.part_stocked || kit.length) ? 1 : 0],
       );
       // Back on the shelf: the part, or a kit's parts (as the kit was when sold).
-      const kit = line.kind === "part" && line.part_id && line.supplied_by === "garage" && !line.part_stocked && (line.kit_json || line.part_is_kit) ? kitPartsOf(db, line.part_id, line.kit_json) : [];
-      const returns = input.returnToStock && line.kind === "part" && line.part_id && line.supplied_by === "garage"
+      const returns = input.returnToStock && !stays && line.kind === "part" && line.part_id && line.supplied_by === "garage"
         ? line.part_stocked ? [{ partId: line.part_id, qty }] : kit.map((c) => ({ partId: c.partId, qty: c.qty * qty }))
         : [];
       for (const r of returns) {
@@ -1360,6 +1382,7 @@ export function documentRoutes(
         if (input.date < invDay) throw badRequest(`A credit note can't be dated before its invoice (${formatDay(invDay)})`);
         checkInvoiceDay(input.date);
       }
+      checkNoReturn(inv, input);
       return { inv, lines: creditLines(inv, input.lines) };
     };
     check();
