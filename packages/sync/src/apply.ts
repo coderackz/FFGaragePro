@@ -94,6 +94,9 @@ interface Ctx {
   afterWrite: (() => void)[];
   /** Work to do once every entry is applied (what arrives after a row, in the same change set, counts too). */
   afterAll: (() => void)[];
+  /** The cloud's last change_log seq before this change set, and when the earliest use of money in it was made. */
+  startSeq: number;
+  moneyAt: string | null;
 }
 
 /**
@@ -699,6 +702,7 @@ function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) 
   let rolesOrUsers = false;
   for (const e of entries) {
     const [origin, originSeq] = attribution(e);
+    if (MONEY_TABLES.has(e.table) && (c.moneyAt === null || e.at < c.moneyAt)) c.moneyAt = e.at;
     c.db.raw.exec("SAVEPOINT sync_entry");
     try {
       if (as(c.db, origin, originSeq, () => applyEntry(c, e))) {
@@ -796,11 +800,37 @@ function undoStrayTransfers(c: Ctx): void {
   }
 }
 
+/** Entries that use or bring a customer's money. */
+const MONEY_TABLES = new Set(["receipts", "receipt_allocations", "credit_transfers"]);
+
+/**
+ * What a corrected invoice's issue put against it from its held money, as the cloud has it: the allocations the place
+ * that issued it made before it held nothing any more (the held money set to 0 ends the settlement, in one transaction),
+ * by receipt, and that entry's seq here and when it arrived. Null when nothing was settled (or it predates this log).
+ */
+function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; fils: number; receipts: string[] } | null {
+  const end = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number }>(
+    `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update' AND origin <> ?
+       AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq DESC LIMIT 1`, [docId, c.own],
+  );
+  if (!end) return null;
+  const rows = c.db.all<{ receipt_id: string; amount: number }>(
+    `SELECT a.receipt_id, SUM(a.amount_fils) AS amount FROM receipt_allocations a
+     WHERE a.document_id = ? AND a.amount_fils > 0 AND EXISTS (SELECT 1 FROM change_log l WHERE l.table_name = 'receipt_allocations' AND l.row_id = a.id
+       AND l.op = 'insert' AND l.origin = ? AND l.origin_seq < ?)
+     GROUP BY a.receipt_id`, [docId, end.origin, end.origin_seq],
+  );
+  return { seq: end.seq, at: end.at, fils: rows.reduce((s, r) => s + r.amount, 0), receipts: rows.map((r) => r.receipt_id) };
+}
+
 /**
  * Credit held for a corrected draft and used elsewhere before it was issued (on another PC, offline): once the customer
- * has used more than they had, the corrected invoices paid from their held money (the ones in this change set first,
- * then the newest) give back what's missing and owe it again, as the cloud's own change. One moved to another customer
- * also moves that much credit back to the customer it came from. Each is an issue for the place that issued it.
+ * has used more than they had, a corrected invoice paid from their held money gives back what's missing (of that held
+ * money only, not other payments on it) and owes it again, as the cloud's own change. Only a settlement this change set
+ * could have clashed with counts: one in it, or one that reached the cloud after this change set's earliest use of money
+ * was made (that place couldn't have known of it); any other shortage stays as it was. The ones in this change set go
+ * first, then the newest. One moved to another customer also moves that much credit back to the customer it came from.
+ * Each is an issue for the place that issued it.
  */
 function trimHeldCredit(c: Ctx): void {
   const customers = new Set(c.touched.customers);
@@ -818,13 +848,22 @@ function trimHeldCredit(c: Ctx): void {
     const corrected = c.db.all<{ id: string; customer_id: string }>(
       `SELECT d.id, d.customer_id FROM documents d JOIN documents o ON o.id = d.reissue_of
        WHERE o.customer_id = ? AND d.type = 'invoice' AND d.status <> 'draft' AND d.paid_fils > 0 ORDER BY d.issued_at DESC, d.rowid DESC`, [customerId],
-    ).sort((a, b) => Number(c.touched.docs.has(b.id)) - Number(c.touched.docs.has(a.id)));
+    ).flatMap((d) => {
+      const settled = heldSettlement(c, d.id);
+      const clashes = settled && settled.fils > 0 && (settled.seq > c.startSeq || (c.moneyAt !== null && settled.at > c.moneyAt));
+      return clashes ? [{ ...d, settled, now: settled.seq > c.startSeq }] : [];
+    }).sort((a, b) => Number(b.now) - Number(a.now));
     for (const inv of corrected) {
       if (short <= 0) break;
-      const paid = c.db.get<{ paid_fils: number }>("SELECT paid_fils FROM documents WHERE id = ?", [inv.id])!.paid_fils;
+      // What of its held money is still on it (an earlier trim may have taken some back).
+      const left = Math.min(inv.settled.fils, c.db.get<{ n: number }>(
+        `SELECT COALESCE(SUM(amount_fils), 0) AS n FROM receipt_allocations WHERE document_id = ? AND receipt_id IN (SELECT value FROM json_each(?))`,
+        [inv.id, JSON.stringify(inv.settled.receipts)],
+      )!.n);
       // Moved to another customer: only the credit that moved can go back.
-      const cap = inv.customer_id === customerId ? paid : Math.min(paid, movedFor(c.db, inv.id, customerId, inv.customer_id));
-      const fils = takePaymentBack(c.db, inv.id, Math.min(short, cap), null);
+      const cap = inv.customer_id === customerId ? left : Math.min(left, movedFor(c.db, inv.id, customerId, inv.customer_id));
+      if (cap <= 0) continue;
+      const fils = takePaymentBack(c.db, inv.id, Math.min(short, cap), null, inv.settled.receipts);
       if (fils <= 0) continue;
       if (inv.customer_id !== customerId) moveBack(c.db, inv.customer_id, customerId, fils, inv.id);
       short -= fils;
@@ -930,6 +969,8 @@ const newCtx = (db: Db, mode: Ctx["mode"], from: string): Ctx => ({
   },
   afterWrite: [],
   afterAll: [],
+  startSeq: db.get<{ n: number }>("SELECT COALESCE(MAX(seq), 0) AS n FROM change_log")!.n,
+  moneyAt: null,
 });
 
 /**

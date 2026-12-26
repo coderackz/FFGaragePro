@@ -278,6 +278,91 @@ describe("held credit used on another PC", () => {
   }, T);
 });
 
+describe("only held credit settled in this push is taken back", () => {
+  const onInvoice = (app: App, receiptId: string, documentId: string) => app.db.get<{ n: number }>(
+    "SELECT COALESCE(SUM(amount_fils), 0) AS n FROM receipt_allocations WHERE receipt_id = ? AND document_id = ?", [receiptId, documentId],
+  )!.n;
+
+  /**
+   * Ahmed's corrected invoice was issued and paid long before (no held credit anywhere). The PCs then put the same advance
+   * against two invoices offline: a plain double use, as before this feature. The old corrected invoice isn't touched and
+   * nothing blames held credit.
+   */
+  it("a plain double use of a receipt leaves an old corrected invoice alone", async () => {
+    let ahmed = "";
+    let draft = "";
+    let r0 = "";
+    let inv2 = "";
+    let inv3 = "";
+    const g = await garage(async (app, t) => {
+      ahmed = await customer(app, t, "Ahmed");
+      const inv1 = await invoice(app, t, ahmed);
+      await pay(app, t, ahmed, 10500);
+      draft = (await call(app, "POST", `/api/documents/${inv1}/cancel`, t, { remark: "Wrong prices", money: "reissue" })).body.correctedId;
+      expect((await call(app, "POST", `/api/documents/${draft}/issue`, t, {})).status).toBe(200);
+      r0 = await pay(app, t, ahmed, 10500);
+      inv2 = await invoice(app, t, ahmed);
+      inv3 = await invoice(app, t, ahmed);
+    });
+    const { A, B, C, token } = g;
+    await useCredit(A, token, r0, inv2, 10500);
+    await useCredit(B, token, r0, inv3, 10500);
+    g.settle(true);
+    for (const app of [A, B, C]) {
+      expect(money(app, draft)).toMatchObject({ status: "paid", paid_fils: 10500 });
+      expect(owed(app, inv2)).toBe(0);
+      expect(owed(app, inv3)).toBe(0);
+    }
+    expect(issues(C)).toEqual([]);
+  }, T);
+
+  /**
+   * The corrected invoice charges more than it held and was also paid in cash on P1: what is taken back is the held credit
+   * it settled, not the cash payment.
+   */
+  for (const p2First of [true, false]) it(`a cash payment on the corrected invoice stays (${p2First ? "P2" : "P1"} syncs first)`, async () => {
+    let ahmed = "";
+    let r0 = "";
+    let r1 = "";
+    let inv1 = "";
+    let inv2 = "";
+    let inv3 = "";
+    const g = await garage(async (app, t) => {
+      ahmed = await customer(app, t, "Ahmed");
+      r0 = await pay(app, t, ahmed, 10500);
+      inv1 = await invoice(app, t, ahmed);
+      r1 = await pay(app, t, ahmed, 10500);
+      inv2 = await invoice(app, t, ahmed);
+      inv3 = await invoice(app, t, ahmed);
+    });
+    const { A, B, C, token } = g;
+    const draft = (await call(A, "POST", `/api/documents/${inv1}/cancel`, token, { remark: "Wrong prices", money: "reissue" })).body.correctedId as string;
+    expect((await call(A, "PUT", `/api/documents/${draft}/lines`, token, { lines: [{ ...LABOUR, qty: 2 }] })).status).toBe(200);
+    await useCredit(A, token, r0, inv3, 10500);
+    await useCredit(B, token, r0, inv2, 10500);
+    if (p2First) g.syncB();
+    expect((await call(A, "POST", `/api/documents/${draft}/issue`, token, {})).status).toBe(200);
+    const cash = await call(A, "POST", "/api/receipts", token, { customerId: ahmed, amountFils: 10500, method: "cash", allocations: [{ documentId: draft, amountFils: 10500 }] });
+    expect(cash.status).toBe(200);
+    const r2 = cash.body.receipt.id as string;
+    expect(owed(A, draft)).toBe(0);
+    g.syncA();
+    g.syncB();
+    g.syncA();
+
+    const number = numberOf(C, draft);
+    for (const app of [A, B, C]) {
+      expect(money(app, draft)).toMatchObject({ status: "part_paid", gross_fils: 21000, paid_fils: 10500 });
+      expect(onInvoice(app, r2, draft)).toBe(10500);
+      expect(onInvoice(app, r1, draft)).toBe(0);
+      expect(customerBalance(app.db, ahmed)).toMatchObject({ balanceFils: 10500, creditFils: 0 });
+    }
+    expect(issues(C, "held_credit_short").map((i) => [i.row_id, i.message, i.for_device])).toEqual([
+      [draft, `${number} couldn't take AED 105.00 of held credit: it was used on another PC. ${number} still owes AED 105.00.`, "P1"],
+    ]);
+  }, T);
+});
+
 describe("a paid invoice cancelled on two PCs", () => {
   /** Ahmed paid 10500 cash for an issued invoice; the books start today. */
   async function paidInvoice(fromJob = false) {
