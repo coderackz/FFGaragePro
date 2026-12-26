@@ -77,3 +77,9 @@ export function agingBucket(dueDate: string, asOf: string): AgingBucket {
   if (days <= 90) return "61-90";
   return "90+";
 }
+
+/** Names a garage gives its counter customer: a new customer called one of these starts ticked as walk-in. */
+export const WALK_IN_NAMES = ["cash", "cash customer", "walk-in", "walk in"] as const;
+
+/** Whether a customer name is one of the walk-in names (case and outer spaces ignored). */
+export const isWalkInName = (name: string): boolean => (WALK_IN_NAMES as readonly string[]).includes(name.trim().toLowerCase());

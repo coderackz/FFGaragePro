@@ -65,3 +65,11 @@ describe("credit settings and inputs", () => {
     expect(() => creditNoteSchema.parse({ reason: "" })).toThrow("Give a reason");
   });
 });
+
+describe("walk-in names", () => {
+  it("ticks the counter customer's usual names, case and outer spaces ignored", async () => {
+    const { isWalkInName } = await import("../src/credit");
+    for (const n of ["Cash", " cash customer ", "WALK-IN", "Walk in"]) expect(isWalkInName(n)).toBe(true);
+    for (const n of ["Cashew Trading", "Walkin", "Cash 2", ""]) expect(isWalkInName(n)).toBe(false);
+  });
+});

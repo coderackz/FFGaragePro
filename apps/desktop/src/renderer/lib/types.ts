@@ -29,6 +29,10 @@ export interface Customer {
   archivedAt?: string | null; hasHistory?: boolean; openWork?: string[];
   /** Where the account stands: owed (negative = in credit), past due, unallocated payments, over the credit limit. */
   balanceFils?: number; overdueFils?: number; creditFils?: number; openingDueFils?: number; overLimit?: boolean;
+  /** A walk-in (counter) customer: never left holding credit after a cancel. */
+  walkIn?: boolean;
+  /** Credit less what's held for corrected drafts (what Use credit and Refund can use), the held part, and (on the customer's own page) the drafts holding it. */
+  availableCreditFils?: number; heldCreditFils?: number; heldFor?: { id: string; number: string; heldFils: number }[];
 }
 export interface Vehicle {
   id: string; customerId: string; plate: string; make: string | null; model: string | null; year: number | null; vin: string | null;
@@ -64,6 +68,8 @@ export interface DocLine {
   units?: { id: string; code: string; kind?: "dot" | "serial"; warrantyEnds: string | null }[];
   partTracking?: "none" | "dot" | "serial";
   partIsKit?: boolean;
+  /** A credit note's line whose part stayed on the car (credited, not taken back). */
+  noReturn?: boolean;
   /** Used: bought for this job, never stocked. The rest is set by the server once it's bought. */
   condition?: LineCondition;
   purchasedOn?: string | null; warrantyDays?: number | null; warrantyUntil?: string | null;
@@ -87,7 +93,15 @@ export interface CancelCheck {
   parts: { lineId: string; description: string; qty: number }[];
   ordered: { poNumber: string; supplier: string; description: string; qty: number }[];
   requestsToCancel: number; linked: string | null;
-  creditNote: { creditFils: number; paidFils: number; leavesCreditFils: number } | null;
+  /**
+   * An issued invoice: what its credit note credits, what's paid on it, the most that can be refunded in the same
+   * action, how it was last paid, whether the customer is walk-in, and its date (a refund can't be dated before it).
+   */
+  creditNote: {
+    creditFils: number; paidFils: number; leavesCreditFils: number; refundableFils: number; lastMethod: string | null; walkIn: boolean; invoiceDate: string;
+  } | null;
+  /** An issued invoice: its shelf parts that go back on the shelf unless unticked. */
+  invoiceParts: { lineId: string; description: string; qty: number }[];
   writeOff: { fils: number; bought: { description: string; qty: number }[] } | null;
 }
 
@@ -102,7 +116,7 @@ export interface DocumentFull {
    * (qty > 0 off it, < 0 back on it).
    */
   reissueOf?: { id: string; number: string; customerId: string; customerName: string } | null;
-  reissuedAs?: { id: string; number: string } | null;
+  reissuedAs?: { id: string; number: string; cancelled: boolean } | null;
   heldFils?: number;
   stockChanges?: { partId: string; name: string; qty: number }[];
   /** A cancelled invoice that can be re-issued again (POST /api/documents/:id/reissue) by this user. */
@@ -123,6 +137,8 @@ export interface DocumentFull {
   /** Invoices: issued credit notes against it, and what's still owed after them and payments. */
   creditedFils?: number; owedFils?: number; customerBalanceFils?: number;
   creditNotes?: { id: string; number: string; grossFils: number }[];
+  /** An issued credit note: what can still be refunded against it, and its refunds so far. */
+  refundableFils?: number; refunds?: { id: string; number: string; amountFils: number; method: string }[];
   customer: Customer; vehicle: Vehicle | null; source: DocRef | null; derived: DocRef | null;
   lines: DocLine[];
   /** Estimates: the version (EST-00012-1 is 1), the client's approval as recorded, the job card it's for, earlier versions. */
@@ -264,6 +280,8 @@ export interface ReceiptAllocation { id: string; documentId: string; number: str
 export interface Receipt {
   id: string; number: string; customerId: string; customerName: string; amountFils: number; method: string; reference: string | null;
   chequeDate: string | null; receivedAt: string; createdBy: string | null; allocations: ReceiptAllocation[]; allocatedFils: number; unallocatedFils: number;
+  /** A refund: why, and the invoice or credit note it's for. */
+  reason?: string | null; documentId?: string | null; documentNumber?: string | null;
 }
 
 export type AgingBucket = "current" | "1-30" | "31-60" | "61-90" | "90+";

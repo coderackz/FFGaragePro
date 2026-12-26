@@ -42,7 +42,8 @@
     "e2e:archive": "playwright test -c playwright.archive.config.ts",
     "e2e:dates": "playwright test -c playwright.dates.config.ts",
     "e2e:booksedit": "playwright test -c playwright.booksedit.config.ts",
-    "e2e:poparts": "playwright test -c playwright.poparts.config.ts"
+    "e2e:poparts": "playwright test -c playwright.poparts.config.ts",
+    "e2e:refund": "playwright test -c playwright.refund.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

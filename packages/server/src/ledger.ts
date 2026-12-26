@@ -90,6 +90,16 @@ export function heldCreditFils(db: Db, customerId: string): number {
   )!.v;
 }
 
+/** The open corrected drafts holding a customer's money (same rule as heldCreditFils), oldest first. */
+export function heldDrafts(db: Db, customerId: string): { id: string; number: string; heldFils: number }[] {
+  return db.all<{ id: string; number: string; heldFils: number }>(
+    `SELECT d.id, d.number, d.held_fils AS heldFils FROM documents d JOIN documents o ON o.id = d.reissue_of
+     WHERE o.customer_id = ? AND d.type = 'invoice' AND d.status = 'draft' AND d.cancelled_at IS NULL AND d.held_fils > 0
+     ORDER BY d.created_at, d.rowid`,
+    [customerId],
+  );
+}
+
 /** Credit less what is held for a corrected draft; never below 0. */
 export const availableOf = (creditFils: number, heldFils: number) => Math.max(creditFils - heldFils, 0);
 

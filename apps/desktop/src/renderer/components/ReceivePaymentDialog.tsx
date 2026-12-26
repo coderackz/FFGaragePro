@@ -5,7 +5,7 @@ import { get, post } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatAED, formatDate, PAYMENT_LABELS } from "../lib/format";
 import type { Customer, DocumentSummary, Receipt } from "../lib/types";
-import { printReceipt } from "../print/print";
+import { printReceipt, printRefundVoucher } from "../print/print";
 import { afterAction, receiptRequest } from "../messages/triggers";
 import { Button, Field, Input, Modal, MoneyInput, Select, Spinner } from "./ui";
 
@@ -21,12 +21,17 @@ async function openInvoices(customerId: string): Promise<Open[]> {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.issuedAt.localeCompare(b.issuedAt));
 }
 
+/** A refund for one credit note: at most what can still be refunded against it; its reason to start with. */
+export interface RefundFor { id: string; number: string; refundableFils: number; reason?: string | null }
+
 /**
  * Customer page money actions. receive: a payment split across invoices (oldest due first, editable); what isn't
- * put against an invoice is kept as credit. allocate: put existing credit against invoices. refund: pay credit out.
+ * put against an invoice is kept as credit. allocate: put existing credit against invoices. refund: pay credit out
+ * (from a credit note's screen, `forDocument`: linked to it and capped at what it can still refund), with a voucher.
+ * Use credit and refunds use only the credit that isn't held for a corrected draft.
  */
-export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
-  customer: Customer; mode: Mode | null; onClose: () => void; onDone: () => void;
+export function ReceivePaymentDialog({ customer, mode, forDocument, onClose, onDone }: {
+  customer: Customer; mode: Mode | null; forDocument?: RefundFor | null; onClose: () => void; onDone: () => void;
 }) {
   const { garage, settings, can } = useAuth();
   const [invoices, setInvoices] = useState<Open[] | null>(null);
@@ -37,14 +42,17 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
   const today = dubaiDate(new Date().toISOString());
   const [day, setDay] = useState(today);
   const [split, setSplit] = useState<Record<string, number>>({});
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const credit = customer.creditFils ?? 0;
+  const available = customer.availableCreditFils ?? customer.creditFils ?? 0;
+  const credit = forDocument ? Math.min(forDocument.refundableFils, available) : available;
 
   useEffect(() => {
     if (!mode) return;
     setInvoices(null);
     setReference("");
     setChequeDate("");
+    setReason(forDocument?.reason ?? "");
     setDay(dubaiDate(new Date().toISOString()));
     setMethod(mode === "refund" ? "cash" : "bank_transfer");
     void openInvoices(customer.id).then((invoicesOnly) => {
@@ -58,7 +66,7 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
       setAmount(start);
       setSplit(oldestFirst(start, list));
     });
-  }, [mode, customer.id, credit]);
+  }, [mode, customer.id, credit, forDocument?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allocated = useMemo(() => Object.values(split).reduce((s, v) => s + v, 0), [split]);
   const kept = amount - allocated;
@@ -78,8 +86,11 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
       } else if (mode === "refund") {
         const { receipt } = await post<{ receipt: Receipt }>("/api/receipts", {
           customerId: customer.id, amountFils: -amount, method, reference, receivedAt: timeForDay(day || today, new Date().toISOString()),
+          ...(reason.trim() ? { reason: reason.trim() } : {}), ...(forDocument ? { documentId: forDocument.id } : {}),
         });
-        toast.success(`Refund ${receipt.number} saved`, { action: { label: "Print", onClick: () => void printReceipt(receipt, garage!, settings ?? DEFAULT_SETTINGS, "print") } });
+        toast.success(`Refund ${receipt.number} saved`, {
+          duration: 20_000, action: { label: "Print voucher", onClick: () => void printRefundVoucher(receipt, garage!, settings ?? DEFAULT_SETTINGS) },
+        });
       } else {
         await allocateCredit(customer.id, allocations);
         toast.success("Credit put against invoices");
@@ -93,7 +104,7 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
     }
   };
 
-  const title = mode === "receive" ? "Receive payment" : mode === "allocate" ? "Use credit" : "Refund credit";
+  const title = mode === "receive" ? "Receive payment" : mode === "allocate" ? "Use credit" : forDocument ? `Refund ${forDocument.number}` : "Refund credit";
   const action = mode === "receive" ? `Save ${formatAED(amount)}` : mode === "allocate" ? `Use ${formatAED(allocated)}` : `Refund ${formatAED(amount)}`;
   const disabled = !invoices || amount <= 0 || !!tooMuch || (mode !== "receive" && amount > credit) || (mode === "allocate" && allocated <= 0);
   return (
@@ -101,7 +112,12 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={disabled} onClick={() => void submit()}>{action}</Button></>}>
       {!invoices ? <Spinner /> : (
         <div className="space-y-4">
-          {mode !== "receive" && <div className="rounded-md bg-zinc-50 px-3 py-2 text-sm">Credit available: <b className="tabular">{formatAED(credit)}</b></div>}
+          {mode !== "receive" && (
+            <div className="rounded-md bg-zinc-50 px-3 py-2 text-sm">
+              {forDocument ? <>Can be refunded on {forDocument.number}: </> : "Credit available: "}<b className="tabular">{formatAED(credit)}</b>
+              {!forDocument && !!customer.heldCreditFils && <span className="text-zinc-600"> · {formatAED(customer.heldCreditFils)} held for a corrected draft</span>}
+            </div>
+          )}
           {mode !== "allocate" && (
             <div className="grid grid-cols-2 gap-4">
               <Field label="Amount (AED)">
@@ -118,6 +134,11 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
               <Field label="Reference" hint="Transfer, card slip or cheque number">
                 <Input value={reference} onChange={(e) => setReference(e.target.value)} aria-label="Reference" />
               </Field>
+              {mode === "refund" && (
+                <Field label="Reason" hint="Printed on the refund voucher" className="col-span-2">
+                  <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-label="Reason" />
+                </Field>
+              )}
               {method === "cheque" && mode === "receive" && (
                 <Field label="Cheque date"><Input type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} aria-label="Cheque date" /></Field>
               )}
@@ -142,7 +163,7 @@ export function ReceivePaymentDialog({ customer, mode, onClose, onDone }: {
           )}
           {mode === "receive" && kept > 0 && <div className="text-sm text-zinc-700">Kept as credit: <b className="tabular">{formatAED(kept)}</b></div>}
           {tooMuch && <div className="text-sm text-red-700">That's more than an invoice owes, or more than the payment.</div>}
-          {mode !== "receive" && amount > credit && <div className="text-sm text-red-700">That's more than the customer's credit.</div>}
+          {mode !== "receive" && amount > credit && <div className="text-sm text-red-700">{forDocument ? `That's more than can be refunded on ${forDocument.number}.` : "That's more than the customer's credit."}</div>}
         </div>
       )}
     </Modal>

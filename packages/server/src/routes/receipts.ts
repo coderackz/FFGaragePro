@@ -46,7 +46,8 @@ export function receiptOut(db: Db, id: string) {
   return {
     id: r.id, number: r.number, customerId: r.customer_id, customerName: r.customer_name,
     amountFils: r.amount_fils, method: r.method,
-    reference: r.reference, chequeDate: r.cheque_date, reason: r.reason, documentId: r.document_id, receivedAt: r.received_at, createdBy: r.created_by_name,
+    reference: r.reference, chequeDate: r.cheque_date, reason: r.reason, documentId: r.document_id,
+    documentNumber: r.document_id ? numberOf(db, r.document_id) : null, receivedAt: r.received_at, createdBy: r.created_by_name,
     allocations: allocations.map((a) => ({ id: a.id, documentId: a.document_id, number: a.number, amountFils: a.amount_fils, createdAt: a.created_at })),
     allocatedFils: allocated,
     unallocatedFils: r.amount_fils > 0 ? r.amount_fils - allocated : 0,

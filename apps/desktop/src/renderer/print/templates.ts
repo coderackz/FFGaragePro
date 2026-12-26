@@ -383,6 +383,27 @@ export function renderReceiptHtml(r: Receipt, garage: Garage, settings: Settings
   <footer><span>${esc(r.number)} · printed ${date(new Date().toISOString())}</span><span>Powered by Fleetfix Garage Pro</span></footer>`);
 }
 
+/**
+ * A refund voucher for the customer to sign: the refund's number and date, who it's paid to, the amount in figures
+ * and words, how it was paid, why, and the invoice or credit note it's for. Same page as a receipt.
+ */
+export function renderRefundVoucherHtml(r: Receipt, garage: Garage, settings: Settings): string {
+  const title = `<div class="title"><div class="en">REFUND VOUCHER</div>
+    <div class="num">${esc(r.number)}</div><div class="meta">Date: ${date(r.receivedAt)}</div></div>`;
+  const how = [METHOD[r.method] ?? r.method, r.reference].filter(Boolean).join(" · ");
+  const detail = (label: string, value: string | null | undefined) => (value ? `<tr><td class="b" style="width:45mm">${label}</td><td>${esc(value)}</td></tr>` : "");
+  return shell(`Refund voucher ${r.number}`, `
+  ${garageHeader(garage, settings, title)}
+  <div class="parties"><div class="party"><h3>Paid to</h3><div class="main">${esc(r.customerName)}</div></div>
+    <div class="party"><h3>Amount</h3><div class="amount">AED ${money(Math.abs(r.amountFils))}</div><div class="line">${esc(how)}</div></div></div>
+  ${wordsBlock(r.amountFils)}
+  <table class="items" style="margin-top:4mm"><tbody>
+    ${detail("Voucher number", r.number)}${detail("Method", how)}${detail("For", r.documentNumber)}${detail("Reason", r.reason)}
+  </tbody></table>
+  <div class="sigs two"><div><span></span>Received by (customer)</div>${garageSignature(garage, settings)}</div>
+  <footer><span>${esc(r.number)} · printed ${date(new Date().toISOString())}</span><span>Powered by Fleetfix Garage Pro</span></footer>`);
+}
+
 const AGING_LABELS: Record<AgingBucket, string> = { current: "Current", "1-30": "1–30 days", "31-60": "31–60 days", "61-90": "61–90 days", "90+": "Over 90 days" };
 
 /** Statement of account for a date range: brought forward, each entry with a running balance, carried forward, aging. */

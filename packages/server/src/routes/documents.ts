@@ -540,9 +540,13 @@ export function documentRoutes(
         "SELECT o.id, o.number, o.customer_id AS customerId, c.name AS customerName FROM documents o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?", [d.reissue_of],
       ) ?? null
       : null;
-    const reissuedAs = d.type === "invoice"
-      ? db.get<{ id: string; number: string }>("SELECT id, number FROM documents WHERE reissue_of = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [id]) ?? null
-      : null;
+    // A live corrected invoice before a cancelled one (a cancelled corrected draft is said to be cancelled).
+    const reissued = d.type === "invoice"
+      ? db.get<{ id: string; number: string; cancelled: number }>(
+        "SELECT id, number, cancelled_at IS NOT NULL AS cancelled FROM documents WHERE reissue_of = ? ORDER BY cancelled_at IS NOT NULL, created_at DESC, rowid DESC LIMIT 1", [id],
+      )
+      : undefined;
+    const reissuedAs = reissued ? { id: reissued.id, number: reissued.number, cancelled: !!reissued.cancelled } : null;
     return {
       id: d.id, type: d.type, number: d.number, status: d.status, odometer: d.odometer, notes: d.notes,
       issuedAt: d.issued_at, createdAt: d.created_at, updatedAt: d.updated_at, createdBy,
@@ -1321,8 +1325,9 @@ export function documentRoutes(
       }
       // The money held for a corrected invoice goes against it; what's left over is refunded or stays as credit.
       settleHeldCredit(db, d.id, user);
+      let refundId: string | null = null;
       if (difference) {
-        recordReceipt(db, numbers, {
+        refundId = recordReceipt(db, numbers, {
           customerId: d.customer_id, amountFils: -difference.refund.amountFils, method: difference.refund.method, reference: null,
           receivedAt: timeForDay(difference.refund.date, now()), reason: `Difference on re-issue of ${difference.oldNumber}`, documentId: d.id,
         }, user, refundReserved);
@@ -1332,9 +1337,9 @@ export function documentRoutes(
       }
       if (day !== dubaiDate(t)) audit(db, { action: "document.dated", entity: "document", entityId: d.id, after: { document: d.number, date: day }, userId: user.id });
       const order = outOfOrder(d, day);
-      return { ...limit, warning: [moved, limit.warning, order].filter(Boolean).join(" ") || undefined };
+      return { ...limit, refundId, warning: [moved, limit.warning, order].filter(Boolean).join(" ") || undefined };
     });
-    return { document: full(req.params.id, user), ...(result.warning ? { warning: result.warning } : {}) };
+    return { document: full(req.params.id, user), ...(result.warning ? { warning: result.warning } : {}), ...(result.refundId ? { refundId: result.refundId } : {}) };
   });
 
   type SourceLine = {
@@ -1799,6 +1804,7 @@ export function documentRoutes(
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
     const refundReserved = refund ? await reserveNumber(numbers, "receipt") : null;
     const draftReserved = reissue ? await reserveNumber(numbers, "invoice") : null;
+    let refundId: string | null = null;
     const correctedId = db.tx(() => {
       // What was paid on it before its credit note frees the money (a re-issue holds that for the corrected draft).
       const paidFils = getDoc(req.params.id)!.paid_fils;
@@ -1809,13 +1815,14 @@ export function documentRoutes(
         : input.noReturnLineIds;
       return cancelDocument(db, req.params.id, input, user,
         () => credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true, noReturnLineIds }, user, reserved) : null,
-        refund ? () => recordReceipt(db, numbers, {
+        refund ? () => (refundId = recordReceipt(db, numbers, {
           customerId: inv.customer_id, amountFils: -refund.amountFils, method: refund.method, reference: null, receivedAt: timeForDay(refund.date, now()),
           reason: input.remark, documentId: inv.id,
-        }, user, refundReserved) : undefined,
+        }, user, refundReserved)) : undefined,
         reissue ? () => correctedDraft(getDoc(req.params.id)!, paidFils, copy, user, draftReserved) : undefined);
     });
-    return { document: full(req.params.id, user), correctedId };
+    // The refund's receipt, for its voucher.
+    return { document: full(req.params.id, user), correctedId, refundId };
   });
 
   return { full };

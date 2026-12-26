@@ -287,3 +287,22 @@ describe("used parts on prints", () => {
     }
   });
 });
+
+describe("refund voucher", () => {
+  it("names the refund, the customer, the amount in words, the method, the reason and the document; the customer signs", () => {
+    const html = T.renderRefundVoucherHtml({
+      id: "r1", number: "RCT-00006", customerId: "c1", customerName: "Cash <counter>", amountFils: -3022, method: "cash", reference: null, chequeDate: null,
+      receivedAt: "2026-12-26T08:00:00.000Z", createdBy: null, allocatedFils: 0, unallocatedFils: 0, allocations: [],
+      reason: "Customer changed mind", documentId: "d1", documentNumber: "INV-00012",
+    }, SAMPLE_GARAGE, settings());
+    expect(html).toContain("<title>Refund voucher RCT-00006</title>");
+    expect(html).toContain("REFUND VOUCHER");
+    expect(html).toContain("Cash &lt;counter&gt;");
+    expect(html).toContain("AED 30.22");
+    expect(html).toContain(amountInWords(3022));
+    expect(html).toContain("Customer changed mind");
+    expect(html).toContain("INV-00012");
+    expect(html).toContain("Received by (customer)");
+    expect(html).toContain(`For ${SAMPLE_GARAGE.name}`);
+  });
+});

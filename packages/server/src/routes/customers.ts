@@ -3,7 +3,7 @@ import { z } from "zod";
 import { can, customerSchema, dubaiDate, MAKE_NAMES, modelsOf, nameKey, samePlate, similarPlate, VEHICLE_FILE_KINDS, vehicleFileSchema, vehicleSchema, type CustomerInput, type VehicleFileKind } from "@ffgp/shared";
 import { audit } from "../audit";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
-import { customerBalance, availableOf, customerLedger, heldCreditFils } from "../ledger";
+import { customerBalance, availableOf, customerLedger, heldCreditFils, heldDrafts } from "../ledger";
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors";
 import { resolveAddress, saveAddress, sentAddress, shownAddress, type AddressRow } from "../address";
@@ -90,7 +90,7 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     if (!c) throw notFound("Customer not found");
     const vehicles = db.all<VehicleRow>("SELECT * FROM vehicles WHERE customer_id = ? ORDER BY plate", [c.id]);
     return {
-      customer: { ...customerWithBalance(db, c), hasHistory: customerHistory(db, c.id), openWork: openWork(db, { customerId: c.id }) },
+      customer: { ...customerWithBalance(db, c), heldFor: heldDrafts(db, c.id), hasHistory: customerHistory(db, c.id), openWork: openWork(db, { customerId: c.id }) },
       vehicles: vehicles.map((v) => ({ ...vehicleOut(v), hasHistory: vehicleHistory(db, v.id), openWork: openWork(db, { vehicleId: v.id }) })),
     };
   });

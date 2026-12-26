@@ -1,13 +1,14 @@
 import { addDays, DEFAULT_SETTINGS, dubaiDate } from "@ffgp/shared";
 import { Banknote, FileDown, Printer, Send, Undo2, WalletCards } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatAED, formatDate, PAYMENT_LABELS } from "../lib/format";
 import type { Customer, Receipt, Statement } from "../lib/types";
 import { useApi } from "../lib/useApi";
-import { printReceipt, printStatement } from "../print/print";
+import { printReceipt, printRefundVoucher, printStatement } from "../print/print";
 import { askToSend, statementRequest } from "../messages/triggers";
 import { ReceivePaymentDialog } from "./ReceivePaymentDialog";
 import { Badge, Button, Card, Field, Input, Table } from "./ui";
@@ -22,6 +23,8 @@ export function AccountCard({ customer, onChanged }: { customer: Customer; onCha
   const receipts = useApi<{ receipts: Receipt[] }>(`/api/receipts?customerId=${customer.id}`);
   const balance = customer.balanceFils ?? 0;
   const credit = customer.creditFils ?? 0;
+  // What Use credit and Refund can use: the credit not held for a corrected draft.
+  const available = customer.availableCreditFils ?? credit;
   const terms = customer.creditAllowed ? `${customer.termsDays ?? settings?.credit.defaultTermsDays ?? 30} days` : "Cash (due on the day)";
 
   const statement = async (mode: "pdf" | "print") => {
@@ -50,8 +53,8 @@ export function AccountCard({ customer, onChanged }: { customer: Customer; onCha
       <Card title="Account" className="col-span-3"
         actions={can("payments.record") && (
           <div className="flex gap-2">
-            {credit > 0 && <Button size="sm" icon={<WalletCards className="size-3.5" />} onClick={() => setMode("allocate")}>Use credit</Button>}
-            {credit > 0 && <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => setMode("refund")}>Refund</Button>}
+            {available > 0 && <Button size="sm" icon={<WalletCards className="size-3.5" />} onClick={() => setMode("allocate")}>Use credit</Button>}
+            {available > 0 && <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => setMode("refund")}>Refund</Button>}
             <Button size="sm" variant="primary" icon={<Banknote className="size-3.5" />} onClick={() => setMode("receive")}>Receive payment</Button>
           </div>
         )}>
@@ -68,7 +71,18 @@ export function AccountCard({ customer, onChanged }: { customer: Customer; onCha
             </div>
             <div><dt className="text-zinc-600">Terms</dt><dd>{terms}</dd></div>
             <div><dt className="text-zinc-600">Credit limit</dt><dd>{customer.creditLimitFils ? formatAED(customer.creditLimitFils) : "No limit"}</dd></div>
-            {credit > 0 && <div className="col-span-2"><dt className="text-zinc-600">Unused payments (credit)</dt><dd className="tabular">{formatAED(credit)}</dd></div>}
+            {credit > 0 && (
+              <div className="col-span-2">
+                <dt className="text-zinc-600">Unused payments (credit)</dt>
+                <dd className="tabular">{formatAED(credit)}</dd>
+                {(customer.heldFor ?? []).map((h) => (
+                  <dd key={h.id} className="text-zinc-600" data-testid="held-for">
+                    {formatAED(h.heldFils)} held for <Link to={`/documents/${h.id}`} className="font-mono text-brand-700 hover:underline">{h.number}</Link> (corrected draft)
+                  </dd>
+                ))}
+                {!customer.heldFor && !!customer.heldCreditFils && <dd className="text-zinc-600">{formatAED(customer.heldCreditFils)} held for a corrected draft</dd>}
+              </div>
+            )}
           </dl>
           <div>
             <div className="mb-2 text-sm font-medium text-zinc-900">Statement of account</div>
@@ -94,10 +108,13 @@ export function AccountCard({ customer, onChanged }: { customer: Customer; onCha
             { header: "Number", cell: (r) => <span className="font-mono font-medium">{r.number}</span> },
             { header: "Date", cell: (r) => formatDate(r.receivedAt) },
             { header: "Method", cell: (r) => [PAYMENT_LABELS[r.method] ?? r.method, r.reference].filter(Boolean).join(" · ") },
-            { header: "Against", cell: (r) => r.allocations.filter((a) => a.amountFils > 0).map((a) => a.number).join(", ") || (r.amountFils < 0 ? "Refund" : "—") },
+            { header: "Against", cell: (r) => r.allocations.filter((a) => a.amountFils > 0).map((a) => a.number).join(", ") || (r.amountFils < 0 ? (r.documentNumber ? `Refund for ${r.documentNumber}` : "Refund") : "—") },
             { header: "Amount", cell: (r) => formatAED(r.amountFils), align: "right" },
             { header: "On account", cell: (r) => (r.unallocatedFils ? formatAED(r.unallocatedFils) : ""), align: "right" },
-            { header: "", cell: (r) => <Button size="sm" variant="ghost" icon={<Printer className="size-3.5" />} aria-label={`Print ${r.number}`} onClick={() => void printReceipt(r, garage!, settings ?? DEFAULT_SETTINGS, "print")} /> },
+            { header: "", cell: (r) => (
+              <Button size="sm" variant="ghost" icon={<Printer className="size-3.5" />} aria-label={r.amountFils < 0 ? `Print voucher ${r.number}` : `Print ${r.number}`}
+                onClick={() => void (r.amountFils < 0 ? printRefundVoucher(r, garage!, settings ?? DEFAULT_SETTINGS) : printReceipt(r, garage!, settings ?? DEFAULT_SETTINGS, "print"))} />
+            ) },
           ]}
         />
       </Card>

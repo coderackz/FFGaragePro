@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { checkEmail, checkOdometer, checkPhone, checkPlate, checkTrn, checkYear, EMPTY_ADDRESS, filsToInput, parseAED, type VehicleFileKind } from "@ffgp/shared";
+import { checkEmail, checkOdometer, checkPhone, checkPlate, checkTrn, checkYear, EMPTY_ADDRESS, filsToInput, isWalkInName, parseAED, type VehicleFileKind } from "@ffgp/shared";
 import { patch, post, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { Customer, Vehicle } from "../lib/types";
@@ -27,9 +27,14 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
   const canCredit = can("payments.record");
   const [form, setForm] = useState(emptyCustomer);
   const [credit, setCredit] = useState(emptyCredit);
+  // A walk-in (counter) customer: a new one named Cash, Walk-in… starts ticked, until the tick is changed by hand.
+  const [walkIn, setWalkIn] = useState(false);
+  const [walkInTouched, setWalkInTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
+    setWalkIn(customer ? !!customer.walkIn : isWalkInName(initialName ?? ""));
+    setWalkInTouched(false);
     setForm(customer
       ? {
           kind: customer.kind, name: customer.name, phone: customer.phone ?? "", email: customer.email ?? "", trn: customer.trn ?? "", addressParts: customer.addressParts ?? EMPTY_ADDRESS,
@@ -49,11 +54,11 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
     if (problem) return void toast.error(problem);
     const body = canCredit
       ? {
-          ...form, creditAllowed: credit.creditAllowed, creditLimitFils: credit.creditLimitFils,
+          ...form, walkIn, creditAllowed: credit.creditAllowed, creditLimitFils: credit.creditLimitFils,
           termsDays: credit.termsDays.trim() ? Number(credit.termsDays) : null, discountPct: credit.discountPct.trim() ? Number(credit.discountPct) : 0,
           lpoRequired: credit.lpoRequired, openingBalanceFils: opening, openingBalanceDate: opening ? credit.openingBalanceDate || null : null,
         }
-      : form;
+      : { ...form, walkIn };
     setBusy(true);
     try {
       const res = customer ? await patch<{ customer: Customer }>(`/api/customers/${customer.id}`, body) : await post<{ customer: Customer }>("/api/customers", body);
@@ -89,7 +94,11 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
           </Select>
         </Field>
         <Field label={form.kind === "company" ? "Company name" : "Full name"}>
-          <Input {...f("name")} required autoFocus />
+          <Input value={form.name} required autoFocus onChange={(e) => {
+            const name = e.target.value;
+            setForm((x) => ({ ...x, name }));
+            if (!customer && !walkInTouched) setWalkIn(isWalkInName(name));
+          }} />
         </Field>
         <PhoneField label="Mobile / phone" before={customer?.phone} {...box("phone")} />
         <EmailField label="Email" before={customer?.email} {...box("email")} />
@@ -100,6 +109,13 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
         <Field label="Notes" className="col-span-2">
           <Textarea {...f("notes")} rows={2} className="min-h-0" />
         </Field>
+        <label className="col-span-2 flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={walkIn} onChange={(e) => { setWalkIn(e.target.checked); setWalkInTouched(true); }} className="mt-0.5 size-4 accent-zinc-900" aria-label="Walk-in (counter) customer" />
+          <span>
+            <span className="block font-medium text-zinc-900">Walk-in (counter) customer</span>
+            <span className="block text-zinc-600">Pays at the counter. A cancelled invoice is refunded, never left as credit.</span>
+          </span>
+        </label>
         {canCredit && (
           <div className="col-span-2 rounded-lg border border-zinc-200 p-3" data-testid="credit-terms">
             <button

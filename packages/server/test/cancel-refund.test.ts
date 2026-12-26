@@ -52,6 +52,9 @@ describe("cancelling a paid invoice: what happens to the money", () => {
     const r = w.app.db.get<{ id: string; number: string; amount_fils: number; method: string; reason: string; document_id: string }>(
       "SELECT * FROM receipts WHERE amount_fils < 0")!;
     expect(r).toMatchObject({ amount_fils: -15750, method: "cash", reason: "Customer returned the car", document_id: inv.id });
+    // The window prints its voucher from the refund's receipt.
+    expect(res.body.refundId).toBe(r.id);
+    expect((await call(w.app, "GET", `/api/receipts/${r.id}`, w.owner)).body.receipt).toMatchObject({ reason: "Customer returned the car", documentNumber: inv.number });
     expect(w.entry(`receipt:${r.id}`)).toEqual([{ code: "1000", debit: 0, credit: 15750 }, { code: "1100", debit: 15750, credit: 0 }]);
     expect(w.app.db.get<{ narration: string }>("SELECT narration FROM journal_entries WHERE post_key = ?", [`receipt:${r.id}`])!.narration)
       .toBe(`Refund ${r.number} to Gulf Fleet LLC (${inv.number} cancelled)`);

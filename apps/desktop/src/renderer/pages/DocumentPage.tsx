@@ -29,7 +29,8 @@ import { canSignOnline, SigningLinkDialog, SigningLinkStatus } from "../componen
 import { VehicleCard } from "../components/document/VehicleCard";
 import { DocumentDates } from "../components/document/DocumentDates";
 import { useOwnerApproval } from "../components/OwnerApproval";
-import { printDocument, printProforma } from "../print/print";
+import { printDocument, printProforma, printRefundVoucher } from "../print/print";
+import { ReceivePaymentDialog } from "../components/ReceivePaymentDialog";
 import { MessageLog } from "../components/MessageLog";
 import { NoAccessPage } from "./NoAccessPage";
 import { afterAction, askToSend, documentRequest, receiptRequest } from "../messages/triggers";
@@ -135,6 +136,13 @@ function DocumentScreen() {
   const driverPhoneBefore = useRef("");
   const picked = useRef<{ customerId: string; plate?: string } | null>(null);
   const [paying, setPaying] = useState(false);
+  const [refunding, setRefunding] = useState(false);
+  // Issuing a corrected draft: what it moves on the shelf, then what's left over from the money held for it.
+  const [stockAsk, setStockAsk] = useState<StockAsk | null>(null);
+  const [leftAsk, setLeftAsk] = useState<LeftAsk | null>(null);
+  // A corrected draft's customer can be changed (its held money follows at issue).
+  const correctedRef = useRef(false);
+  correctedRef.current = !!doc?.reissueOf && doc.status === "draft" && !doc.cancelled;
   const [buyingUsed, setBuyingUsed] = useState<UsedPartRequest | null>(null);
   const [requesting, setRequesting] = useState<{ documentId: string; position: number; line: DocLine } | null>(null);
 
@@ -295,6 +303,7 @@ function DocumentScreen() {
     const lines = sentLines(d.lines);
     let id = docIdRef.current;
     const body = { vehicleId: d.vehicleId, odometer: d.odometer, notes: d.notes, lines, ...(type === "invoice" && id ? { lpoNumber: d.lpoNumber } : {}),
+      ...(id && correctedRef.current && d.customer ? { customerId: d.customer.id } : {}),
       ...(type === "jobcard" ? { driverName: d.driverName, driverPhone: d.driverPhone, promisedDate: d.promisedDate || null } : {}),
       ...(type === "estimate" ? { validUntil: d.validUntil || null } : {}),
       // A job card or estimate always has a date (left blank, it keeps the one it had); an invoice's blank is the issue day.
@@ -447,18 +456,55 @@ function DocumentScreen() {
     if (res.document.type === "jobcard") message("vehicle_received", res.document);
   });
 
+  /** A refund just recorded: its voucher, to print for the customer to sign. */
+  const offerVoucher = async (refundId: string) => {
+    const { receipt } = await get<{ receipt: Receipt }>(`/api/receipts/${refundId}`);
+    toast.success(`${formatAED(-receipt.amountFils)} refunded (${receipt.number})`, {
+      duration: 20_000,
+      action: { label: "Print voucher", onClick: () => void printRefundVoucher(receipt, garage!, settings ?? DEFAULT_SETTINGS) },
+    });
+  };
+
   const onIssue = () => run("issue", async () => {
     const id = await saveFirst();
     if (!id) return;
+    // A corrected draft, as saved now: what issuing it moves on the shelf, the money held for it, its customer.
+    const corrected = doc?.reissueOf ? (await get<{ document: DocumentFull }>(`/api/documents/${id}`)).document : null;
+    if (corrected) docQuery.setData({ document: corrected });
+    const old = corrected?.reissueOf ?? null;
+    const held = corrected?.heldFils ?? 0;
+    const move = corrected && old && corrected.customer.id !== old.customerId && held > 0
+      ? `${formatAED(held)} of credit will move from ${old.customerName} to ${corrected.customer.name}` : null;
+    const chosen = draftRef.current.docDate;
+    const dated = chosen && chosen !== dubaiDate(new Date().toISOString()) ? ` dated ${formatDay(chosen)}` : "";
+    let asked = false;
+    if (corrected?.stockChanges?.length) {
+      const ok = await new Promise<boolean>((resolve) => setStockAsk({ number: corrected.number, changes: corrected.stockChanges!, notice: move, dated, resolve }));
+      setStockAsk(null);
+      if (!ok) return;
+      asked = true;
+    }
     const ended = draftRef.current.lines.filter((l) => l.condition === "used" && warrantyState(l.warrantyUntil ?? null, dubaiDate(new Date().toISOString())) === "ended");
     for (const l of ended) {
       if (!window.confirm(`Warranty on ${l.description.trim()} ended on ${formatDay(l.warrantyUntil!)}. The invoice will print no warranty remaining.`)) return;
     }
-    const chosen = draftRef.current.docDate;
-    const dated = chosen && chosen !== dubaiDate(new Date().toISOString()) ? ` dated ${formatDay(chosen)}` : "";
-    if (!window.confirm(`Issue this tax invoice${dated}? After issuing, it can no longer be edited.`)) return;
+    // Less to pay than the money held for it: refund the difference or keep it as credit (a walk-in is refunded).
+    let difference: Difference | null = null;
+    const left = corrected && old ? held - corrected.totals.grossFils : 0;
+    if (corrected && old && left > 0) {
+      const { customer } = await get<{ customer: Customer }>(`/api/customers/${corrected.customer.id}`);
+      difference = await new Promise<Difference | null>((resolve) => setLeftAsk({
+        leftFils: left, oldNumber: old.number, customerName: corrected.customer.name, walkIn: !!customer.walkIn, notice: asked ? null : move,
+        minDate: chosen || dubaiDate(new Date().toISOString()), resolve,
+      }));
+      setLeftAsk(null);
+      if (!difference) return;
+      asked = true;
+    }
+    if (!asked && !window.confirm(`${move ? `${move}. ` : ""}Issue this tax invoice${dated}? After issuing, it can no longer be edited.`)) return;
     // Over the customer's credit limit: a warning, a refusal, or the Owner's approval (Settings → Customers & credit).
-    const issue = (a: unknown, promoOverride?: boolean) => post<{ document: DocumentFull; warning?: string }>(`/api/documents/${id}/issue`, { approval: a, promoOverride });
+    const issue = (a: unknown, promoOverride?: boolean) =>
+      post<{ document: DocumentFull; warning?: string; refundId?: string }>(`/api/documents/${id}/issue`, { approval: a, promoOverride, ...(difference ?? {}) });
     // Asked once: the credit-limit approval may run this again, with the answer kept.
     let promoOverride = false;
     const res = await approval.withApproval(async (a) => {
@@ -476,7 +522,15 @@ function DocumentScreen() {
     docQuery.setData({ document: res.document });
     toast.success(`${res.document.number} issued`);
     if (res.warning) toast.warning(res.warning);
+    if (res.refundId) await offerVoucher(res.refundId);
     message("invoice_issued", res.document);
+  });
+
+  /** A cancelled invoice with no live corrected one (none made, or its corrected draft cancelled): a new corrected draft of it. */
+  const onReissue = () => run("reissue", async () => {
+    const { id } = await post<{ id: string }>(`/api/documents/${doc!.id}/reissue`, {});
+    toast.success(`Corrected draft of ${doc!.number} made: fix it, then issue it`);
+    navigate(`/documents/${id}`);
   });
 
   const onApplyPromo = () => run("promo", async () => {
@@ -663,6 +717,12 @@ function DocumentScreen() {
               <span>Created {formatDateTime(doc.createdAt)}{doc.createdBy ? ` by ${doc.createdBy}` : ""}</span>
               {doc.source && <Link className="text-brand-700 hover:underline" to={`/documents/${doc.source.id}`}>{type === "credit_note" ? "credit for" : "from"} {doc.source.number}</Link>}
               {doc.derived && <Link className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline" to={`/documents/${doc.derived.id}`}>converted to {doc.derived.number} <ArrowRight className="size-3.5" /></Link>}
+              {doc.reissueOf && <Link className="text-brand-700 hover:underline" to={`/documents/${doc.reissueOf.id}`}>Corrects {doc.reissueOf.number}</Link>}
+              {doc.reissuedAs && (
+                <Link className="font-medium text-brand-700 hover:underline" to={`/documents/${doc.reissuedAs.id}`}>
+                  Re-issued as {doc.reissuedAs.number}{doc.reissuedAs.cancelled ? " (cancelled)" : ""}
+                </Link>
+              )}
               {doc.forJob && <Link className="text-brand-700 hover:underline" to={`/documents/${doc.forJob.id}`}>for {doc.forJob.number}</Link>}
               {doc.estimate && (
                 <Link className="inline-flex items-center gap-1.5 text-brand-700 hover:underline" to={`/documents/${doc.estimate.id}`} data-testid="job-estimate">
@@ -683,6 +743,10 @@ function DocumentScreen() {
                   <Button icon={<Send className="size-4" />} busy={busy === "send"} onClick={onSend}>Send</Button>
                 )}
               </>
+            )}
+            {doc?.canReissue && <Button busy={busy === "reissue"} onClick={onReissue}>Re-issue</Button>}
+            {doc && type === "credit_note" && (doc.refundableFils ?? 0) > 0 && can("payments.record") && (
+              <Button variant={customerDetail.data?.customer.walkIn ? "primary" : "secondary"} disabled={!customerDetail.data} onClick={() => setRefunding(true)}>Refund</Button>
             )}
             {doc && !doc.cancelled && (<>
             {doc && MANUAL[type].includes(doc.status) && can(docAction(type, "edit")) && (
@@ -764,7 +828,7 @@ function DocumentScreen() {
               <Field label="Customer">
                 <CustomerPicker
                   value={draft.customer}
-                  disabled={!isNew}
+                  disabled={!isNew && !(correctedRef.current && editable)}
                   onChange={(c, plate) => {
                     // The same customer again: nothing to load, and the vehicle stays unless a plate picked another.
                     if (c && c.id === draft.customer?.id && customerDetail.data?.customer.id === c.id) {
@@ -998,6 +1062,29 @@ function DocumentScreen() {
               </ul>
             </Card>
           )}
+          {type === "credit_note" && doc && !!doc.refunds?.length && (
+            <Card title="Refunds" padded={false}>
+              <ul className="divide-y divide-zinc-100" data-testid="refunds">
+                {doc.refunds.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm">
+                    <span className="min-w-0"><span className="font-mono font-medium">{r.number}</span> · {PAYMENT_LABELS[r.method] ?? r.method}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="tabular font-medium whitespace-nowrap">{formatAED(-r.amountFils)}</span>
+                      <Button size="sm" variant="ghost" busy={busy === `voucher-${r.id}`} onClick={() => run(`voucher-${r.id}`, async () => {
+                        const { receipt } = await get<{ receipt: Receipt }>(`/api/receipts/${r.id}`);
+                        await printRefundVoucher(receipt, garage!, settings ?? DEFAULT_SETTINGS);
+                      })}>Voucher</Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {isInvoice && doc?.status === "draft" && doc.reissueOf && !!doc.heldFils && !doc.cancelled && (
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-800" data-testid="held-credit">
+              {formatAED(doc.heldFils)} paid on {doc.reissueOf.number} is held for this invoice. It goes against it when it's issued.
+            </div>
+          )}
           {isInvoice && doc?.status === "draft" && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               This invoice is a <b>draft</b>. Issue it to give it to the customer and take payments. Issued invoices can't be edited.
@@ -1051,6 +1138,13 @@ function DocumentScreen() {
       {doc && type === "estimate" && <SigningLinkDialog doc={doc} garage={garage} settings={settings ?? DEFAULT_SETTINGS} open={linking} onClose={() => setLinking(false)} onDone={(d) => docQuery.setData({ document: d })} />}
       {doc && type === "jobcard" && <QcDialog number={doc.number} result={qc} busy={busy === "step:qc_passed" || busy === "step:qc_failed"} onClose={() => setQc(null)} onSave={(note) => onStep(qc === "failed" ? "qc_failed" : "qc_passed", note)} />}
       {doc && <CancelDialog doc={doc} open={cancelling} onClose={() => setCancelling(false)} onDone={() => void docQuery.reload()} />}
+      {doc && type === "credit_note" && customerDetail.data && (
+        <ReceivePaymentDialog customer={customerDetail.data.customer} mode={refunding ? "refund" : null} onClose={() => setRefunding(false)}
+          forDocument={{ id: doc.id, number: doc.number, refundableFils: doc.refundableFils ?? 0, reason: doc.reason }}
+          onDone={() => { void docQuery.reload(); void customerDetail.reload(); }} />
+      )}
+      <StockChangesDialog ask={stockAsk} />
+      <LeftOverDialog ask={leftAsk} canRefund={can("payments.record")} />
       {doc && isInvoice && <CreditNoteDialog invoice={doc} open={crediting} onClose={() => setCrediting(false)} onDone={(cn) => navigate(`/documents/${cn.id}`)} />}
     </>
   );
@@ -1131,6 +1225,80 @@ function PaymentModal({ open, doc, onClose, onPaid }: { open: boolean; doc: Docu
         </Field>
       </div>
       {amount > doc.balanceFils && <div className="mt-3 text-sm text-red-700">That's more than the balance due.</div>}
+    </Modal>
+  );
+}
+
+/** Issuing a corrected draft moves only the difference on the shelf: asked first. */
+interface StockAsk { number: string; changes: { partId: string; name: string; qty: number }[]; notice: string | null; dated: string; resolve: (ok: boolean) => void }
+/** What happens to the money held for a corrected draft beyond its total. */
+type Difference = { difference: "credit" } | { difference: "refund"; refund: { amountFils: number; method: string; date: string } };
+interface LeftAsk {
+  leftFils: number; oldNumber: string; customerName: string; walkIn: boolean; notice: string | null; minDate: string; resolve: (d: Difference | null) => void;
+}
+
+function StockChangesDialog({ ask }: { ask: StockAsk | null }) {
+  const off = ask?.changes.filter((c) => c.qty > 0) ?? [];
+  const back = ask?.changes.filter((c) => c.qty < 0) ?? [];
+  return (
+    <Modal open={!!ask} onClose={() => ask?.resolve(false)} title={ask ? `Issuing ${ask.number} will` : ""} width="max-w-md"
+      footer={<><Button onClick={() => ask?.resolve(false)}>Go back</Button><Button variant="primary" onClick={() => ask?.resolve(true)}>Issue</Button></>}>
+      {ask && (
+        <div className="space-y-3 text-sm">
+          {ask.notice && <p className="font-medium text-zinc-900">{ask.notice}.</p>}
+          <ul className="space-y-1" data-testid="stock-changes">
+            {off.map((c) => <li key={`off-${c.partId}`}>Take off the shelf: {c.name} ×{c.qty}</li>)}
+            {back.map((c) => <li key={`back-${c.partId}`}>Put back on the shelf: {c.name} ×{-c.qty}</li>)}
+          </ul>
+          <p className="text-zinc-600">Only what changed from the cancelled invoice moves. It's a tax invoice{ask.dated} once issued, and can't be edited.</p>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function LeftOverDialog({ ask, canRefund }: { ask: LeftAsk | null; canRefund: boolean }) {
+  const today = dubaiDate(new Date().toISOString());
+  const [method, setMethod] = useState<string>("cash");
+  const [day, setDay] = useState(today);
+  useEffect(() => {
+    if (!ask) return;
+    setMethod("cash");
+    setDay(dubaiDate(new Date().toISOString()));
+  }, [ask]);
+  const dayOk = !!day && day <= today && !!ask && day >= ask.minDate;
+  const refund = () => ask?.resolve({ difference: "refund", refund: { amountFils: ask.leftFils, method, date: day } });
+  return (
+    <Modal open={!!ask} onClose={() => ask?.resolve(null)} title={ask ? `${formatAED(ask.leftFils)} is left over from ${ask.oldNumber}` : ""} width="max-w-md"
+      footer={ask && (
+        <>
+          <Button onClick={() => ask.resolve(null)}>Go back</Button>
+          {!ask.walkIn && <Button onClick={() => ask.resolve({ difference: "credit" })}>Keep as credit</Button>}
+          {canRefund && <Button variant="primary" disabled={!dayOk} onClick={refund}>Refund it</Button>}
+        </>
+      )}>
+      {ask && (
+        <div className="space-y-3 text-sm">
+          {ask.notice && <p className="font-medium text-zinc-900">{ask.notice}.</p>}
+          <p className="text-zinc-700">
+            The corrected invoice comes to less than what was paid on {ask.oldNumber}. Refund the difference now, or keep it as credit for {ask.customerName}.
+          </p>
+          {canRefund ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Refund method">
+                <Select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Refund method">
+                  {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_LABELS[m]}</option>)}
+                </Select>
+              </Field>
+              <Field label="Refund date">
+                <Input type="date" value={day} min={ask.minDate} max={today} onChange={(e) => setDay(e.target.value)} aria-label="Refund date" />
+              </Field>
+            </div>
+          ) : (
+            <p className="text-zinc-600">You can't record payments{ask.walkIn ? ": a walk-in customer is refunded, so ask someone who can to issue it" : ", so it stays as credit"}.</p>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

@@ -75,7 +75,7 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect(old.cancelled).not.toBeNull();
     expect(old.cancelledBy).toEqual({ creditNote: "CN-00001" });
     const draft = await w.get(res.body.correctedId);
-    expect(old.reissuedAs).toEqual({ id: draft.id, number: draft.number });
+    expect(old.reissuedAs).toEqual({ id: draft.id, number: draft.number, cancelled: false });
     expect(draft.status).toBe("draft");
     expect(draft.number).not.toBe(inv.number);
     expect(draft.lines.map((l: { partId: string; qty: number; unitPriceFils: number }) => [l.partId, l.qty, l.unitPriceFils])).toEqual([[w.filter.id, 2, 5000]]);
@@ -119,6 +119,9 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     const res = await w.issue(draft.id, { difference: "refund", refund: { amountFils: 2100, method: "cash", date: today() } });
     expect(res.status).toBe(200);
     expect(res.body.document).toMatchObject({ status: "paid", heldFils: 0 });
+    // The refund's receipt, for its voucher, names the corrected invoice.
+    const voucher = (await call(w.app, "GET", `/api/receipts/${res.body.refundId}`, w.owner)).body.receipt;
+    expect(voucher).toMatchObject({ amountFils: -2100, documentId: draft.id, documentNumber: draft.number });
     const c = await w.balance();
     expect([c.balanceFils, c.creditFils]).toEqual([0, 0]);
     const r = w.app.db.get<{ amount_fils: number; method: string; document_id: string; reason: string }>("SELECT * FROM receipts WHERE amount_fils < 0")!;
@@ -312,10 +315,14 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     await w.pay(10500);
     const draft = await w.reissue(inv.id);
     expect((await w.balance()).availableCreditFils).toBe(0);
+    expect((await w.balance()).heldFor).toEqual([{ id: draft.id, number: draft.number, heldFils: 10500 }]);
     const res = await w.cancel(draft.id);
     expect(res.status).toBe(200);
     expect(res.body.document.heldFils).toBe(0);
     expect((await w.balance()).availableCreditFils).toBe(10500);
+    expect((await w.balance()).heldFor).toEqual([]);
+    // The invoice it corrected names it, cancelled.
+    expect((await w.get(inv.id)).reissuedAs).toEqual({ id: draft.id, number: draft.number, cancelled: true });
     expect((await w.get(job.id)).status).toBe("converted");
     expect(await w.shelf(w.filter.id)).toBe(8);
   });
@@ -335,6 +342,8 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     const res = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
     expect(res.status).toBe(200);
     const again = await w.get(res.body.id);
+    // The live corrected draft is named before the cancelled one.
+    expect((await w.get(inv.id)).reissuedAs).toEqual({ id: again.id, number: again.number, cancelled: false });
     expect(again).toMatchObject({ status: "draft", heldFils: 0, reissueOf: { id: inv.id }, source: { id: job.id }, stockChanges: [] });
     expect(again.lines.map((l: { partId: string; qty: number }) => [l.partId, l.qty])).toEqual([[w.filter.id, 2], [w.pads.id, 1]]);
     expect((await w.issue(again.id)).status).toBe(200);
@@ -354,6 +363,8 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     const res = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
     expect(res.status).toBe(200);
     const again = await w.get(res.body.id);
+    // The live corrected draft is named before the cancelled one.
+    expect((await w.get(inv.id)).reissuedAs).toEqual({ id: again.id, number: again.number, cancelled: false });
     expect(again.lines.map((l: { kind: string; qty: number }) => [l.kind, l.qty])).toEqual([["labour", 1], ["part", 1]]);
     expect(again.stockChanges).toEqual([]);
     expect((await w.issue(again.id)).status).toBe(200);

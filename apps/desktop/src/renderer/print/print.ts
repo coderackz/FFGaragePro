@@ -2,7 +2,7 @@ import type { Settings } from "@ffgp/shared";
 import { toast } from "sonner";
 import { post } from "../lib/api";
 import type { DocumentFull, Garage, PurchaseOrder, Receipt, Statement } from "../lib/types";
-import { renderBonusVoucherHtml, renderDocumentHtml, renderPayslipsHtml, renderSettlementHtml, type SettlementLetter, renderPurchaseOrderHtml, renderReceiptHtml, renderStatementHtml, type BonusVoucher, type Payslip } from "./templates";
+import { renderBonusVoucherHtml, renderDocumentHtml, renderPayslipsHtml, renderSettlementHtml, type SettlementLetter, renderPurchaseOrderHtml, renderReceiptHtml, renderRefundVoucherHtml, renderStatementHtml, type BonusVoucher, type Payslip } from "./templates";
 
 /** Prints or saves a document. An issued invoice's prints are counted: the second and later ones say COPY. */
 export async function printDocument(doc: DocumentFull, garage: Garage, settings: Settings, mode: "pdf" | "print"): Promise<void> {
@@ -25,6 +25,11 @@ export function printPurchaseOrder(po: PurchaseOrder, garage: Garage, settings: 
 
 export function printReceipt(r: Receipt, garage: Garage, settings: Settings, mode: "pdf" | "print"): Promise<void> {
   return printHtml(renderReceiptHtml(r, garage, settings), `${r.number} - ${r.customerName}`, mode);
+}
+
+/** The voucher a customer signs for a refund. */
+export function printRefundVoucher(r: Receipt, garage: Garage, settings: Settings, mode: "pdf" | "print" = "print"): Promise<void> {
+  return printHtml(renderRefundVoucherHtml(r, garage, settings), `Refund voucher ${r.number} - ${r.customerName}`, mode);
 }
 
 export function printStatement(
