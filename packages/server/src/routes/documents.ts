@@ -1568,6 +1568,8 @@ export function documentRoutes(
     const inv = getDoc(req.params.id)!;
     const issuedInvoice = inv.type === "invoice" && inv.status !== "draft";
     const credit = issuedInvoice && creditLeft(inv).length > 0;
+    // Parts left on the car must be lines of the invoice (before any number is taken).
+    if (issuedInvoice) checkNoReturn(inv, { noReturnLineIds: input.noReturnLineIds } as CreditNoteInput);
     // What happens to the money paid on an issued invoice (an unpaid one has none: `money` is ignored for it).
     // All the rules run before any number is reserved.
     let refund: z.infer<typeof refundSchema> | null = null;
@@ -1582,6 +1584,7 @@ export function documentRoutes(
         if (!input.refund) throw badRequest("Enter the refund amount, method and date");
         refund = input.refund;
         if (refund.amountFils > info.refundableFils) throw badRequest(`You can refund up to ${formatAED(info.refundableFils)}`);
+        if (info.walkIn && refund.amountFils < info.refundableFils) throw badRequest(`A walk-in customer can't be left with credit: refund all ${formatAED(info.refundableFils)}`);
         if (refund.date > dubaiDate(now())) throw badRequest("The payment date can't be in the future");
         if (refund.date < info.invoiceDate) throw badRequest(`A refund can't be dated before its invoice (${formatDay(info.invoiceDate)})`);
         checkNotLocked(db, refund.date);

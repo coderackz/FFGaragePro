@@ -3,7 +3,7 @@ import { audit } from "./audit";
 import type { SessionUser } from "./auth";
 import { now, type Db } from "./db";
 import { badRequest, forbidden, HttpError, notFound } from "./errors";
-import { availableCreditFils } from "./ledger";
+import { availableCreditAfterCancelFils } from "./ledger";
 import { reconcileDocumentStock } from "./stock";
 
 // Cancelling an estimate, job card or draft invoice: it stays, marked cancelled with a remark, who and when, and can no
@@ -69,7 +69,7 @@ function creditNoteOf(db: Db, id: string): NonNullable<CancelCheck["creditNote"]
   const walkIn = !!db.get<{ w: number }>("SELECT walk_in AS w FROM customers WHERE id = ?", [d.customer_id])?.w;
   return {
     creditFils: m.leftFils, paidFils: m.paidFils, leavesCreditFils: m.leavesCreditFils,
-    refundableFils: Math.min(m.paidFils, availableCreditFils(db, d.customer_id) + m.leavesCreditFils),
+    refundableFils: Math.min(m.paidFils, availableCreditAfterCancelFils(db, d.customer_id, id, m.leftFils)),
     lastMethod: last?.method ?? null, walkIn, invoiceDate: d.doc_date ?? dubaiDate(d.issued_at ?? now()),
   };
 }

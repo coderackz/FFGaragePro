@@ -88,6 +88,18 @@ export function heldCreditFils(db: Db, customerId: string): number {
 /** Credit less what is held for a corrected draft; never below 0. */
 export const availableOf = (creditFils: number, heldFils: number) => Math.max(creditFils - heldFils, 0);
 
+/**
+ * What the customer could use or have refunded once `invoiceId` is fully credited by a credit note for `leftFils`
+ * (its paid money then comes off the invoice into the account, where the oldest debt, the opening balance, takes
+ * it first): the same arithmetic as accountAsOf with the invoice owing nothing and the balance down by `leftFils`.
+ */
+export function availableCreditAfterCancelFils(db: Db, customerId: string, invoiceId: string, leftFils: number): number {
+  const a = accountAsOf(db, customerId, today());
+  const owedA = Math.max(a.invoices.find((i) => i.id === invoiceId)?.owed ?? 0, 0);
+  const owedOnInvoices = a.invoices.reduce((s, i) => s + Math.max(i.owed, 0), 0) - owedA;
+  return availableOf(Math.max(owedOnInvoices - (a.balanceFils - leftFils), 0), heldCreditFils(db, customerId));
+}
+
 /** What can be refunded or used now: the customer's credit less what is held for a corrected draft. */
 export function availableCreditFils(db: Db, customerId: string): number {
   return availableOf(customerBalance(db, customerId).creditFils, heldCreditFils(db, customerId));

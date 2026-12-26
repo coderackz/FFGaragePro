@@ -95,6 +95,8 @@ describe("cancelling a paid invoice: what happens to the money", () => {
     await w.pay(walk.totals.grossFils, "cash", w.walkIn.id);
     const credit = await w.cancel(walk.id, { money: "credit" });
     expect([credit.status, credit.body.error]).toEqual([400, "A walk-in customer can't be left with credit: refund it or move it to a corrected invoice"]);
+    const some = await w.cancel(walk.id, refundOf(walk.totals.grossFils - 100));
+    expect([some.status, some.body.error]).toEqual([400, `A walk-in customer can't be left with credit: refund all AED ${(walk.totals.grossFils / 100).toFixed(2)}`]);
     expect((await w.cancel(walk.id, refundOf(walk.totals.grossFils))).status).toBe(200);
     // Nothing was saved by the refusals.
     expect((await call(w.app, "GET", `/api/documents/${inv.id}`, w.owner)).body.document.cancelled).toBeNull();
@@ -131,6 +133,7 @@ describe("cancelling a paid invoice: what happens to the money", () => {
     expect(await onHand(w.app, w.owner, w.filter.id)).toBe(8);
     const bad = await w.cancel(inv.id, { money: "credit", noReturnLineIds: ["nope"] });
     expect(bad.status).toBe(400);
+    expect(w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM documents WHERE type = 'credit_note'")!.n).toBe(0);
     const res = await w.cancel(inv.id, { money: "credit", noReturnLineIds: [inv.lines[1].id] });
     expect(res.status).toBe(200);
     expect(await onHand(w.app, w.owner, w.filter.id)).toBe(8);
@@ -186,6 +189,29 @@ describe("cancelling a paid invoice: what happens to the money", () => {
       const mid = kinds.length;
       expect((await call(app, "POST", `/api/documents/${b.id}/cancel`, owner, { remark: "x", ...refundOf(b.totals.grossFils) })).status).toBe(200);
       expect(kinds.slice(mid)).toEqual(["credit_note", "receipt"]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("opening balance still owed: the refund cap is the credit left after it", async () => {
+    const kinds: string[] = [];
+    let seq = 0;
+    const app = await buildApp({ dataDir: tempDir(), numbers: { next: async (kind: string) => (kinds.push(kind), { series: "", seq: ++seq }), offlineSeries: "P1" } });
+    const owner = await setUp(app);
+    try {
+      const customer = (await call(app, "POST", "/api/customers", owner, { name: "Ahmed", openingBalanceFils: 10000, openingBalanceDate: "2020-01-01" })).body.customer;
+      const d = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: customer.id, lines: [{ ...LABOUR, unitPriceFils: 15000 }] })).body.document;
+      const inv = (await call(app, "POST", `/api/documents/${d.id}/issue`, owner, {})).body.document;
+      expect(inv.totals.grossFils).toBe(15750);
+      expect((await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 15750, method: "cash", allocations: [{ documentId: inv.id, amountFils: 15750 }] })).status).toBe(200);
+      const check = (await call(app, "GET", `/api/documents/${inv.id}/cancel-check`, owner)).body;
+      expect(check.creditNote).toMatchObject({ paidFils: 15750, refundableFils: 5750 });
+      const before = kinds.length;
+      const over = await call(app, "POST", `/api/documents/${inv.id}/cancel`, owner, { remark: "x", ...refundOf(15750) });
+      expect([over.status, over.body.error]).toEqual([400, "You can refund up to AED 57.50"]);
+      expect(kinds.length).toBe(before);
+      expect((await call(app, "POST", `/api/documents/${inv.id}/cancel`, owner, { remark: "x", ...refundOf(5750) })).status).toBe(200);
     } finally {
       await app.close();
     }
