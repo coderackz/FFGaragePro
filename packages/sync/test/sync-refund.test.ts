@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { dubaiDate, SYSTEM_ACCOUNTS as ACC } from "@ffgp/shared";
-import { customerBalance, heldCreditFils, postPending } from "@ffgp/server";
+import { creditShortFils, customerBalance, heldCreditFils, postPending } from "@ffgp/server";
 import { applyAtCloud, applyAtPc, changesFor, getState, installCapture, localChanges, setState } from "../src/index";
 import { approveJob } from "../../server/test/helpers";
 import { call, garageApp, setUp, twin, type App } from "./helpers";
@@ -450,6 +450,64 @@ describe("only held credit settled in this push is taken back", () => {
     expect(issues(C, "held_credit_short").map((i) => [i.row_id, i.message, i.for_device])).toEqual([
       [draft, `${number} couldn't take AED 105.00 of held credit: it was used on another PC. ${number} still owes AED 105.00.`, "P1"],
     ]);
+  }, T);
+});
+
+describe("a corrected draft cancelled on one PC and issued on another", () => {
+  /**
+   * Both PCs know the corrected draft holding the 10500 Ahmed paid. P2 cancels it (the held money becomes his credit)
+   * and refunds that credit in cash; P1 issues it (paid from the held money). The issue stands, so the money was used
+   * twice: the corrected invoice gives it back and owes it, in either arrival order.
+   */
+  for (const p2First of [true, false]) it(`the corrected invoice owes the money refunded elsewhere (${p2First ? "P2" : "P1"} syncs first)`, async () => {
+    let ahmed = "";
+    let draft = "";
+    const g = await garage(async (app, t) => {
+      expect((await call(app, "PUT", "/api/settings/books", t, { startDate: today() })).status).toBe(200);
+      ahmed = await customer(app, t, "Ahmed");
+      const inv = await invoice(app, t, ahmed);
+      await pay(app, t, ahmed, 10500);
+      const res = await call(app, "POST", `/api/documents/${inv}/cancel`, t, { remark: "Wrong prices", money: "reissue" });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      draft = res.body.correctedId as string;
+    });
+    const { A, B, C, token } = g;
+    expect(money(A, draft).held_fils).toBe(10500);
+    const cancelled = await call(B, "POST", `/api/documents/${draft}/cancel`, token, { remark: "Customer left" });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    await pay(B, token, ahmed, -10500);
+    expect((await call(A, "POST", `/api/documents/${draft}/issue`, token, {})).status).toBe(200);
+    expect(owed(A, draft)).toBe(0);
+    g.settle(!p2First);
+
+    const number = numberOf(C, draft);
+    for (const app of [A, B, C]) {
+      expect(money(app, draft)).toMatchObject({ status: "issued", paid_fils: 0, held_fils: 0 });
+      expect(owed(app, draft)).toBe(10500);
+      // Paid 10500 and refunded it; the corrected invoice stands: owes 10500, no credit, nothing short.
+      expect(customerBalance(app.db, ahmed)).toMatchObject({ balanceFils: 10500, creditFils: 0 });
+      expect(creditShortFils(app.db, ahmed)).toBe(0);
+      expect(heldCreditFils(app.db, ahmed)).toBe(0);
+    }
+    expect(issues(C, "held_credit_short").map((i) => [i.row_id, i.message, i.for_device])).toEqual([
+      [draft, `${number} couldn't take AED 105.00 of held credit: it was used on another PC. ${number} still owes AED 105.00.`, "P1"],
+    ]);
+    expect(issues(C, "cancel_dropped").map((i) => [i.row_id, i.message, i.for_device])).toEqual([
+      [draft, `${number} was issued on another PC, so it wasn't cancelled. The AED 105.00 held for it is back on the invoice.`, "P2"],
+    ]);
+    expect(issues(C, "apply_failed")).toEqual([]);
+    // The books agree: receivables hold what Ahmed owes; the cash came in and went out.
+    const sum = (account: string) => C.db.get<{ dr: number; cr: number }>(
+      "SELECT COALESCE(SUM(debit_fils), 0) AS dr, COALESCE(SUM(credit_fils), 0) AS cr FROM journal_lines WHERE account_id = ?", [account],
+    )!;
+    const ar = sum(ACC.receivables.id);
+    expect(ar.dr - ar.cr).toBe(10500);
+    expect(sum(ACC.cash.id)).toEqual({ dr: 10500, cr: 10500 });
+    // Syncing again changes nothing more.
+    const count = C.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM receipt_allocations")!.n;
+    g.settle(!p2First);
+    expect(C.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM receipt_allocations")!.n).toBe(count);
+    expect(issues(C, "held_credit_short")).toHaveLength(1);
   }, T);
 });
 

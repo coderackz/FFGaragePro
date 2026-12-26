@@ -327,6 +327,12 @@ function finishedAs(type: unknown, status: unknown, cancelledFrom: unknown): str
 
 const notCancelled = (c: Ctx, docId: string, how: string) => `${docNumber(c.db, docId)} was ${how} on another PC, so it wasn't cancelled.`;
 
+/** A corrected draft whose cancel didn't stand (issued elsewhere): what it held went on it, if anything did. */
+function heldBack(c: Ctx, docId: string): string {
+  const settled = heldSettlement(c, docId);
+  return settled && settled.fils > 0 ? ` The ${formatAED(settled.fils)} held for it is back on the invoice.` : "";
+}
+
 /**
  * A cancel against a change that finished the record elsewhere (converted, completed, issued): at the cloud, the
  * finishing change wins whichever arrives first. Returns true when the incoming change is the cancel that came too
@@ -373,7 +379,11 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
     if (!how) return false;
     const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
     logOwn(c, t, id, differs);
-    addIssue(c, "cancel_dropped", "documents", id, notCancelled(c, id, how), { fields: Object.fromEntries(differs.map((k) => [k, values[k]])) });
+    const detail = { fields: Object.fromEntries(differs.map((k) => [k, values[k]])) };
+    // A corrected draft issued elsewhere: the money held for it went on it, not back to the customer's credit.
+    if (current.reissue_of && how === "issued") {
+      c.afterAll.push(() => addIssue(c, "cancel_dropped", "documents", id, notCancelled(c, id, how) + heldBack(c, id), detail));
+    } else addIssue(c, "cancel_dropped", "documents", id, notCancelled(c, id, how), detail);
     c.touched.uncancelled.add(id);
     c.touched.docs.add(id);
     return true;
@@ -396,8 +406,8 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
  * places (conversionClash), so the documents_one_conversion index holds.
  */
 function uncancel(c: Ctx, docId: string, how: string): void {
-  const d = c.db.get<{ source_id: string | null; type: string; number: string }>(
-    "SELECT source_id, type, number FROM documents WHERE id = ? AND cancelled_at IS NOT NULL", [docId],
+  const d = c.db.get<{ source_id: string | null; type: string; number: string; reissue_of: string | null }>(
+    "SELECT source_id, type, number, reissue_of FROM documents WHERE id = ? AND cancelled_at IS NOT NULL", [docId],
   );
   if (!d) return;
   const by = c.db.get<{ origin: string }>(
@@ -422,7 +432,11 @@ function uncancel(c: Ctx, docId: string, how: string): void {
   }
   as(c.db, c.own, null, () => c.db.run(`UPDATE documents SET ${CANCEL_FIELDS.map((f) => `${q(f)} = NULL`).join(", ")} WHERE id = ?`, [docId]));
   // (Not known, or cancelled at the cloud itself: the issue is the cloud's alone.)
-  addIssue(c, "cancel_dropped", "documents", docId, notCancelled(c, docId, how), null, newId(), by === undefined || by === c.own ? null : by);
+  const forDevice = by === undefined || by === c.own ? null : by;
+  // A corrected draft issued elsewhere: the money held for it goes on it (its allocations come after the issue).
+  if (d.reissue_of && how === "issued") {
+    c.afterAll.push(() => addIssue(c, "cancel_dropped", "documents", docId, notCancelled(c, docId, how) + heldBack(c, docId), null, newId(), forDevice));
+  } else addIssue(c, "cancel_dropped", "documents", docId, notCancelled(c, docId, how), null, newId(), forDevice);
   c.touched.uncancelled.add(docId);
   c.touched.docs.add(docId);
 }
@@ -808,35 +822,62 @@ function undoStrayTransfers(c: Ctx): void {
 const MONEY_TABLES = new Set(["receipts", "receipt_allocations", "credit_transfers"]);
 
 /**
- * What a corrected invoice's issue put against it from its held money, as the cloud has it: the allocations the place
- * that issued it made before it held nothing any more (the held money set to 0 ends the settlement, in one transaction),
- * by receipt, and that entry's seq here and when it arrived. Issued at the cloud itself, its own entries come before
- * that one in the cloud's log; from a PC, in that PC's numbering. Null when nothing was settled (or it predates the log).
+ * What a corrected invoice's issue put against it from its held money, as the cloud has it. It is anchored on the issue
+ * (the first entry that took it off draft; an issue elsewhere after that was refused): the allocations the place that
+ * issued it made after that, from credit it already had (not a receipt it took after the issue), up to its held money set
+ * to 0 when the cloud logged that (it doesn't when the cloud already had 0, from a cancel that came first from another
+ * PC: that cancel's own held money set to 0 isn't the settlement), and never more than was held. Issued at the cloud
+ * itself, its own entries are ordered by the cloud's seq; from a PC, by that PC's numbering. Returns the settled fils,
+ * their receipts, and the settlement's latest seq here, when the issue arrived and where it came from. Null when it
+ * wasn't issued as the log has it (or that predates the log).
  */
 function heldSettlement(c: Ctx, docId: string): { seq: number; at: string; origin: string; fils: number; receipts: string[] } | null {
-  const end = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number | null }>(
-    `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update'
-       AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq DESC LIMIT 1`, [docId],
+  const issue = c.db.get<{ seq: number; at: string; origin: string; origin_seq: number | null }>(
+    `SELECT seq, at, origin, origin_seq FROM change_log WHERE table_name = 'documents' AND row_id = ?
+       AND json_extract(data, '$.issued_at') IS NOT NULL AND (op = 'insert' OR changed LIKE '%"issued_at"%') ORDER BY seq LIMIT 1`, [docId],
   );
-  if (!end) return null;
-  const before = end.origin === c.own ? ["l.seq < ?", end.seq] as const : ["l.origin_seq < ?", end.origin_seq ?? 0] as const;
-  const rows = c.db.all<{ receipt_id: string; amount: number }>(
-    `SELECT a.receipt_id, SUM(a.amount_fils) AS amount FROM receipt_allocations a
-     WHERE a.document_id = ? AND a.amount_fils > 0 AND EXISTS (SELECT 1 FROM change_log l WHERE l.table_name = 'receipt_allocations' AND l.row_id = a.id
-       AND l.op = 'insert' AND l.origin = ? AND ${before[0]})
-     GROUP BY a.receipt_id`, [docId, end.origin, before[1]],
+  if (!issue) return null;
+  const pos = issue.origin === c.own ? "seq" : "origin_seq";
+  const from = issue.origin === c.own ? issue.seq : issue.origin_seq ?? 0;
+  const end = c.db.get<{ n: number }>(
+    `SELECT ${pos} AS n FROM change_log WHERE table_name = 'documents' AND row_id = ? AND op = 'update' AND origin = ? AND ${pos} >= ?
+       AND changed LIKE '%"held_fils"%' AND json_extract(data, '$.held_fils') = 0 ORDER BY seq LIMIT 1`, [docId, issue.origin, from],
+  )?.n ?? null;
+  const rows = c.db.all<{ receipt_id: string; amount: number; seq: number }>(
+    `SELECT a.receipt_id, a.amount_fils AS amount, l.seq FROM receipt_allocations a
+     JOIN change_log l ON l.table_name = 'receipt_allocations' AND l.row_id = a.id AND l.op = 'insert' AND l.origin = ?
+     WHERE a.document_id = ? AND a.amount_fils > 0 AND l.${pos} > ? AND (? IS NULL OR l.${pos} < ?)
+       AND NOT EXISTS (SELECT 1 FROM change_log r WHERE r.table_name = 'receipts' AND r.row_id = a.receipt_id AND r.op = 'insert'
+         AND r.origin = ? AND r.${pos} > ?)
+     ORDER BY l.seq`, [issue.origin, docId, from, end, end, issue.origin, from],
   );
-  return { seq: end.seq, at: end.at, origin: end.origin, fils: rows.reduce((s, r) => s + r.amount, 0), receipts: rows.map((r) => r.receipt_id) };
+  // Never more than was held (as far as the log shows it).
+  const held = c.db.get<{ n: number | null }>(
+    "SELECT MAX(json_extract(data, '$.held_fils')) AS n FROM change_log WHERE table_name = 'documents' AND row_id = ?", [docId],
+  )!.n;
+  let room = held && held > 0 ? held : Number.POSITIVE_INFINITY;
+  let fils = 0;
+  const receipts = new Set<string>();
+  for (const r of rows) {
+    if (room <= 0) break;
+    const take = Math.min(r.amount, room);
+    fils += take;
+    room -= take;
+    receipts.add(r.receipt_id);
+  }
+  return { seq: Math.max(issue.seq, ...rows.map((r) => r.seq)), at: issue.at, origin: issue.origin, fils, receipts: [...receipts] };
 }
 
 /**
- * Credit held for a corrected draft and used elsewhere before it was issued (on another PC, offline): once the customer
- * has used more than they had, a corrected invoice paid from their held money gives back what's missing (of that held
- * money only, not other payments on it) and owes it again, as the cloud's own change. Only a settlement this change set
- * could have clashed with counts: one in it, or one that reached the cloud after this change set's earliest use of money
- * was made (that place couldn't have known of it); any other shortage stays as it was. The ones in this change set go
- * first, then the newest. One moved to another customer also moves that much credit back to the customer it came from.
- * Each is an issue for the place that issued it.
+ * Credit held for a corrected draft and used elsewhere before it was issued (on another PC, offline: spent, refunded,
+ * or freed by cancelling the draft there): once the customer has used more than they had, a corrected invoice paid from
+ * their held money gives back what's missing (of that held money only, not other payments on it) and owes it again, as
+ * the cloud's own change. The settlement is anchored on the issue (see heldSettlement). Only a settlement this change set
+ * could have clashed with counts: one that arrived in it, or one the pushing PC hadn't seen when it pushed: past its pull
+ * cursor (without a cursor: reached the cloud after this change set's earliest use of money was made). A PC's own
+ * settlement is never unseen (a pull leaves out the PC's own changes, so its cursor can stay below them). Any other
+ * shortage stays as it was. The ones in this change set go first, then the newest. One moved to another customer also
+ * moves that much credit back to the customer it came from. Each is an issue for the place that issued it.
  */
 function trimHeldCredit(c: Ctx): void {
   const customers = new Set(c.touched.customers);
