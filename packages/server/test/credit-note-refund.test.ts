@@ -113,6 +113,41 @@ describe("refund on a credit note", () => {
     expect((await refund(-5250, cn.id)).status).toBe(200);
   });
 
+  /** Paid by card, with a separate cash advance of 5000; cancelled with a cash refund in the same window. */
+  async function cancelledWithRefund(refundFils: number) {
+    const g = await garage();
+    const { app, owner, customer, invoice } = g;
+    const inv = await invoice([{ kind: "labour", description: "Brake service", qty: 1, unitPriceFils: 10000, discountPct: 0 }]);
+    expect((await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 10500, method: "card", allocations: [{ documentId: inv.id, amountFils: 10500 }] })).status).toBe(200);
+    expect((await call(app, "POST", "/api/receipts", owner, { customerId: customer.id, amountFils: 5000, method: "cash", allocations: [] })).status).toBe(200);
+    const res = await call(app, "POST", `/api/documents/${inv.id}/cancel`, owner, {
+      remark: "Customer declined", money: "refund", refund: { amountFils: refundFils, method: "cash", date: dubaiDate(new Date().toISOString()) },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const cnId = app.db.get<{ id: string }>("SELECT id FROM documents WHERE type = 'credit_note' AND source_id = ?", [inv.id])!.id;
+    const refundNo = app.db.get<{ number: string }>("SELECT number FROM receipts WHERE amount_fils < 0")!.number;
+    return { ...g, inv, cnId, refundNo };
+  }
+
+  it("counts the refund made when its invoice was cancelled, and lists it on both", async () => {
+    const { app, inv, cnId, refundNo, doc, refund } = await cancelledWithRefund(10500);
+    const cn = await doc(cnId);
+    // The cancel refunded all of it: nothing more against the credit note (the advance stays the customer's credit).
+    expect(cn.refundableFils).toBe(0);
+    expect(cn.refunds).toEqual([expect.objectContaining({ number: refundNo, amountFils: -10500, method: "cash" })]);
+    expect((await doc(inv.id)).refunds).toEqual([expect.objectContaining({ number: refundNo, amountFils: -10500, method: "cash" })]);
+    const more = await refund(-5000, cnId);
+    expect([more.status, more.body.error]).toEqual([400, `Only AED 0.00 of ${cn.number} can be refunded`]);
+    expect(app.db.get("SELECT COUNT(*) AS n FROM receipts WHERE amount_fils < 0")).toEqual({ n: 1 });
+  });
+
+  it("a part refund at the cancel leaves only the rest of the credit note to refund", async () => {
+    const { cnId, doc } = await cancelledWithRefund(4000);
+    const cn = await doc(cnId);
+    expect(cn.refundableFils).toBe(6500);
+    expect(cn.refunds).toEqual([expect.objectContaining({ amountFils: -4000 })]);
+  });
+
   it("refuses a bad documentId", async () => {
     const { app, invoice, refund, owner, customer } = await garage();
     const inv = await invoice([{ kind: "labour", description: "Fitting", qty: 1, unitPriceFils: 5000, discountPct: 0 }]);

@@ -13,7 +13,7 @@ import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, ty
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, forbidden, HttpError, notFound, tooManyRequests } from "../errors";
 import { recomputeInvoiceMoney, releaseOverpayment } from "../invoice-money";
-import { availableCreditFils, availableOf, creditNoteRefundFils, customerBalance, heldCreditFils } from "../ledger";
+import { availableCreditFils, availableOf, creditNoteRefundFils, creditNoteRefundRows, customerBalance, heldCreditFils, invoiceCancelRefunds, type RefundRow } from "../ledger";
 import { transferCredit } from "../credit-transfers";
 import { recordReceipt, settleHeldCredit } from "./receipts";
 import { checkStockAvailable, checkStockDifference, costTakenFor, documentCost, kitParts, kitPartsOf, postMovement, reconcileDocumentStock, stockDifference, unchargedPurchases } from "../stock";
@@ -476,16 +476,15 @@ export function documentRoutes(
     };
   }
 
-  /** An issued credit note: what can still be refunded against it, and the refunds so far. */
+  /**
+   * An issued credit note: what can still be refunded against it, and the refunds so far (the cancel window's too). A
+   * cancelled invoice: the refunds made for it since it was cancelled.
+   */
   function creditNoteRefunds(d: DocRow) {
+    const out = (rows: RefundRow[]) => rows.map((r) => ({ id: r.id, number: r.number, amountFils: r.amount_fils, method: r.method }));
+    if (d.type === "invoice" && d.cancelled_at) return { refunds: out(invoiceCancelRefunds(db, d.id)) };
     if (d.type !== "credit_note" || d.status !== "issued") return {};
-    const refunds = db.all<{ id: string; number: string; amount_fils: number; method: string }>(
-      "SELECT id, number, amount_fils, method FROM receipts WHERE document_id = ? AND amount_fils < 0 ORDER BY received_at, seq", [d.id],
-    );
-    return {
-      refundableFils: creditNoteRefundFils(db, d.id)?.refundableFils ?? 0,
-      refunds: refunds.map((r) => ({ id: r.id, number: r.number, amountFils: r.amount_fils, method: r.method })),
-    };
+    return { refundableFils: creditNoteRefundFils(db, d.id)?.refundableFils ?? 0, refunds: out(creditNoteRefundRows(db, d.id)) };
   }
 
   function full(id: string, user: SessionUser) {

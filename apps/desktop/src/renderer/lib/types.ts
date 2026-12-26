@@ -137,7 +137,10 @@ export interface DocumentFull {
   /** Invoices: issued credit notes against it, and what's still owed after them and payments. */
   creditedFils?: number; owedFils?: number; customerBalanceFils?: number;
   creditNotes?: { id: string; number: string; grossFils: number }[];
-  /** An issued credit note: what can still be refunded against it, and its refunds so far. */
+  /**
+   * An issued credit note: what can still be refunded against it, and its refunds so far (with the refund made when its
+   * invoice was cancelled). A cancelled invoice: the refunds made for it since.
+   */
   refundableFils?: number; refunds?: { id: string; number: string; amountFils: number; method: string }[];
   customer: Customer; vehicle: Vehicle | null; source: DocRef | null; derived: DocRef | null;
   lines: DocLine[];

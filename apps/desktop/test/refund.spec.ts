@@ -236,4 +236,24 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     await expect(page.getByText(/AED 20\.00 refunded \(RCT-\d+\)/)).toBeVisible();
     expect((await api("get", `/api/customers/${customer.id}`)).customer.creditFils).toBe(creditBefore + 3250);
   });
+
+  await test.step("(h) the refund made at the cancel shows on the credit note and the invoice; no second refund", async () => {
+    // Ahmed still has credit from earlier steps, so a credit note could offer it as a refund.
+    expect((await api("get", `/api/customers/${customer.id}`)).customer.creditFils).toBeGreaterThan(0);
+    const inv = await paidInvoice(customer.id, [LABOUR], "card"); // AED 105.00
+    const today = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
+    await api("post", `/api/documents/${inv.id}/cancel`, { remark: "Customer declined", money: "refund", refund: { amountFils: 10500, method: "cash", date: today } });
+    const cancelled = (await api("get", `/api/documents/${inv.id}`)).document as { cancelledBy: { creditNote: string } };
+    await page.goto(`/#/documents/${inv.id}`);
+    await expect(page.getByTestId("refunds")).toContainText(/RCT-\d+ · Cash/);
+    await expect(page.getByTestId("refunds")).toContainText("AED 105.00");
+    await page.getByRole("link", { name: cancelled.cancelledBy.creditNote }).first().click();
+    await expect(page.locator("h1")).toContainText(cancelled.cancelledBy.creditNote);
+    await expect(page.getByTestId("refunds")).toContainText(/RCT-\d+ · Cash/);
+    await expect(page.getByTestId("refunds")).toContainText("AED 105.00");
+    await expect(page.getByRole("button", { name: "Refund", exact: true })).toHaveCount(0);
+    await page.getByTestId("refunds").getByRole("button", { name: "Voucher" }).click();
+    await expect.poll(async () => (await page.locator("iframe").last().getAttribute("srcdoc")) ?? "").toContain("Refund voucher");
+    await shot("09-credit-note-cancel-refund");
+  });
 });

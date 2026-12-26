@@ -1062,7 +1062,7 @@ function DocumentScreen() {
               </ul>
             </Card>
           )}
-          {type === "credit_note" && doc && !!doc.refunds?.length && (
+          {(type === "credit_note" || isInvoice) && doc && !!doc.refunds?.length && (
             <Card title="Refunds" padded={false}>
               <ul className="divide-y divide-zinc-100" data-testid="refunds">
                 {doc.refunds.map((r) => (

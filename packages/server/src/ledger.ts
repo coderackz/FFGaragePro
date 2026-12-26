@@ -134,16 +134,43 @@ export function availableCreditFils(db: Db, customerId: string): number {
   return availableOf(customerBalance(db, customerId).creditFils, heldCreditFils(db, customerId));
 }
 
+export interface RefundRow { id: string; number: string; amount_fils: number; method: string }
+
 /**
- * What can still be refunded against an issued credit note: its gross less the refunds already linked to it, never
- * more than the customer's available credit. Null when `id` isn't an issued credit note.
+ * The refunds made for an invoice once it was cancelled: linked to the invoice itself (the cancel window's refund, or
+ * a cancelled corrected draft's held money refunded to a walk-in), at or after its cancel.
+ */
+export function invoiceCancelRefunds(db: Db, invoiceId: string): RefundRow[] {
+  return db.all<RefundRow>(
+    `SELECT r.id, r.number, r.amount_fils, r.method FROM receipts r JOIN documents d ON d.id = r.document_id
+     WHERE d.id = ? AND d.type = 'invoice' AND d.cancelled_at IS NOT NULL AND r.amount_fils < 0 AND r.created_at >= d.cancelled_at
+     ORDER BY r.received_at, r.seq`, [invoiceId],
+  );
+}
+
+/**
+ * The refunds against an issued credit note: those linked to it, and, for the one that cancelled its invoice (made at
+ * the very moment of the cancel), the refunds linked to that invoice since (they come out of the same credited money).
+ */
+export function creditNoteRefundRows(db: Db, id: string): RefundRow[] {
+  const own = db.all<RefundRow>("SELECT id, number, amount_fils, method FROM receipts WHERE document_id = ? AND amount_fils < 0 ORDER BY received_at, seq", [id]);
+  const inv = db.get<{ id: string }>(
+    `SELECT i.id FROM documents c JOIN documents i ON i.id = c.source_id
+     WHERE c.id = ? AND c.type = 'credit_note' AND i.type = 'invoice' AND i.cancelled_at = c.created_at`, [id],
+  );
+  return inv ? [...invoiceCancelRefunds(db, inv.id), ...own] : own;
+}
+
+/**
+ * What can still be refunded against an issued credit note: its gross less its refunds so far (creditNoteRefundRows),
+ * never more than the customer's available credit. Null when `id` isn't an issued credit note.
  */
 export function creditNoteRefundFils(db: Db, id: string): { customerId: string; number: string; refundableFils: number } | null {
   const cn = db.get<{ customer_id: string; number: string; gross_fils: number }>(
     "SELECT customer_id, number, gross_fils FROM documents WHERE id = ? AND type = 'credit_note' AND status = 'issued'", [id],
   );
   if (!cn) return null;
-  const refunded = db.get<{ n: number }>("SELECT COALESCE(-SUM(amount_fils), 0) AS n FROM receipts WHERE document_id = ? AND amount_fils < 0", [id])!.n;
+  const refunded = -creditNoteRefundRows(db, id).reduce((s, r) => s + r.amount_fils, 0);
   return {
     customerId: cn.customer_id, number: cn.number,
     refundableFils: Math.max(Math.min(cn.gross_fils - refunded, availableCreditFils(db, cn.customer_id)), 0),
