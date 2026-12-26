@@ -85,9 +85,12 @@ export function heldCreditFils(db: Db, customerId: string): number {
   )!.v;
 }
 
-/** What can be refunded or used now: the customer's credit less what is held for a corrected draft; never below 0. */
+/** Credit less what is held for a corrected draft; never below 0. */
+export const availableOf = (creditFils: number, heldFils: number) => Math.max(creditFils - heldFils, 0);
+
+/** What can be refunded or used now: the customer's credit less what is held for a corrected draft. */
 export function availableCreditFils(db: Db, customerId: string): number {
-  return Math.max(customerBalance(db, customerId).creditFils - heldCreditFils(db, customerId), 0);
+  return availableOf(customerBalance(db, customerId).creditFils, heldCreditFils(db, customerId));
 }
 
 export interface LedgerRow {

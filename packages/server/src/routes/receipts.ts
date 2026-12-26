@@ -113,7 +113,8 @@ const numberOf = (db: Db, id: string) => db.get<{ number: string }>("SELECT numb
 /**
  * Records a payment or refund: plans what it goes against, takes its number, inserts it, allocates it and logs it.
  * Runs inside the caller's transaction (it nests safely in a bigger one, e.g. cancelling an invoice); the number
- * is reserved by the caller beforehand. Throws a plain 400 on anything wrong. Returns the receipt id.
+ * is reserved by the caller beforehand. A caller inside another transaction must do the locked-period and
+ * future-date checks on `receivedAt` itself (the route does them before the transaction). Throws a plain 400 on anything wrong. Returns the receipt id.
  */
 export function recordReceipt(db: Db, numbers: NumberSource | undefined, input: ReceiptInput, user: SessionUser, reserved: Reserved | null): string {
   const allocations = planAllocations(db, input);

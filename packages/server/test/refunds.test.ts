@@ -30,20 +30,29 @@ describe("refunds", () => {
     expect(got).toMatchObject({ reason: "Changed mind", documentId: inv.id, amountFils: -1575 });
   });
 
-  it("held credit can't be refunded or used", async () => {
-    const { app, owner, customer, draft, receive } = await garage();
-    const rec = (await receive({ amountFils: 1500, method: "bank_transfer" })).body.receipt;
+  it("held credit can't be refunded", async () => {
+    const { app, customer, draft, receive } = await garage();
+    await receive({ amountFils: 1500, method: "bank_transfer" });
     const old = await draft(customer.id);
     const held = await draft(customer.id);
     app.db.run("UPDATE documents SET held_fils = 1000, reissue_of = ? WHERE id = ?", [old.id, held.id]);
     const over = await receive({ amountFils: -600 });
     expect([over.status, over.body.error]).toEqual([400, "The refund is more than the customer's credit of AED 5.00"]);
     expect((await receive({ amountFils: -500 })).status).toBe(200);
-    // use credit: put receipt money against an issued invoice
+  });
+
+  it("held credit can't be used", async () => {
+    const { app, owner, customer, draft, receive } = await garage();
+    const rec = (await receive({ amountFils: 1500, method: "bank_transfer" })).body.receipt;
     const inv = await draft(customer.id);
     await call(app, "POST", `/api/documents/${inv.id}/issue`, owner);
-    const use = await call(app, "POST", `/api/receipts/${rec.id}/allocations`, owner, { allocations: [{ documentId: inv.id, amountFils: 600 }] });
-    expect(use.status).toBe(400);
+    const old = await draft(customer.id);
+    const held = await draft(customer.id);
+    app.db.run("UPDATE documents SET held_fils = 1000, reissue_of = ? WHERE id = ?", [old.id, held.id]);
+    const use = (amountFils: number) => call(app, "POST", `/api/receipts/${rec.id}/allocations`, owner, { allocations: [{ documentId: inv.id, amountFils }] });
+    const over = await use(600);
+    expect([over.status, over.body.error]).toEqual([400, "Only AED 5.00 of the customer's credit is left"]);
+    expect((await use(500)).status).toBe(200);
   });
 
   it("held credit belongs to the old invoice's customer even if the draft is moved", async () => {
@@ -73,7 +82,7 @@ describe("refunds", () => {
   });
 
   it("refund narration names the linked document", async () => {
-    const { app, owner, customer, draft, receive } = await garage();
+    const { app, owner, customer, receive } = await garage();
     const inv = (await call(app, "POST", "/api/documents", owner, { type: "invoice", customerId: customer.id, lines: [LINE] })).body.document;
     await call(app, "POST", `/api/documents/${inv.id}/issue`, owner);
     await receive({ amountFils: 1575 });
@@ -82,17 +91,15 @@ describe("refunds", () => {
     const linked = (await receive({ amountFils: -1575, documentId: cn.id })).body.receipt;
     const plain = (await receive({ amountFils: 100 })).body.receipt;
     const plainRefund = (await receive({ amountFils: -100 })).body.receipt;
-    void draft; void plain;
     postPending(app.db);
     const narr = (id: string) => app.db.get<{ narration: string }>("SELECT narration FROM journal_entries WHERE post_key = ?", [`receipt:${id}`])!.narration;
     expect(narr(linked.id)).toBe(`Refund ${linked.number} to Gulf Fleet LLC (${cn.number})`);
     expect(narr(plainRefund.id)).toBe(`Refund ${plainRefund.number} to Gulf Fleet LLC`);
     expect(narr(plain.id)).toBe(`Receipt ${plain.number}`);
     app.db.run("UPDATE documents SET cancelled_at = '2026-12-01T00:00:00.000Z' WHERE id = ?", [inv.id]);
-    const r2 = (await receive({ amountFils: 50 })).body.receipt;
+    await receive({ amountFils: 50 });
     const f2 = (await receive({ amountFils: -50, documentId: inv.id })).body.receipt;
     postPending(app.db);
     expect(narr(f2.id)).toBe(`Refund ${f2.number} to Gulf Fleet LLC (${inv.number} cancelled)`);
-    void r2;
   });
 });
