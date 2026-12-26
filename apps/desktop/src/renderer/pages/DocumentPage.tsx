@@ -474,7 +474,8 @@ function DocumentScreen() {
     const old = corrected?.reissueOf ?? null;
     const held = corrected?.heldFils ?? 0;
     const move = corrected && old && corrected.customer.id !== old.customerId && held > 0
-      ? `${formatAED(held)} of credit will move from ${old.customerName} to ${corrected.customer.name}` : null;
+      // Moving credit is for Accounts and Admin: anyone else is asked for their approval when it's issued.
+      ? `${formatAED(held)} of credit will move from ${old.customerName} to ${corrected.customer.name}${can("credit.move") ? "" : ". Needs approval from Accounts or Admin"}` : null;
     const chosen = draftRef.current.docDate;
     const dated = chosen && chosen !== dubaiDate(new Date().toISOString()) ? ` dated ${formatDay(chosen)}` : "";
     let asked = false;

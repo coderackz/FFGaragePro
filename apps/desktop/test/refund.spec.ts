@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { menu, setUpGarage, shooter, waitSaved } from "./flow";
+import { menu, OWNER, setUpGarage, shooter, waitSaved } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -288,5 +288,32 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     // The invoice it corrected lists the refund.
     await page.goto(`/#/documents/${winv.id}`);
     await expect(page.getByTestId("refunds")).toContainText(/RCT-\d+ · Cash/);
+  });
+
+  await test.step("(h) an advisor moving credit needs Accounts or Admin to approve it on the spot", async () => {
+    const SARA = { username: "sara", password: "advisor-pass-1" };
+    await api("post", "/api/users", { name: "Sara Advisor", username: SARA.username, role: "advisor", password: SARA.password });
+    const { customer: carlo } = await api("post", "/api/customers", { name: "Carlo Fleet", phone: "0505556666" });
+    const inv = await paidInvoice(customer.id, [LABOUR], "cash"); // AED 105.00 from Ahmed
+    const { correctedId } = await api("post", `/api/documents/${inv.id}/cancel`, { remark: "Billed to the wrong customer", money: "reissue" });
+    await api("patch", `/api/documents/${correctedId}`, { customerId: carlo.id });
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByLabel("Username").fill(SARA.username);
+    await page.getByLabel("Password").fill(SARA.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.goto(`/#/documents/${correctedId}`);
+    await expect(page.getByRole("link", { name: `Corrects ${inv.number}` })).toBeVisible();
+    asked.length = 0;
+    await page.getByRole("button", { name: "Issue invoice" }).click();
+    const box = page.getByRole("dialog", { name: "Approval" });
+    await expect(box).toContainText("Moving AED 105.00 of credit from Ahmed to Carlo Fleet needs someone allowed to move credit.");
+    expect(asked[0]).toMatch(/^AED 105\.00 of credit will move from Ahmed to Carlo Fleet\. Needs approval from Accounts or Admin\. Issue this tax invoice/);
+    await box.getByLabel("Username").fill(OWNER.username);
+    await box.getByLabel("Password").fill(OWNER.password);
+    await shot("11-credit-move-approval");
+    await box.getByRole("button", { name: "Approve" }).click();
+    await expect(page.locator("h1").getByText("Paid", { exact: true })).toBeVisible();
+    await expect(page.getByText("AED 105.00 of credit moved from Ahmed to Carlo Fleet")).toBeVisible();
   });
 });

@@ -29,3 +29,10 @@
 
 - Refunds and credit moved between customers aren't pushed to Zoho Books or QuickBooks. Enter them there by hand if
   you keep those books too.
+
+## Moving credit needs Accounts or Admin
+
+- There's a new tick in Users & roles: **Move credit between customers**. Admin / Accountant and Admin have it; the Owner always does. Any other role can be given it.
+- When a corrected invoice is made out to a different customer, issuing it moves the paid money to that customer. Someone without the tick is asked for an approver on the spot: an Accounts or Admin user types their username and password in the Approval box. The issue window says "Needs approval from Accounts or Admin" first.
+- The activity log records who approved each move.
+- This adds database version 39: update the cloud first, then every PC (a PC still on 38 stops syncing until it updates).
