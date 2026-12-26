@@ -98,8 +98,13 @@ Parts on this invoice                    Back on the shelf
 - If the draft is later cancelled or deleted, the held money becomes the original customer's ordinary credit, and
   the job card stays invoiced (a new invoice is made by duplicating). The job card points at the draft from creation.
 - At issue, refunding a difference needs `payments.record`; without it the difference stays as credit.
-- Stock: nothing returns to the shelf on a re-issue (above). Parts added on the draft take stock as any invoice line
-  does; part lines removed on the draft go back on the shelf when it is issued.
+- Stock: nothing returns to the shelf on a re-issue (above). When the corrected invoice is issued, only the
+  difference from the cancelled invoice moves: parts added (or a quantity raised) come off the shelf, parts removed
+  (or a quantity lowered) go back on it; a part swapped for another does both. Unchanged parts don't move.
+  Before issuing, the issue step asks first when anything will move:
+  `Issuing INV-00014 will take off the shelf: Oil filter ×1 · put back on the shelf: Brake pads ×2` —
+  **Issue** / **Go back**. Nothing moves, nothing is asked. Parts bought for the job (not shelf stock) that are
+  removed don't go on the shelf; their cost stays on the job, as today.
 - Links: old invoice ↔ credit note ↔ corrected invoice, shown on each ("Re-issued as INV-00014",
   "Corrects INV-00013").
 
