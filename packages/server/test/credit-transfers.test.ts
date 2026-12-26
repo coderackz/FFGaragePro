@@ -337,7 +337,8 @@ describe("moving credit needs the Move credit right", () => {
     const { draft } = await w.movedDraft(c.id);
     // The accountant may move credit but not approve going over a credit limit.
     const refused = await issueAs(w, advisor, draft.id, { approval: { username: "accountant", password: "accountant-pass-1" } });
-    expect([refused.status, refused.body.code]).toEqual([403, "not_allowed_approval"]);
+    expect([refused.status, refused.body.code, refused.body.error]).toEqual([403, "not_allowed_approval",
+      "accountant user isn't allowed to approve going over the credit limit (Over the credit limit by AED 50.00)"]);
     await untouched(w, draft.id);
     const ok = await issueAs(w, advisor, draft.id, { approval: OWNER });
     expect(ok.status).toBe(200);

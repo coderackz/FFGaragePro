@@ -101,7 +101,7 @@ export function describeAudit(e: AuditEntry): string {
     case "document.reissue":
       return `Made ${after.document ?? "a corrected invoice"} to re-issue ${after.reissueOf ?? "a cancelled invoice"}`;
     case "credit.transfer":
-      return `Moved ${formatAED(Number(after.amountFils ?? 0))} of credit from ${after.from} to ${after.to} for ${after.document ?? "a corrected invoice"}`;
+      return `Moved ${formatAED(Number(after.amountFils ?? 0))} of credit from ${after.from} to ${after.to} for ${after.document ?? "a corrected invoice"}${after.approvedBy ? `, approved by ${after.approvedBy}` : ""}`;
     case "credit.override":
       return `Approved going over the credit limit on ${after.document ?? "a document"}`;
     case "receipt.create": {

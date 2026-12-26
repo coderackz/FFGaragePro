@@ -26,6 +26,11 @@ describe("activity log in plain words", () => {
       .toBe("Moved AED 105.00 of credit from Gulf Fleet LLC to Desert Motors LLC for INV-00002");
   });
 
+  it("a credit move someone approved names the approver", () => {
+    expect(describeAudit(entry({ action: "credit.transfer", entity: "document", after: { document: "INV-00002", reissueOf: "INV-00001", from: "Gulf Fleet LLC", to: "Desert Motors LLC", amountFils: 10500, approvedBy: "Fatima" } })))
+      .toBe("Moved AED 105.00 of credit from Gulf Fleet LLC to Desert Motors LLC for INV-00002, approved by Fatima");
+  });
+
   it("images say so", () => {
     expect(describeAudit(entry({ entityId: "documents", before: { logo: null }, after: { logo: "(image)" } })))
       .toBe("Changed Documents & printing — Logo: not set → new image");

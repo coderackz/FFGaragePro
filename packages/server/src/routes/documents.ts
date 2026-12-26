@@ -186,7 +186,11 @@ export function documentRoutes(
     if (rule === "warn") return { warning: message };
     if (rule === "block") throw new HttpError(409, message, "over_limit");
     if (can(user, "credit.override")) return { warning: message };
-    return { approvedBy: approvalBy(approval, (u) => can(u, "credit.override"), () => new HttpError(403, `${message}. Someone allowed to approve it needs to.`, "credit_approval")) };
+    return {
+      approvedBy: approvalBy(approval, (u) => can(u, "credit.override"), () => new HttpError(403, `${message}. Someone allowed to approve it needs to.`, "credit_approval"),
+        // Named, so an approver let in for something else on the same document (moving credit) knows what's still missing.
+        (n) => `${n} isn't allowed to approve going over the credit limit (${message})`),
+    };
   }
 
   function logApproval(user: SessionUser, docId: string, approved: ReturnType<typeof checkDiscounts>): void {
