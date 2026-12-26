@@ -100,6 +100,20 @@ export function heldDrafts(db: Db, customerId: string): { id: string; number: st
   );
 }
 
+/**
+ * Money put against a customer's invoices beyond what they had: 0, unless two places used the same credit offline (the
+ * cloud gives it back). As accountAsOf counts it: an invoice counts what was put against it (from any customer's
+ * receipt, with credit moved to this one), up to what it owes; the customer has their payments less refunds, credit
+ * moved in less credit moved out; what was used beyond that is neither owed on an invoice nor the opening balance.
+ */
+export function creditShortFils(db: Db, customerId: string): number {
+  const asOf = today();
+  const a = accountAsOf(db, customerId, asOf);
+  if (!a.opening) return 0;
+  const owedOnInvoices = a.invoices.reduce((s, i) => s + Math.max(i.owed, 0), 0);
+  return Math.max(a.balanceFils - owedOnInvoices - Math.max(openingBy(a.opening, asOf), 0), 0);
+}
+
 /** Credit less what is held for a corrected draft; never below 0. */
 export const availableOf = (creditFils: number, heldFils: number) => Math.max(creditFils - heldFils, 0);
 

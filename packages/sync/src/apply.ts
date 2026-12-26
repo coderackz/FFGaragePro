@@ -1,5 +1,8 @@
 import { OWNER_ROLE_ID } from "@ffgp/shared";
-import { adoptAddressText, legacyPaymentReceipt, newId, recomposeAddress, reconcileDocumentStock, releaseOverpayment, retotalExpense, settleSupplier, writeBillLines, type Db } from "@ffgp/server";
+import {
+  adoptAddressText, creditShortFils, legacyPaymentReceipt, newId, now, recomposeAddress, reconcileDocumentStock, releaseOverpayment, retotalExpense,
+  settleSupplier, takePaymentBack, writeBillLines, type Db,
+} from "@ffgp/server";
 import { formatAED } from "@ffgp/shared";
 import { changesSince, columns, ownOrigin, syncedColumns, type ChangeEntry, type Row } from "./capture";
 import { recomputeDocument, recomputePart, recomputePurchaseOrder } from "./recompute";
@@ -46,6 +49,11 @@ const shown = (u: Unique, value: unknown) => (u.trim ? String(value).trim() : St
  * cancel: the credit note that cancels it travels as its own document).
  */
 const ISSUED_INVOICE_FIELDS = new Set(["status", "issued_at", "updated_at", "cancelled_at", "cancelled_by", "cancel_remark", "cancelled_from"]);
+/**
+ * The money held for a corrected draft only goes down as it is issued (to what moved to another customer, then nothing,
+ * once it is put against it): those changes arrive after the issue itself.
+ */
+const settlesHeld = (k: string, v: unknown, current: Row) => k === "held_fils" && Number(v) <= Number(current[k] ?? 0);
 const CANCEL_FIELDS = ["cancelled_at", "cancelled_by", "cancel_remark", "cancelled_from"];
 
 /** Work for a customer or vehicle: rows that keep one from being deleted elsewhere, and what in them refers to it. */
@@ -79,9 +87,13 @@ interface Ctx {
     parts: Set<string>; docs: Set<string>; pos: Set<string>; addresses: Map<string, TouchedAddress>; uncancelled: Set<string>;
     /** Suppliers whose bills, payments or allocations changed; expenses that changed. */
     suppliers: Set<string>; expenses: Set<string>;
+    /** Customers whose money changed (receipts, credit moved), and the credit transfers that arrived. */
+    customers: Set<string>; transfers: Set<string>;
   };
   /** Work to do once the row is written (logging the cloud's own version of it). */
   afterWrite: (() => void)[];
+  /** Work to do once every entry is applied (what arrives after a row, in the same change set, counts too). */
+  afterAll: (() => void)[];
 }
 
 /**
@@ -324,14 +336,28 @@ function refereeCancel(c: Ctx, t: SyncTable, id: string, data: Row, values: Row,
     && current.type === "invoice" && current.cancelled_from !== "draft") {
     const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
     logOwn(c, t, id, differs);
-    // That place's credit note (made at the very moment of its cancel, as the invoice names it) still stands.
-    const cn = c.db.get<{ number: string }>(
-      "SELECT number FROM documents WHERE source_id = ? AND type = 'credit_note' AND created_at = ? ORDER BY seq LIMIT 1", [id, values.cancelled_at as string],
-    )?.number ?? "Its credit note";
+    // That place's credit note (made at the very moment of its cancel, as the invoice names it) still stands, and so do
+    // its refund and corrected draft (made with it; the draft comes after the cancel, so this waits for the whole set).
+    const at = values.cancelled_at as string;
     const customer = c.db.get<{ name: string }>("SELECT name FROM customers WHERE id = ?", [current.customer_id as string])?.name ?? "the customer";
-    addIssue(c, "cancel_dropped", "documents", id,
-      `${docNumber(c.db, id)} was already cancelled on another PC, so it wasn't cancelled again. ${cn} still stands, so ${customer} has been credited twice — check their balance.`, {
-      fields: Object.fromEntries(differs.map((k) => [k, values[k]])),
+    const fields = Object.fromEntries(differs.map((k) => [k, values[k]]));
+    c.afterAll.push(() => {
+      const cn = c.db.get<{ number: string }>(
+        "SELECT number FROM documents WHERE source_id = ? AND type = 'credit_note' AND created_at = ? ORDER BY seq LIMIT 1", [id, at],
+      )?.number ?? "Its credit note";
+      const made = (table: string) => `EXISTS (SELECT 1 FROM change_log l WHERE l.table_name = '${table}' AND l.row_id = x.id AND l.op = 'insert' AND l.origin = ?)`;
+      const refund = c.db.get<{ number: string; amount_fils: number }>(
+        `SELECT number, amount_fils FROM receipts x WHERE document_id = ? AND amount_fils < 0 AND created_at >= ? AND ${made("receipts")} ORDER BY created_at, seq LIMIT 1`,
+        [id, at, c.from],
+      );
+      const draft = c.db.get<{ number: string }>(
+        `SELECT number FROM documents x WHERE reissue_of = ? AND type = 'invoice' AND created_at >= ? AND ${made("documents")} ORDER BY created_at, seq LIMIT 1`,
+        [id, at, c.from],
+      );
+      addIssue(c, "cancel_dropped", "documents", id,
+        `${docNumber(c.db, id)} was already cancelled on another PC, so it wasn't cancelled again. ${cn} still stands, so ${customer} has been credited twice`
+        + `${refund ? ` and ${refund.number} refunded ${formatAED(-refund.amount_fils)}` : ""}${draft ? `; corrected draft ${draft.number} was also made` : ""}`
+        + " — check their balance and the drawer.", { fields });
     });
     return true;
   }
@@ -460,6 +486,11 @@ function touch(c: Ctx, table: string, row: Row | null, rowId: string): void {
     for (const d of c.db.all<{ document_id: string }>("SELECT DISTINCT document_id FROM document_lines WHERE unit_ids_json LIKE ?", [`%${rowId}%`])) s.docs.add(d.document_id);
   }
   if ((table === "receipt_allocations" || table === "payments") && row?.document_id) s.docs.add(String(row.document_id));
+  if (table === "receipts" && row?.customer_id) s.customers.add(String(row.customer_id));
+  if (table === "credit_transfers" && row) {
+    s.transfers.add(rowId);
+    for (const k of ["from_customer_id", "to_customer_id"]) if (row[k]) s.customers.add(String(row[k]));
+  }
   if ((table === "supplier_bills" || table === "supplier_payments") && row?.supplier_id) s.suppliers.add(String(row.supplier_id));
   if (table === "supplier_allocations" && row?.payment_id) {
     const p = c.db.get<{ supplier_id: string }>("SELECT supplier_id FROM supplier_payments WHERE id = ?", [String(row.payment_id)]);
@@ -573,7 +604,7 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
   // Issued invoices are refereed by the cloud; a PC takes the cloud's version (its own unpushed fields aside).
   if (c.mode === "cloud" && t.name === "documents" && current && isFrozen(c.db, e.rowId)) {
     const differs = Object.keys(values).filter((k) => !same(current[k], values[k]));
-    const refused = differs.filter((k) => !ISSUED_INVOICE_FIELDS.has(k));
+    const refused = differs.filter((k) => !ISSUED_INVOICE_FIELDS.has(k) && !settlesHeld(k, values[k], current));
     if (refused.length) {
       logOwn(c, t, e.rowId, refused);
       addIssue(c, "frozen_invoice", "documents", e.rowId, `${invoiceNumber(c, e.rowId)} had already been issued, so changes from ${c.from} were not applied.`, {
@@ -684,6 +715,7 @@ function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) 
       });
     }
   }
+  for (const fn of c.afterAll.splice(0)) fn();
   if (c.mode === "cloud") {
     jobsInvoicedAgain(c);
     reconcileStock(c);
@@ -703,9 +735,13 @@ function applyAll(c: Ctx, entries: ChangeEntry[], attribution: (e: ChangeEntry) 
   if (c.mode === "pc") as(c.db, "cloud", null, recompute);
   else {
     recompute();
+    // Credit moved to a customer whose invoice, issued elsewhere first, stayed with the customer it came from goes back.
+    undoStrayTransfers(c);
     // The cloud referees: an invoice now paid more than it owes (payments or a credit note from two places) gives the
     // excess back as the customer's credit — its own change, so every PC hears of it.
     for (const id of c.touched.docs) releaseOverpayment(c.db, id, null);
+    // Credit used twice (held for a corrected draft on one PC, used on another): the corrected invoice gives it back.
+    trimHeldCredit(c);
     for (const id of c.touched.expenses) retotalExpense(c.db, id);
     for (const id of c.touched.suppliers) settleSuppliers(c, id);
   }
@@ -726,6 +762,79 @@ function whoChanged(c: Ctx, table: string, rowId: string, filter: string): strin
   const r = c.db.get<{ origin: string }>(
     `SELECT origin FROM change_log WHERE table_name = ? AND row_id = ? AND origin <> ? AND ${filter} ORDER BY seq DESC LIMIT 1`, [table, rowId, c.own]);
   return r?.origin ?? null;
+}
+
+/** Credit moved for a document into `to` from `from`, less what was moved back. */
+const movedFor = (db: Db, documentId: string, from: string, to: string) => db.get<{ n: number }>(
+  `SELECT COALESCE(SUM(CASE WHEN from_customer_id = ? THEN amount_fils ELSE -amount_fils END), 0) AS n FROM credit_transfers
+   WHERE document_id = ? AND ((from_customer_id = ? AND to_customer_id = ?) OR (from_customer_id = ? AND to_customer_id = ?))`,
+  [from, documentId, from, to, to, from],
+)!.n;
+
+/** Moves credit back between customers, as the cloud's own change (insert-only, like every transfer). */
+function moveBack(db: Db, from: string, to: string, fils: number, documentId: string): void {
+  db.run(
+    "INSERT INTO credit_transfers (id, from_customer_id, to_customer_id, amount_fils, document_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",
+    [newId(), from, to, fils, documentId, now()],
+  );
+}
+
+/**
+ * A corrected invoice issued in two places, one of them after moving it to another customer: the first issue to arrive
+ * stands, and its customer with it (an issued invoice's customer is frozen at the cloud). Credit the other place moved
+ * to its customer for it is moved back (its second payment of the invoice is released as an overpayment).
+ */
+function undoStrayTransfers(c: Ctx): void {
+  for (const id of c.touched.transfers) {
+    const t = c.db.get<{ from_customer_id: string; to_customer_id: string; document_id: string | null; customer_id: string | null }>(
+      `SELECT t.from_customer_id, t.to_customer_id, t.document_id, d.customer_id FROM credit_transfers t LEFT JOIN documents d ON d.id = t.document_id
+       WHERE t.id = ? AND d.type = 'invoice' AND d.status <> 'draft'`, [id],
+    );
+    if (!t?.document_id || t.customer_id === t.to_customer_id) continue;
+    const stray = movedFor(c.db, t.document_id, t.from_customer_id, t.to_customer_id);
+    if (stray > 0) moveBack(c.db, t.to_customer_id, t.from_customer_id, stray, t.document_id);
+  }
+}
+
+/**
+ * Credit held for a corrected draft and used elsewhere before it was issued (on another PC, offline): once the customer
+ * has used more than they had, the corrected invoices paid from their held money (the ones in this change set first,
+ * then the newest) give back what's missing and owe it again, as the cloud's own change. One moved to another customer
+ * also moves that much credit back to the customer it came from. Each is an issue for the place that issued it.
+ */
+function trimHeldCredit(c: Ctx): void {
+  const customers = new Set(c.touched.customers);
+  for (const id of c.touched.docs) {
+    const d = c.db.get<{ customer_id: string; old_customer: string | null }>(
+      "SELECT d.customer_id, o.customer_id AS old_customer FROM documents d LEFT JOIN documents o ON o.id = d.reissue_of WHERE d.id = ? AND d.type = 'invoice'", [id],
+    );
+    if (!d) continue;
+    customers.add(d.customer_id);
+    if (d.old_customer) customers.add(d.old_customer);
+  }
+  for (const customerId of customers) {
+    let short = creditShortFils(c.db, customerId);
+    if (short <= 0) continue;
+    const corrected = c.db.all<{ id: string; customer_id: string }>(
+      `SELECT d.id, d.customer_id FROM documents d JOIN documents o ON o.id = d.reissue_of
+       WHERE o.customer_id = ? AND d.type = 'invoice' AND d.status <> 'draft' AND d.paid_fils > 0 ORDER BY d.issued_at DESC, d.rowid DESC`, [customerId],
+    ).sort((a, b) => Number(c.touched.docs.has(b.id)) - Number(c.touched.docs.has(a.id)));
+    for (const inv of corrected) {
+      if (short <= 0) break;
+      const paid = c.db.get<{ paid_fils: number }>("SELECT paid_fils FROM documents WHERE id = ?", [inv.id])!.paid_fils;
+      // Moved to another customer: only the credit that moved can go back.
+      const cap = inv.customer_id === customerId ? paid : Math.min(paid, movedFor(c.db, inv.id, customerId, inv.customer_id));
+      const fils = takePaymentBack(c.db, inv.id, Math.min(short, cap), null);
+      if (fils <= 0) continue;
+      if (inv.customer_id !== customerId) moveBack(c.db, inv.customer_id, customerId, fils, inv.id);
+      short -= fils;
+      const d = c.db.get<{ number: string; owed: number }>("SELECT number, gross_fils - credited_fils - paid_fils AS owed FROM documents WHERE id = ?", [inv.id])!;
+      const device = whoChanged(c, "documents", inv.id, `op = 'update' AND changed LIKE '%"status"%'`);
+      addIssue(c, "held_credit_short", "documents", inv.id,
+        `${d.number} couldn't take ${formatAED(fils)} of held credit: it was used on another PC. ${d.number} still owes ${formatAED(d.owed)}.`,
+        { fils, customerId }, newId(), device);
+    }
+  }
 }
 
 /**
@@ -815,8 +924,12 @@ const newCtx = (db: Db, mode: Ctx["mode"], from: string): Ctx => ({
   from,
   own: ownOrigin(db),
   issues: [],
-  touched: { parts: new Set(), docs: new Set(), pos: new Set(), addresses: new Map(), uncancelled: new Set(), suppliers: new Set(), expenses: new Set() },
+  touched: {
+    parts: new Set(), docs: new Set(), pos: new Set(), addresses: new Map(), uncancelled: new Set(), suppliers: new Set(), expenses: new Set(),
+    customers: new Set(), transfers: new Set(),
+  },
   afterWrite: [],
+  afterAll: [],
 });
 
 /**

@@ -215,7 +215,7 @@ describe("cancel conflicts refereed by the cloud", () => {
     // The losing PC's own credit note, from its cancel.
     const loserCn = (aFirst ? atB : atA).body.document.cancelledBy.creditNote as string;
     expect(issues(C).map((i) => [i.kind, i.message, i.for_device])).toEqual([
-      ["cancel_dropped", `${number} was already cancelled on another PC, so it wasn't cancelled again. ${loserCn} still stands, so Ahmed has been credited twice — check their balance.`, loserCode],
+      ["cancel_dropped", `${number} was already cancelled on another PC, so it wasn't cancelled again. ${loserCn} still stands, so Ahmed has been credited twice — check their balance and the drawer.`, loserCode],
     ]);
     // The invoice names the credit note of the cancel that stood, everywhere.
     const cancelledBy = async (app: App) => (await call(app, "GET", `/api/documents/${invId}`, token)).body.document.cancelledBy;

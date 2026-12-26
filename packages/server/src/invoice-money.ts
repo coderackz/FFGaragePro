@@ -46,23 +46,31 @@ export function releaseOverpayment(db: Db, invoiceId: string, userId: string | n
     [invoiceId],
   );
   if (!d || d.type !== "invoice" || d.status === "draft" || d.owed >= 0) return 0;
-  let excess = -d.owed;
+  return takePaymentBack(db, invoiceId, -d.owed, userId);
+}
+
+/**
+ * Takes up to `fils` of what was put against an issued invoice back off it (negative allocations, newest payments first),
+ * so the money is back on its receipts; then the invoice's paid amount and status follow. Returns the amount taken back.
+ */
+export function takePaymentBack(db: Db, invoiceId: string, fils: number, userId: string | null): number {
+  let left = fils;
   const byReceipt = db.all<{ receipt_id: string; amount: number }>(
     `SELECT a.receipt_id, SUM(a.amount_fils) AS amount, MAX(r.received_at) AS at FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id
      WHERE a.document_id = ? GROUP BY a.receipt_id HAVING SUM(a.amount_fils) > 0 ORDER BY at DESC, a.receipt_id DESC`,
     [invoiceId],
   );
-  let released = 0;
+  let taken = 0;
   const t = now();
   for (const r of byReceipt) {
-    if (excess <= 0) break;
-    const take = Math.min(excess, r.amount);
+    if (left <= 0) break;
+    const take = Math.min(left, r.amount);
     db.run("INSERT INTO receipt_allocations (id, receipt_id, document_id, amount_fils, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
       newId(), r.receipt_id, invoiceId, -take, userId, t,
     ]);
-    excess -= take;
-    released += take;
+    left -= take;
+    taken += take;
   }
-  if (released) recomputeInvoiceMoney(db, invoiceId);
-  return released;
+  if (taken) recomputeInvoiceMoney(db, invoiceId);
+  return taken;
 }
