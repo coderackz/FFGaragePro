@@ -66,6 +66,20 @@ describe("journal tidy-up", () => {
     expect(own.customerId).toBeNull();
   });
 
+  it("a credit-transfer entry names the customer it went to and the invoice it was for", async () => {
+    const w = await world();
+    const inv = await w.invoice();
+    expect((await call(w.app, "POST", "/api/receipts", w.owner, { customerId: w.customer.id, amountFils: 10500, method: "cash" })).status).toBe(200);
+    const karim = (await call(w.app, "POST", "/api/customers", w.owner, { name: "Karim", phone: "050 7" })).body.customer;
+    const draft = (await call(w.app, "POST", `/api/documents/${inv.id}/cancel`, w.owner, { remark: "Wrong customer", money: "reissue" })).body.correctedId as string;
+    expect((await call(w.app, "PATCH", `/api/documents/${draft}`, w.owner, { customerId: karim.id })).status).toBe(200);
+    const fixed = (await call(w.app, "POST", `/api/documents/${draft}/issue`, w.owner)).body.document;
+    postPending(w.app.db);
+    const id = w.app.db.get<{ id: string }>("SELECT id FROM journal_entries WHERE source_type = 'credit_transfer'")!.id;
+    const e = await w.view(id);
+    expect(e).toMatchObject({ customerId: karim.id, customerName: "Karim", linkedDocumentId: fixed.id, linkedDocumentNumber: fixed.number });
+  });
+
   it("the ledger drill-down lists an entry's lines debit first", async () => {
     const w = await world();
     const RENT = "00000000-0000-4000-8000-0000000a6010";

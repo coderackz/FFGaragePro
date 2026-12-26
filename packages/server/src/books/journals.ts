@@ -98,8 +98,10 @@ export function entryOut(db: Db, e: EntryRow) {
     [e.id],
   );
   // Debits first, then credits, each in stored order (display only; stored positions are never rewritten).
-  // A receipt links to its customer (and the invoice it was taken against); a credit transfer to the customer it went to.
+  // A receipt links to its customer (and the invoice it was taken against); a credit transfer to the customer it went
+  // to, by name (it has no number of its own), and the invoice it was moved for.
   let customerId: string | null = null;
+  let customerName: string | null = null;
   let linked: { id: string; number: string } | null = null;
   if (e.source_type === "receipt" && e.source_id) {
     const r = db.get<{ customer_id: string; did: string | null; dnumber: string | null }>(
@@ -107,10 +109,15 @@ export function entryOut(db: Db, e: EntryRow) {
     customerId = r?.customer_id ?? null;
     if (r?.did && r.dnumber) linked = { id: r.did, number: r.dnumber };
   } else if (e.source_type === "credit_transfer" && e.source_id) {
-    customerId = db.get<{ c: string }>("SELECT to_customer_id AS c FROM credit_transfers WHERE id = ?", [e.source_id])?.c ?? null;
+    const t = db.get<{ c: string; name: string; did: string | null; dnumber: string | null }>(
+      `SELECT t.to_customer_id AS c, c.name, d.id AS did, d.number AS dnumber FROM credit_transfers t JOIN customers c ON c.id = t.to_customer_id
+       LEFT JOIN documents d ON d.id = t.document_id WHERE t.id = ?`, [e.source_id]);
+    customerId = t?.c ?? null;
+    customerName = t?.name ?? null;
+    if (t?.did && t.dnumber) linked = { id: t.did, number: t.dnumber };
   }
   return {
-    customerId, linkedDocumentId: linked?.id ?? null, linkedDocumentNumber: linked?.number ?? null,
+    customerId, customerName, linkedDocumentId: linked?.id ?? null, linkedDocumentNumber: linked?.number ?? null,
     id: e.id, number: e.number, date: e.date, narration: e.narration, sourceType: e.source_type, sourceId: e.source_id, sourceNumber: e.source_number,
     reversesId: e.reverses_id, reversedBy: e.reversed_by, originalDate: e.original_date, createdBy: e.created_by_name, createdAt: e.created_at,
     lines: lines.map((l) => ({

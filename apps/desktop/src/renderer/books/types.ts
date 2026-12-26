@@ -8,7 +8,7 @@ export interface EntryLine {
 }
 export interface Entry {
   id: string; number: string; date: string; narration: string; sourceType: string; sourceId: string | null; sourceNumber: string | null;
-  customerId?: string | null; linkedDocumentId?: string | null; linkedDocumentNumber?: string | null;
+  customerId?: string | null; customerName?: string | null; linkedDocumentId?: string | null; linkedDocumentNumber?: string | null;
   reversesId: string | null; reversedBy: string | null; originalDate: string | null; createdBy: string | null; createdAt: string;
   lines: EntryLine[];
 }

@@ -245,7 +245,7 @@ export function JournalView() {
           <Badge>{SOURCE_LABELS[e.sourceType] ?? e.sourceType}</Badge>
           {source && <Link to={source} className="text-brand-800 hover:underline">{e.sourceNumber ?? "source document"}</Link>}
           {e.customerId && ["receipt", "credit_transfer"].includes(e.sourceType) && (
-            <Link to={`/customers/${e.customerId}`} className="text-brand-800 hover:underline">{e.sourceNumber ?? "customer"}</Link>
+            <Link to={`/customers/${e.customerId}`} className="text-brand-800 hover:underline">{e.sourceNumber ?? e.customerName ?? "customer"}</Link>
           )}
           {e.linkedDocumentId && <Link to={`/documents/${e.linkedDocumentId}`} className="text-brand-800 hover:underline">{e.linkedDocumentNumber}</Link>}
           {e.reversesId && <Link to={`/books/journals/${e.reversesId}`} className="text-brand-800 hover:underline">reverses a journal</Link>}
