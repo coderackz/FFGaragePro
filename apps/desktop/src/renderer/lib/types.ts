@@ -96,6 +96,15 @@ export interface DocumentFull {
   cancelled?: Cancelled | null;
   /** A note on a cancelled document about its linked record; the credit note that cancelled an invoice. */
   linkedCancelled?: string | null; cancelledBy?: { creditNote: string } | null;
+  /**
+   * Cancel and re-issue: the cancelled invoice a corrected one corrects (and its customer), the corrected invoice this
+   * one was re-issued as, the money held for a corrected draft, and what issuing that draft will move on the shelf
+   * (qty > 0 off it, < 0 back on it).
+   */
+  reissueOf?: { id: string; number: string; customerId: string; customerName: string } | null;
+  reissuedAs?: { id: string; number: string } | null;
+  heldFils?: number;
+  stockChanges?: { partId: string; name: string; qty: number }[];
   id: string; type: DocType; number: string; status: string; odometer: number | null; notes: string | null; issuedAt: string | null;
   createdAt: string; updatedAt: string; createdBy: string | null; editable: boolean;
   /** Dates the garage chose (YYYY-MM-DD): its own date (a draft invoice's is blank: the day it's issued), a job card's promised date, an estimate's valid-until. */

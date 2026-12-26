@@ -102,12 +102,11 @@ describe("cancelling a paid invoice: what happens to the money", () => {
     expect((await call(w.app, "GET", `/api/documents/${inv.id}`, w.owner)).body.document.cancelled).toBeNull();
   });
 
-  it("refund rules: missing refund, re-issue not yet, date, unpaid ignores money", async () => {
+  it("refund rules: missing refund, date, unpaid ignores money", async () => {
     const w = await world();
     const inv = await w.invoice([LABOUR]);
     await w.pay(inv.totals.grossFils);
     expect((await w.cancel(inv.id, { money: "refund" })).body.error).toBe("Enter the refund amount, method and date");
-    expect((await w.cancel(inv.id, { money: "reissue" })).body.error).toBe("Cancel and re-issue isn't available yet");
     const tomorrow = dubaiDate(new Date(Date.now() + 36 * 3_600_000).toISOString());
     expect((await w.cancel(inv.id, refundOf(100, "cash", tomorrow))).status).toBe(400);
     expect((await w.cancel(inv.id, refundOf(100, "cash", "2020-01-01"))).status).toBe(400);

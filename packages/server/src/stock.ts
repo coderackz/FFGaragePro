@@ -1,7 +1,7 @@
 import { averageCost } from "@ffgp/shared";
 import { newId, now, type Db } from "./db";
 import { HttpError } from "./errors";
-import { reconcileDocumentUnits, type UnitConflict } from "./units";
+import { chainOf, reconcileDocumentUnits, type UnitConflict } from "./units";
 
 export type MovementReason = "receive" | "job" | "invoice" | "adjust" | "opening";
 
@@ -49,14 +49,19 @@ export function postMovement(db: Db, m: Movement): void {
 
 interface ChainDoc { id: string; type: string; source_id: string | null }
 
-/** The documents whose movements count for `doc`: itself, plus the job card it was converted from. */
+/**
+ * The documents whose movements count for `doc`: itself, plus the job card it was converted from. A corrected invoice
+ * (reissue_of) also counts the invoice it corrects, with that one's job card and credit notes (recursively, each id
+ * once): what the cancelled invoice took stays taken for it, so issuing it moves only the difference.
+ */
 function chainIds(db: Db, doc: ChainDoc): string[] {
-  const ids = [doc.id];
-  if (doc.source_id) {
-    const src = db.get<{ type: string }>("SELECT type FROM documents WHERE id = ?", [doc.source_id]);
-    if (src?.type === "jobcard") ids.push(doc.source_id);
-  }
-  return ids;
+  const ids = chainOf(db, doc.id);
+  const corrected = ids.filter((id) => id !== doc.id);
+  if (!corrected.length) return ids;
+  const notes = db.all<{ id: string }>(
+    `SELECT id FROM documents WHERE type = 'credit_note' AND source_id IN (${inList(corrected)})`, corrected,
+  ).map((r) => r.id);
+  return [...new Set([...ids, ...notes])];
 }
 
 const inList = (ids: string[]) => ids.map(() => "?").join(", ");
@@ -96,16 +101,21 @@ function takenByPart(db: Db, ids: string[]): Map<string, { qty: number; costFils
   return new Map(rows.map((r) => [r.part_id, { qty: round3(r.qty), costFils: r.cost }]));
 }
 
-/**
- * Makes the stock taken for a document's chain equal to the stocked, garage-supplied part lines on it (none while a
- * job card is Open, waiting for the client's approval),
- * by posting only the difference. Saving the same lines twice posts nothing. Then the tracked units (tyres, batteries)
- * named on the lines are fitted to it; returns the units another document already held. Call inside db.tx.
- */
-export function reconcileDocumentStock(db: Db, docId: string, userId: string, opts: { block?: boolean } = {}): UnitConflict[] {
-  const doc = db.get<ChainDoc & { status: string; cancelled_at: string | null }>("SELECT id, type, source_id, status, cancelled_at FROM documents WHERE id = ?", [docId]);
+export interface StockChange {
+  partId: string;
+  name: string;
+  /** > 0 comes off the shelf, < 0 goes back on it. */
+  qty: number;
+}
+
+interface StockDoc extends ChainDoc { status: string; cancelled_at: string | null; reissue_of: string | null }
+const stockDoc = (db: Db, docId: string) =>
+  db.get<StockDoc>("SELECT id, type, source_id, status, cancelled_at, reissue_of FROM documents WHERE id = ?", [docId]);
+
+/** What reconciling `doc` would move, by part, and what its chain had taken (the cost a part going back returns at). */
+function difference(db: Db, doc: StockDoc): { changes: StockChange[]; taken: Map<string, { qty: number; costFils: number }> } {
   // Estimates take nothing; a credit note's returns are its own movements, posted once when it is issued.
-  if (!doc || doc.type === "estimate" || doc.type === "credit_note") return [];
+  if (doc.type === "estimate" || doc.type === "credit_note") return { changes: [], taken: new Map() };
   // A job card the client hasn't approved yet takes nothing from the shelf (anything it held goes back).
   const waiting = doc.type === "jobcard" && doc.status === "open";
   // A cancelled job card keeps only the parts it fitted or used (cancel_keep); the rest went back on the shelf.
@@ -113,23 +123,52 @@ export function reconcileDocumentStock(db: Db, docId: string, userId: string, op
   const wanted = waiting ? new Map<string, number>() : partsWanted(
     db,
     db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
-      `SELECT part_id AS partId, qty, supplied_by AS suppliedBy, kit_json AS kitJson FROM document_lines WHERE document_id = ?${cancelled ? " AND cancel_keep = 1" : ""}`, [docId],
+      `SELECT part_id AS partId, qty, supplied_by AS suppliedBy, kit_json AS kitJson FROM document_lines WHERE document_id = ?${cancelled ? " AND cancel_keep = 1" : ""}`, [doc.id],
     ),
   );
   const taken = takenByPart(db, chainIds(db, doc));
-  const partIds = new Set([...wanted.keys(), ...taken.keys()]);
-  for (const partId of partIds) {
-    const diff = round3((wanted.get(partId) ?? 0) - (taken.get(partId)?.qty ?? 0));
-    if (diff > 0 && opts.block) {
+  const changes: StockChange[] = [];
+  for (const partId of new Set([...wanted.keys(), ...taken.keys()])) {
+    const qty = round3((wanted.get(partId) ?? 0) - (taken.get(partId)?.qty ?? 0));
+    if (qty === 0) continue;
+    changes.push({ partId, name: db.get<{ name: string }>("SELECT name FROM parts WHERE id = ?", [partId])?.name ?? "", qty });
+  }
+  return { changes, taken };
+}
+
+/**
+ * What reconcileDocumentStock would post for a document, without posting it: by part, `qty > 0` comes off the shelf,
+ * `qty < 0` goes back on it; empty when nothing moves. (A corrected draft shows this before it is issued.)
+ */
+export function stockDifference(db: Db, docId: string): StockChange[] {
+  const doc = stockDoc(db, docId);
+  return doc ? difference(db, doc).changes : [];
+}
+
+/**
+ * Makes the stock taken for a document's chain equal to the stocked, garage-supplied part lines on it (none while a
+ * job card is Open, waiting for the client's approval),
+ * by posting only the difference (stockDifference). Saving the same lines twice posts nothing. Then the tracked units (tyres, batteries)
+ * named on the lines are fitted to it; returns the units another document already held. Call inside db.tx.
+ */
+export function reconcileDocumentStock(db: Db, docId: string, userId: string, opts: { block?: boolean } = {}): UnitConflict[] {
+  const doc = stockDoc(db, docId);
+  if (!doc || doc.type === "estimate" || doc.type === "credit_note") return [];
+  const { changes, taken } = difference(db, doc);
+  for (const c of changes) {
+    if (c.qty > 0 && opts.block) {
       // Settings -> Inventory "block": stock can't be taken below zero (sync's own recalculation never blocks).
-      const p = db.get<{ on_hand: number; unit: string; part_no: string }>("SELECT on_hand, unit, part_no FROM parts WHERE id = ?", [partId]);
-      if (p && round3(p.on_hand - diff) < 0) {
+      const p = db.get<{ on_hand: number; unit: string; part_no: string }>("SELECT on_hand, unit, part_no FROM parts WHERE id = ?", [c.partId]);
+      if (p && round3(p.on_hand - c.qty) < 0) {
         throw new HttpError(409, `Only ${Math.max(0, p.on_hand)} ${p.unit} of ${p.part_no} in stock`, "out_of_stock");
       }
     }
-    if (diff !== 0) {
-      postMovement(db, { partId, qty: -diff, reason: doc.type === "jobcard" ? "job" : "invoice", documentId: docId, userId });
-    }
+  }
+  for (const c of changes) {
+    // A corrected invoice puts back what the invoice it corrects took at the cost it left the shelf at.
+    const t = taken.get(c.partId);
+    const unitCostFils = c.qty < 0 && doc.reissue_of && t && t.qty > 0 ? Math.round(t.costFils / t.qty) : undefined;
+    postMovement(db, { partId: c.partId, qty: -c.qty, reason: doc.type === "jobcard" ? "job" : "invoice", documentId: docId, userId, unitCostFils });
   }
   // Tyres and batteries named on it are held for it even while it is Open, so no other job takes them.
   return reconcileDocumentUnits(db, docId);

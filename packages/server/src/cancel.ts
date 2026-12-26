@@ -16,9 +16,10 @@ type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 interface CancelDoc {
   id: string; type: DocType; number: string; status: string; source_id: string | null; for_job_id: string | null; cancelled_at: string | null;
+  reissue_of: string | null;
 }
 const getDoc = (db: Db, id: string) =>
-  db.get<CancelDoc>("SELECT id, type, number, status, source_id, for_job_id, cancelled_at FROM documents WHERE id = ?", [id]);
+  db.get<CancelDoc>("SELECT id, type, number, status, source_id, for_job_id, cancelled_at, reissue_of FROM documents WHERE id = ?", [id]);
 
 /** A cancelled document is read-only: every change to it is refused (409, code `cancelled`). */
 export function refuseCancelled(doc: { number: string; cancelled_at: string | null }): void {
@@ -127,14 +128,14 @@ export function linkedCancelled(db: Db, docId: string): string | null {
 }
 
 /**
- * What happens to the record linked to this one: a draft invoice's job card goes back; an issued invoice's stays
- * invoiced; an estimate's job card stays.
+ * What happens to the record linked to this one: a draft invoice's job card goes back (not a corrected draft's: its
+ * job card stays invoiced); an issued invoice's stays invoiced; an estimate's job card stays.
  */
 function linkedNote(db: Db, d: CancelDoc): string | null {
   if (d.type === "invoice" && d.source_id) {
     const job = getDoc(db, d.source_id);
     if (job?.type !== "jobcard" || job.status !== "converted") return null;
-    return isIssuedInvoice(d) ? `${job.number} stays invoiced` : `${job.number} goes back to Completed`;
+    return isIssuedInvoice(d) || d.reissue_of ? `${job.number} stays invoiced` : `${job.number} goes back to Completed`;
   }
   const other = pairOf(db, d);
   return other && !other.cancelled_at ? `${other.number} isn't cancelled with it` : null;
@@ -233,9 +234,12 @@ function cancelRequests(db: Db, jobId: string): void {
  * Cancels a document with the user's remark, in one transaction (call inside db.tx). A job card In progress or QC
  * keeps the part lines named in `keepLineIds` (fitted or used: they stay taken, and the books write them off); its
  * other parts go back on the shelf. An issued invoice is credited first: `issueCredit` issues the full credit note (the
- * route reserves its number beforehand) and returns its id, or null when there is nothing left to credit.
+ * route reserves its number beforehand) and returns its id, or null when there is nothing left to credit. `reissue`
+ * (cancel and re-issue) makes the corrected draft once the invoice is cancelled, and returns its id, which this returns.
  */
-export function cancelDocument(db: Db, docId: string, input: CancelInput, user: SessionUser, issueCredit?: () => string | null, refund?: () => string | null): void {
+export function cancelDocument(
+  db: Db, docId: string, input: CancelInput, user: SessionUser, issueCredit?: () => string | null, refund?: () => string | null, reissue?: () => string,
+): string | null {
   const d = getDoc(db, docId);
   if (!d) throw notFound("Document not found");
   if (!can(user, cancelAction(d.type, d.status))) throw forbidden();
@@ -264,7 +268,13 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
     reconcileDocumentStock(db, d.id, user.id, { block: false });
     cancelRequests(db, d.id);
   }
-  if (d.type === "invoice" && d.status === "draft" && d.source_id) {
+  // The corrected draft comes after the cancel: the job card can have only one live invoice.
+  const correctedId = isIssuedInvoice(d) && reissue ? reissue() : null;
+  if (d.type === "invoice" && d.status === "draft" && d.reissue_of) {
+    // A corrected draft: the money held for it becomes the customer's ordinary credit again, and its job card stays
+    // invoiced (the invoice it corrected was issued; billing again is a new invoice).
+    db.run("UPDATE documents SET held_fils = 0 WHERE id = ?", [d.id]);
+  } else if (d.type === "invoice" && d.status === "draft" && d.source_id) {
     // The job card a draft invoice was made from can be invoiced again. (An issued one's stays invoiced: its credit note
     // put the parts back while the job card still holds them, so invoicing the job card again would take nothing.)
     db.run("UPDATE documents SET status = 'completed', updated_at = ? WHERE id = ? AND type = 'jobcard' AND status = 'converted'", [t, d.source_id]);
@@ -273,6 +283,7 @@ export function cancelDocument(db: Db, docId: string, input: CancelInput, user: 
   if (d.type === "estimate") db.run("UPDATE estimate_links SET voided_at = ? WHERE document_id = ? AND voided_at IS NULL AND signed_at IS NULL", [t, d.id]);
   audit(db, {
     action: "document.cancel", entity: "document", entityId: d.id, userId: user.id,
-    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned, ...(creditNoteId ? { creditNoteId } : {}), ...(refundId ? { refundId } : {}) },
+    after: { number: d.number, from: d.status, remark: input.remark, kept: keep.length, returned, ...(creditNoteId ? { creditNoteId } : {}), ...(refundId ? { refundId } : {}), ...(correctedId ? { correctedId } : {}) },
   });
+  return correctedId;
 }

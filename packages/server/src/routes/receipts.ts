@@ -152,6 +152,49 @@ export function recordReceipt(db: Db, numbers: NumberSource | undefined, input: 
   return receiptId;
 }
 
+/**
+ * Puts up to `amountFils` of what's left on the customer's receipts (oldest first) against one of their issued
+ * invoices, never more than it owes. The caller caps the amount at the customer's credit (a receipt's leftover may
+ * already have paid the opening balance or been refunded). Call inside db.tx. Returns what was put against it.
+ */
+export function allocateFromLeftovers(db: Db, customerId: string, invoiceId: string, amountFils: number, userId: string): number {
+  const inv = invoiceOf(db, invoiceId);
+  if (!inv || inv.type !== "invoice" || inv.status === "draft" || inv.customer_id !== customerId) throw new Error("allocateFromLeftovers: not an issued invoice of this customer");
+  let left = Math.min(amountFils, Math.max(inv.owed, 0));
+  const receipts = db.all<{ id: string; number: string; leftover: number }>(
+    `SELECT r.id, r.number, r.amount_fils - COALESCE((SELECT SUM(a.amount_fils) FROM receipt_allocations a WHERE a.receipt_id = r.id), 0) AS leftover
+     FROM receipts r WHERE r.customer_id = ? AND r.amount_fils > 0 ORDER BY r.received_at, r.seq, r.rowid`,
+    [customerId],
+  );
+  let put = 0;
+  for (const r of receipts) {
+    if (left <= 0) break;
+    const take = Math.min(left, r.leftover);
+    if (take <= 0) continue;
+    insertAllocations(db, r.id, [{ documentId: invoiceId, amountFils: take }], userId);
+    audit(db, { action: "receipt.allocate", entity: "receipt", entityId: r.id, userId, after: { receipt: r.number, allocations: [{ document: inv.number, amountFils: take }] } });
+    left -= take;
+    put += take;
+  }
+  return put;
+}
+
+/**
+ * A corrected invoice just issued: the money held for it (held_fils) is put against it from the customer's receipts,
+ * no more than it owes or than the customer still has as credit (some may have been used elsewhere, on another PC:
+ * then the rest stays owed), and it holds nothing any more. Call inside db.tx, once it is issued (an issued invoice
+ * holds nothing, so the customer's available credit includes its money). Returns what was put against it.
+ */
+export function settleHeldCredit(db: Db, invoiceId: string, user: SessionUser): number {
+  const d = db.get<{ held_fils: number; customer_id: string; status: string }>("SELECT held_fils, customer_id, status FROM documents WHERE id = ?", [invoiceId]);
+  if (!d || d.held_fils <= 0) return 0;
+  if (d.status === "draft") throw new Error("settleHeldCredit: issue the invoice first");
+  const amount = Math.min(d.held_fils, availableCreditFils(db, d.customer_id));
+  const put = amount > 0 ? allocateFromLeftovers(db, d.customer_id, invoiceId, amount, user.id) : 0;
+  db.run("UPDATE documents SET held_fils = 0 WHERE id = ?", [invoiceId]);
+  return put;
+}
+
 export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSource): void {
   app.get<{ Querystring: { customerId?: string; q?: string } }>("/api/receipts", async (req) => {
     sessionUser(db, req);

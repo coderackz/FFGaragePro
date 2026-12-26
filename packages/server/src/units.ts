@@ -121,15 +121,25 @@ export function writeOffUnits(db: Db, partId: string, qty: number, unitIds: stri
   }
 }
 
-interface ChainDoc { id: string; type: string; status: string; source_id: string | null; number: string | null; created_at: string; cancelled_at: string | null }
-const getDoc = (db: Db, id: string) => db.get<ChainDoc>("SELECT id, type, status, source_id, number, created_at, cancelled_at FROM documents WHERE id = ?", [id]);
+interface ChainDoc { id: string; type: string; status: string; source_id: string | null; number: string | null; created_at: string; cancelled_at: string | null; reissue_of: string | null }
+const getDoc = (db: Db, id: string) => db.get<ChainDoc>("SELECT id, type, status, source_id, number, created_at, cancelled_at, reissue_of FROM documents WHERE id = ?", [id]);
 
-/** The document and the job card it was made from: units fitted to either belong to this work. */
+/**
+ * The document and the job card it was made from: units fitted to either belong to this work. A corrected invoice
+ * also has the chain of the invoice it corrects (that invoice and its job card), however many times it was re-issued.
+ */
 export function chainOf(db: Db, docId: string): string[] {
-  const d = getDoc(db, docId);
-  if (!d) return [docId];
-  const src = d.source_id ? getDoc(db, d.source_id) : null;
-  return src?.type === "jobcard" ? [d.id, src.id] : [d.id];
+  const ids: string[] = [];
+  // A corrected invoice (reissue_of) carries on the work of the invoice it corrects: that invoice's chain is its too.
+  for (let id: string | null = docId; id && !ids.includes(id);) {
+    const d = getDoc(db, id);
+    if (!d) return ids.length ? ids : [docId];
+    ids.push(d.id);
+    const src = d.source_id ? getDoc(db, d.source_id) : null;
+    if (src?.type === "jobcard" && !ids.includes(src.id)) ids.push(src.id);
+    id = d.reissue_of;
+  }
+  return ids;
 }
 
 /**
@@ -187,6 +197,8 @@ function dropFromLines(db: Db, docId: string, unitId: string): void {
 export function reconcileDocumentUnits(db: Db, docId: string): UnitConflict[] {
   const doc = getDoc(db, docId);
   if (!doc || doc.type === "estimate" || doc.type === "credit_note" || doc.status === "converted") return [];
+  // An invoice re-issued as a corrected one handed its units on: the corrected invoice holds them now (or gave them back).
+  if (db.get("SELECT 1 FROM documents WHERE reissue_of = ?", [doc.id])) return [];
   const chain = chainOf(db, docId);
   const returned = new Set(
     db.all<{ unit_ids_json: string }>(
