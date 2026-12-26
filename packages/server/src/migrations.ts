@@ -2135,6 +2135,98 @@ CREATE INDEX sync_issues_device ON sync_issues(for_device);
       }
     },
   },
+  {
+    id: 38,
+    // Cancel with a refund, keep as credit, or re-issue as a corrected draft. Customers can be walk-in (cash) customers:
+    // ticked now for the names a garage already uses (Cash, Cash customer, Walk-in, Walk in). A corrected draft knows the
+    // invoice it corrects (reissue_of) and the credit held for it (held_fils); a refund receipt knows why and which
+    // invoice or credit note it is for; a credit note line can stay on the car (no_return). Credit moved between
+    // customers is its own record (credit_transfers) with the journal source "credit_transfer"; sync issues gain "held
+    // credit ran short". Both CHECKs are rebuilt as migration 36 did (foreign keys off). The sync triggers of the tables
+    // changed go first (the app puts them back when it starts), as migration 36.
+    foreignKeysOff: ["journal_entries", "journal_lines", "vat_returns", "credit_transfers"],
+    sql: `
+DROP TRIGGER IF EXISTS sync_customers_ins;
+DROP TRIGGER IF EXISTS sync_customers_upd;
+DROP TRIGGER IF EXISTS sync_customers_del;
+DROP TRIGGER IF EXISTS sync_documents_ins;
+DROP TRIGGER IF EXISTS sync_documents_upd;
+DROP TRIGGER IF EXISTS sync_documents_del;
+DROP TRIGGER IF EXISTS sync_document_lines_ins;
+DROP TRIGGER IF EXISTS sync_document_lines_upd;
+DROP TRIGGER IF EXISTS sync_document_lines_del;
+DROP TRIGGER IF EXISTS sync_receipts_ins;
+DROP TRIGGER IF EXISTS sync_receipts_upd;
+DROP TRIGGER IF EXISTS sync_receipts_del;
+ALTER TABLE customers ADD COLUMN walk_in INTEGER NOT NULL DEFAULT 0;
+UPDATE customers SET walk_in = 1 WHERE lower(trim(name)) IN ('cash', 'cash customer', 'walk-in', 'walk in');
+ALTER TABLE documents ADD COLUMN reissue_of TEXT;
+ALTER TABLE documents ADD COLUMN held_fils INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE receipts ADD COLUMN reason TEXT;
+ALTER TABLE receipts ADD COLUMN document_id TEXT;
+ALTER TABLE document_lines ADD COLUMN no_return INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE credit_transfers (
+  id TEXT PRIMARY KEY,
+  from_customer_id TEXT NOT NULL REFERENCES customers(id),
+  to_customer_id TEXT NOT NULL REFERENCES customers(id),
+  amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+  document_id TEXT,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE sync_issues_new (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('unique_rename','frozen_invoice','apply_failed','frozen_payroll','frozen_asset','unit_taken','role_missing','cancel_dropped','delete_archived',
+    'allocation_trimmed','void_undone','edit_on_deleted','delete_refused','held_credit_short')),
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail TEXT,
+  dismissed_at TEXT,
+  for_device TEXT
+);
+-- The cloud hands issues to PCs by rowid: keep each one's.
+INSERT INTO sync_issues_new (rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device)
+  SELECT rowid, id, at, kind, table_name, row_id, message, detail, dismissed_at, for_device FROM sync_issues;
+DROP TABLE sync_issues;
+ALTER TABLE sync_issues_new RENAME TO sync_issues;
+CREATE INDEX sync_issues_device ON sync_issues(for_device);
+DROP TRIGGER IF EXISTS sync_journal_entries_ins;
+DROP TRIGGER IF EXISTS sync_journal_entries_upd;
+DROP TRIGGER IF EXISTS sync_journal_entries_del;
+CREATE TABLE journal_entries_new (
+  id TEXT PRIMARY KEY,
+  series TEXT NOT NULL DEFAULT '',
+  seq INTEGER NOT NULL,
+  number TEXT NOT NULL,
+  date TEXT NOT NULL,
+  narration TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK (source_type IN ('invoice', 'credit_note', 'receipt', 'goods_receipt', 'stock', 'cogs', 'customer_opening',
+    'opening', 'manual', 'reversal', 'year_close', 'revaluation', 'supplier_bill', 'bill_cancel', 'supplier_payment', 'supplier_opening', 'expense',
+    'transfer', 'cheque_deposit', 'cheque_clear', 'vat_return', 'payroll_run', 'wps_paid', 'bonus_paid', 'staff_advance', 'payroll_opening',
+    'final_settlement', 'settlement_paid', 'depreciation', 'asset_disposal', 'supplier_return', 'core_writeoff', 'job_cancel', 'credit_transfer')),
+  source_id TEXT,
+  post_key TEXT UNIQUE,
+  reverses_id TEXT REFERENCES journal_entries(id),
+  original_date TEXT,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  edit_reversal INTEGER NOT NULL DEFAULT 0,
+  fingerprint TEXT,
+  vat_net_fils INTEGER,
+  UNIQUE (series, seq)
+);
+INSERT INTO journal_entries_new (id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at, edit_reversal, fingerprint, vat_net_fils)
+  SELECT id, series, seq, number, date, narration, source_type, source_id, post_key, reverses_id, original_date, created_by, created_at, edit_reversal, fingerprint, vat_net_fils
+  FROM journal_entries;
+DROP TABLE journal_entries;
+ALTER TABLE journal_entries_new RENAME TO journal_entries;
+CREATE INDEX journal_entries_date ON journal_entries(date);
+CREATE INDEX journal_entries_source ON journal_entries(source_type, source_id);
+CREATE INDEX journal_entries_reverses ON journal_entries(reverses_id);
+`,
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

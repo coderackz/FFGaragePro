@@ -16,7 +16,7 @@ interface CustomerRow extends AddressRow {
   id: string; kind: string; name: string; phone: string | null; email: string | null; trn: string | null;
   notes: string | null; created_at: string; plates?: string | null; archived_at: string | null;
   credit_allowed: number; credit_limit_fils: number; terms_days: number | null; discount_bp: number; lpo_required: number;
-  opening_balance_fils: number; opening_balance_date: string | null;
+  opening_balance_fils: number; opening_balance_date: string | null; walk_in: number;
 }
 interface VehicleRow {
   id: string; customer_id: string; plate: string; make: string | null; model: string | null; year: number | null;
@@ -27,7 +27,7 @@ export const customerOut = (c: CustomerRow) => ({
   id: c.id, kind: c.kind, name: c.name, phone: c.phone, email: c.email, trn: c.trn, address: c.address, addressParts: shownAddress(c), notes: c.notes,
   createdAt: c.created_at, archivedAt: c.archived_at, plates: c.plates ? c.plates.split(",") : undefined,
   creditAllowed: !!c.credit_allowed, creditLimitFils: c.credit_limit_fils, termsDays: c.terms_days, discountPct: c.discount_bp / 100,
-  lpoRequired: !!c.lpo_required, openingBalanceFils: c.opening_balance_fils, openingBalanceDate: c.opening_balance_date,
+  lpoRequired: !!c.lpo_required, openingBalanceFils: c.opening_balance_fils, openingBalanceDate: c.opening_balance_date, walkIn: !!c.walk_in,
 });
 
 /** A customer with where their account stands (balance, overdue, credit, over the credit limit). */
@@ -104,11 +104,11 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     db.tx(() => {
       db.run(
         `INSERT INTO customers (id, kind, name, phone, email, trn, address, notes, credit_allowed, credit_limit_fils, terms_days, discount_bp,
-           lpo_required, opening_balance_fils, opening_balance_date, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           lpo_required, opening_balance_fils, opening_balance_date, walk_in, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, input.kind, input.name, input.phone, input.email, input.trn, input.address, input.notes, input.creditAllowed ? 1 : 0, input.creditLimitFils,
           input.termsDays, Math.round(input.discountPct * 100), input.lpoRequired ? 1 : 0, input.openingBalanceFils, input.openingBalanceDate,
-          t, t],
+          input.walkIn ? 1 : 0, t, t],
       );
       if (input.addressParts) saveAddress(db, "customers", id, resolveAddress(null, input));
     });
@@ -127,11 +127,11 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     db.tx(() => {
       db.run(
         `UPDATE customers SET kind = ?, name = ?, phone = ?, email = ?, trn = ?, notes = ?, credit_allowed = ?, credit_limit_fils = ?,
-           terms_days = ?, discount_bp = ?, lpo_required = ?, opening_balance_fils = ?, opening_balance_date = ?,
+           terms_days = ?, discount_bp = ?, lpo_required = ?, opening_balance_fils = ?, opening_balance_date = ?, walk_in = ?,
            updated_at = ? WHERE id = ?`,
         [input.kind, input.name, input.phone, input.email, input.trn, input.notes, input.creditAllowed ? 1 : 0, input.creditLimitFils,
           input.termsDays, Math.round(input.discountPct * 100), input.lpoRequired ? 1 : 0, input.openingBalanceFils, input.openingBalanceDate,
-          now(), existing.id],
+          input.walkIn ? 1 : 0, now(), existing.id],
       );
       saveAddress(db, "customers", existing.id, address);
     });

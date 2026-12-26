@@ -1544,7 +1544,7 @@ export function documentRoutes(
     const credit = inv.type === "invoice" && inv.status !== "draft" && creditLeft(inv).length > 0;
     const reserved = credit ? await reserveNumber(numbers, "credit_note") : null;
     db.tx(() => cancelDocument(db, req.params.id, input, user, () =>
-      credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true }, user, reserved) : null));
+      credit ? issueCreditNote(getDoc(req.params.id)!, { reason: input.remark, returnToStock: true, noReturnLineIds: [] }, user, reserved) : null));
     return { document: full(req.params.id, user) };
   });
 

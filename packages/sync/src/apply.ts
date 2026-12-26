@@ -7,7 +7,7 @@ import { numState, setState } from "./state";
 import { tableInfo, type SyncTable } from "./tables";
 
 export type IssueKind = "unique_rename" | "frozen_invoice" | "apply_failed" | "frozen_payroll" | "frozen_asset" | "unit_taken" | "role_missing" | "cancel_dropped" | "delete_archived"
-  | "allocation_trimmed" | "void_undone" | "edit_on_deleted" | "delete_refused";
+  | "allocation_trimmed" | "void_undone" | "edit_on_deleted" | "delete_refused" | "held_credit_short";
 
 export interface SyncIssue {
   id: string;
@@ -647,7 +647,7 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
 const TABLE_LABELS: Record<string, string> = {
   garage: "the garage details", settings: "a setting", users: "a user", customers: "a customer", vehicles: "a vehicle",
   parts: "a part", suppliers: "a supplier", documents: "a document", purchase_orders: "a purchase order", po_lines: "a purchase order line",
-  document_lines: "a document's lines", payments: "a payment", receipts: "a receipt", receipt_allocations: "a payment allocation", document_prints: "a print record", audit_log: "an activity log entry", goods_receipts: "a delivery", goods_receipt_lines: "a delivery line",
+  document_lines: "a document's lines", payments: "a payment", receipts: "a receipt", credit_transfers: "a credit transfer", receipt_allocations: "a payment allocation", document_prints: "a print record", audit_log: "an activity log entry", goods_receipts: "a delivery", goods_receipt_lines: "a delivery line",
   stock_movements: "a stock movement", promo_codes: "a promo code", message_templates: "a message template", roles: "a role",
   supplier_bills: "a bill", expenses: "an expense", supplier_payments: "a supplier payment", supplier_allocations: "a payment allocation",
   manual_journals: "a manual journal", attachments: "an attachment",

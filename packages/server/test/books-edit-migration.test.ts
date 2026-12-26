@@ -117,8 +117,8 @@ describe("migration 37: books edit like Zoho", () => {
     expect(rights(db, "admin")).toContain("books.delete");
     expect(rights(db, "advisor")).not.toContain("books.delete");
     expect(rights(db, "custom")).toEqual([]);
-    expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 37 });
-    expect(SCHEMA_VERSION).toBe(37);
+    expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 38 });
+    expect(SCHEMA_VERSION).toBe(38);
     db.close();
   });
 });

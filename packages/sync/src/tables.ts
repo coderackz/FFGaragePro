@@ -50,6 +50,8 @@ export const SYNC_TABLES: SyncTable[] = [
   { name: "payments", key: "id", insertOnly: true },
   { name: "receipts", key: "id", insertOnly: true },
   { name: "receipt_allocations", key: "id", insertOnly: true },
+  // Credit moved from one customer to another (a corrected invoice re-issued to someone else).
+  { name: "credit_transfers", key: "id", insertOnly: true },
   { name: "customer_contacts", key: "id" },
   { name: "messages", key: "id" },
   { name: "message_files", key: "id", insertOnly: true },

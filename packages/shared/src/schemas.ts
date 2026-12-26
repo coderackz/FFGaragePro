@@ -80,6 +80,8 @@ export const customerSchema = z.object({
   /** Owed before using the app (negative = the customer is in credit). */
   openingBalanceFils: z.number().int().min(-10_000_000_00).max(10_000_000_00).default(0),
   openingBalanceDate: ymd.nullable().default(null),
+  /** A cash / walk-in customer: invoices to them are paid on the spot and never left as credit. */
+  walkIn: z.boolean().optional(),
 });
 export type CustomerInput = z.infer<typeof customerSchema>;
 
@@ -170,6 +172,15 @@ export const documentUpdateSchema = z.object({
   baseUpdatedAt: z.string().max(40).optional(),
 });
 
+export const PAYMENT_METHODS = ["cash", "card", "bank_transfer", "cheque"] as const;
+
+/** Money handed back to the customer when an invoice is cancelled or re-issued for less. */
+export const refundSchema = z.object({
+  amountFils: z.number().int().positive("Refund more than zero"),
+  method: z.enum(PAYMENT_METHODS),
+  date: day,
+});
+
 /** Issuing an invoice: the customer's LPO number, and the Owner's approval when over the credit limit. */
 export const issueSchema = z.object({
   lpoNumber: optionalText(60),
@@ -178,9 +189,11 @@ export const issueSchema = z.object({
   promoOverride: z.boolean().optional(),
   /** The invoice's date (default: the draft's chosen date, else today). */
   date: day.optional(),
+  /** Issuing a corrected invoice that costs less than what was held: hand the difference back, or keep it as credit. */
+  difference: z.enum(["refund", "credit"]).optional(),
+  refund: refundSchema.optional(),
 });
 
-export const PAYMENT_METHODS = ["cash", "card", "bank_transfer", "cheque"] as const;
 export const paymentSchema = z.object({
   amountFils: z.number().int().positive("Amount must be more than zero"),
   method: z.enum(PAYMENT_METHODS),
@@ -198,6 +211,10 @@ export const receiptSchema = z.object({
   chequeDate: ymd.nullable().optional(),
   receivedAt: z.string().datetime().optional(),
   allocations: z.array(z.object({ documentId: z.string().uuid(), amountFils: z.number().int().positive("Allocate more than zero") })).max(500).optional(),
+  /** Why, for a refund. */
+  reason: optionalText(500),
+  /** The invoice or credit note a refund is for. */
+  documentId: z.string().uuid().optional(),
 });
 export type ReceiptInput = z.infer<typeof receiptSchema>;
 
@@ -215,6 +232,8 @@ export const creditNoteSchema = z.object({
   approval: approvalSchema.optional(),
   /** The credit note's date (default today). */
   date: day.optional(),
+  /** Lines whose part stayed on the car: credited but not taken back. */
+  noReturnLineIds: z.array(z.string().max(100)).max(500).default([]),
 });
 
 // ---- Inventory ----
@@ -500,5 +519,9 @@ export const vehicleFileSchema = z.object({
 export const cancelSchema = z.object({
   remark: z.string().trim().min(1, "Say why it's being cancelled").max(500),
   keepLineIds: z.array(z.string().max(100)).max(500).default([]),
+  /** Cancelling a paid invoice: refund the money, keep it as credit, or re-issue as a corrected draft. */
+  money: z.enum(["refund", "credit", "reissue"]).optional(),
+  refund: refundSchema.optional(),
+  noReturnLineIds: z.array(z.string().max(100)).max(500).default([]),
 });
 export type CancelInput = z.infer<typeof cancelSchema>;
