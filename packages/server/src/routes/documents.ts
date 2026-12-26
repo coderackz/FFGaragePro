@@ -557,6 +557,8 @@ export function documentRoutes(
       printCount: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM document_prints WHERE document_id = ?", [id])!.n,
       customer, vehicle, source, derived, creditNotes, ...creditNoteRefunds(d),
       reissueOf, reissuedAs, heldFils: d.held_fils,
+      // A cancelled invoice whose corrected draft was cancelled: it can be re-issued again (by this user).
+      canReissue: d.type === "invoice" && !!d.cancelled_at && can(user, "invoices.edit") && reissueRefusal(d) === null,
       // A corrected draft: what issuing it will take off the shelf (qty > 0) or put back (qty < 0).
       ...(d.type === "invoice" && d.status === "draft" && d.reissue_of && !d.cancelled_at ? { stockChanges: stockDifference(db, id) } : {}),
       revision: d.revision ?? 0,
@@ -1659,21 +1661,79 @@ export function documentRoutes(
 
   /**
    * An issued invoice's lines as still charged: each line's quantity less what earlier credit notes credited, lines
-   * credited in full left out; tyres and batteries those credit notes took back aren't named any more.
+   * credited in full left out; tyres and batteries those credit notes took back aren't named any more. The credit note
+   * that cancelled it doesn't count (re-issuing a cancelled invoice again copies what it charged before that).
    */
   function stillCharged(inv: DocRow): LineWrite[] {
-    const left = new Map(creditLeft(inv).map((x) => [x.line.id, x.qty]));
-    const ids = db.all<{ id: string }>("SELECT id FROM document_lines WHERE document_id = ? ORDER BY position", [inv.id]);
-    const back = new Set(db.all<{ unit_ids_json: string }>(
-      `SELECT cl.unit_ids_json FROM document_lines cl JOIN documents c ON c.id = cl.document_id
-       WHERE c.type = 'credit_note' AND c.status = 'issued' AND c.source_id = ?`, [inv.id],
-    ).flatMap((r) => JSON.parse(r.unit_ids_json || "[]") as string[]));
+    const notes = db.all<{ id: string }>(
+      "SELECT id FROM documents WHERE type = 'credit_note' AND status = 'issued' AND source_id = ? AND (? IS NULL OR created_at <> ?)",
+      [inv.id, inv.cancelled_at, inv.cancelled_at],
+    ).map((r) => r.id);
+    const credited = new Map<string, number>();
+    const back = new Set<string>();
+    for (const cl of notes.length
+      ? db.all<{ source_line_id: string | null; qty: number; unit_ids_json: string }>(
+        `SELECT source_line_id, qty, unit_ids_json FROM document_lines WHERE document_id IN (${notes.map(() => "?").join(", ")})`, notes,
+      )
+      : []) {
+      if (cl.source_line_id) credited.set(cl.source_line_id, (credited.get(cl.source_line_id) ?? 0) + cl.qty);
+      for (const u of JSON.parse(cl.unit_ids_json || "[]") as string[]) back.add(u);
+    }
+    const ids = db.all<{ id: string; qty: number }>("SELECT id, qty FROM document_lines WHERE document_id = ? ORDER BY position", [inv.id]);
     return currentLines(inv.id).flatMap((l, i) => {
-      const qty = left.get(ids[i]!.id);
-      if (!qty) return [];
+      const qty = Math.round((ids[i]!.qty - (credited.get(ids[i]!.id) ?? 0)) * 1000) / 1000;
+      if (qty <= 0) return [];
       return [{ ...l, qty, unitIds: (l.unitIds ?? []).filter((u) => !back.has(u)).slice(0, Math.floor(qty)) }];
     });
   }
+
+  /**
+   * Why a cancelled invoice can't be re-issued again (as a new corrected draft) now, or null when it can: it was issued,
+   * and has no corrected draft open and no corrected invoice issued.
+   */
+  function reissueRefusal(old: DocRow): string | null {
+    if (old.type !== "invoice") return "Only invoices are re-issued";
+    if (!old.cancelled_at) return `${old.number} isn't cancelled: cancel it and re-issue`;
+    if (old.cancelled_from === "draft") return `${old.number} was cancelled as a draft: there's nothing to re-issue`;
+    const draft = db.get<{ number: string }>(
+      "SELECT number FROM documents WHERE reissue_of = ? AND type = 'invoice' AND status = 'draft' AND cancelled_at IS NULL", [old.id],
+    );
+    if (draft) return `${old.number} already has a corrected draft ${draft.number}`;
+    const issued = db.get<{ number: string }>(
+      "SELECT number FROM documents WHERE reissue_of = ? AND type = 'invoice' AND status <> 'draft' ORDER BY created_at DESC, rowid DESC LIMIT 1", [old.id],
+    );
+    if (issued) return `${old.number} was already re-issued as ${issued.number}`;
+    // Its job card has another live invoice (one invoice per job card at a time).
+    const other = old.source_id
+      ? db.get<{ number: string }>("SELECT number FROM documents WHERE source_id = ? AND type <> 'credit_note' AND cancelled_at IS NULL", [old.source_id])
+      : undefined;
+    if (other) return `${other.number} is already the invoice for this job card`;
+    return null;
+  }
+
+  /**
+   * Re-issue a cancelled invoice again: a corrected draft cancelled earlier left it without one. Same copy as cancel and
+   * re-issue, holding nothing (the money became the customer's ordinary credit when that draft was cancelled: Use
+   * credit puts it against the new one).
+   */
+  app.post<{ Params: { id: string } }>("/api/documents/:id/reissue", async (req) => {
+    const user = sessionUser(db, req);
+    requireAction(user, "invoices.edit");
+    const check = () => {
+      const old = getDoc(req.params.id);
+      if (!old) throw notFound("Document not found");
+      const refused = reissueRefusal(old);
+      if (refused) throw badRequest(refused);
+      return old;
+    };
+    check();
+    const reserved = await reserveNumber(numbers, "invoice");
+    const id = db.tx(() => {
+      const old = check();
+      return correctedDraft(old, 0, stillCharged(old), user, reserved);
+    });
+    return { id };
+  });
 
   app.post<{ Params: { id: string } }>("/api/documents/:id/cancel", async (req) => {
     const user = sessionUser(db, req);

@@ -105,6 +105,8 @@ export interface DocumentFull {
   reissuedAs?: { id: string; number: string } | null;
   heldFils?: number;
   stockChanges?: { partId: string; name: string; qty: number }[];
+  /** A cancelled invoice that can be re-issued again (POST /api/documents/:id/reissue) by this user. */
+  canReissue?: boolean;
   id: string; type: DocType; number: string; status: string; odometer: number | null; notes: string | null; issuedAt: string | null;
   createdAt: string; updatedAt: string; createdBy: string | null; editable: boolean;
   /** Dates the garage chose (YYYY-MM-DD): its own date (a draft invoice's is blank: the day it's issued), a job card's promised date, an estimate's valid-until. */

@@ -320,6 +320,76 @@ describe("cancel and re-issue: a corrected draft holding the money", () => {
     expect(await w.shelf(w.filter.id)).toBe(8);
   });
 
+  it("a cancelled corrected draft: the invoice is re-issued again", async () => {
+    const w = await world();
+    const { job, inv } = await w.fromJob([line(w.filter.id, 2), line(w.pads.id, 1, "Brake pads")]);
+    await w.pay(inv.totals.grossFils);
+    const first = await w.reissue(inv.id);
+    expect((await w.get(inv.id)).canReissue).toBe(false);
+    const live = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect([live.status, live.body.error]).toEqual([400, `${inv.number} already has a corrected draft ${first.number}`]);
+    expect((await w.cancel(first.id)).status).toBe(200);
+    expect((await w.balance()).availableCreditFils).toBe(inv.totals.grossFils);
+    expect((await w.get(inv.id)).canReissue).toBe(true);
+    const cogs = w.entries("source_type = 'cogs'");
+    const res = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect(res.status).toBe(200);
+    const again = await w.get(res.body.id);
+    expect(again).toMatchObject({ status: "draft", heldFils: 0, reissueOf: { id: inv.id }, source: { id: job.id }, stockChanges: [] });
+    expect(again.lines.map((l: { partId: string; qty: number }) => [l.partId, l.qty])).toEqual([[w.filter.id, 2], [w.pads.id, 1]]);
+    expect((await w.issue(again.id)).status).toBe(200);
+    expect([await w.shelf(w.filter.id), await w.shelf(w.pads.id)]).toEqual([8, 5]);
+    expect(w.entries("source_type = 'cogs'")).toBe(cogs);
+    const done = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect([done.status, done.body.error]).toEqual([400, `${inv.number} was already re-issued as ${again.number}`]);
+    expect((await w.get(inv.id)).canReissue).toBe(false);
+  });
+
+  it("re-issued again: the copy charges what the invoice still charged before its cancel", async () => {
+    const w = await world();
+    const inv = await w.invoice([LABOUR, line(w.filter.id, 2)]);
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/credit-notes`, w.owner, { reason: "One back", returnToStock: true, lines: [{ lineId: inv.lines[1].id, qty: 1 }] })).status).toBe(200);
+    const first = await w.reissue(inv.id);
+    expect((await w.cancel(first.id)).status).toBe(200);
+    const res = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect(res.status).toBe(200);
+    const again = await w.get(res.body.id);
+    expect(again.lines.map((l: { kind: string; qty: number }) => [l.kind, l.qty])).toEqual([["labour", 1], ["part", 1]]);
+    expect(again.stockChanges).toEqual([]);
+    expect((await w.issue(again.id)).status).toBe(200);
+    expect(await w.shelf(w.filter.id)).toBe(9);
+  });
+
+  it("an invoice cancelled with its parts back on the shelf, re-issued later, takes them again", async () => {
+    const w = await world();
+    const inv = await w.invoice([line(w.filter.id, 2)]);
+    expect((await w.cancel(inv.id)).status).toBe(200);
+    expect(await w.shelf(w.filter.id)).toBe(10);
+    const res = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect(res.status).toBe(200);
+    expect((await w.get(res.body.id)).stockChanges).toEqual([{ partId: w.filter.id, name: "Oil filter", qty: 2 }]);
+    expect((await w.issue(res.body.id)).status).toBe(200);
+    expect(await w.shelf(w.filter.id)).toBe(8);
+  });
+
+  it("re-issuing again: only a cancelled issued invoice, and it needs invoices.edit", async () => {
+    const w = await world();
+    const inv = await w.invoice([LABOUR]);
+    const open = await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {});
+    expect([open.status, open.body.error]).toEqual([400, `${inv.number} isn't cancelled: cancel it and re-issue`]);
+    expect((await w.get(inv.id)).canReissue).toBe(false);
+    const d = (await call(w.app, "POST", "/api/documents", w.owner, { type: "invoice", customerId: w.customer.id, lines: [LABOUR] })).body.document;
+    expect((await w.cancel(d.id)).status).toBe(200);
+    expect((await call(w.app, "POST", `/api/documents/${d.id}/reissue`, w.owner, {})).status).toBe(400);
+    expect((await w.cancel(inv.id, { money: "credit" })).status).toBe(200);
+    const clerk = await addUser(w.app, w.owner, "advisor");
+    w.app.db.run("UPDATE roles SET permissions = ? WHERE id = 'advisor'", [JSON.stringify({ areas: { customers: "view", invoices: "view", payments: "view" }, rights: ["credit_notes.issue"] })]);
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, clerk, {})).status).toBe(403);
+    expect((await call(w.app, "GET", `/api/documents/${inv.id}`, clerk)).body.document.canReissue).toBe(false);
+    expect((await w.get(inv.id)).canReissue).toBe(true);
+    expect((await call(w.app, "POST", `/api/documents/${inv.id}/reissue`, w.owner, {})).status).toBe(200);
+  });
+
   it("re-issue needs invoices.edit", async () => {
     const w = await world();
     const clerk = await addUser(w.app, w.owner, "advisor");

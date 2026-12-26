@@ -152,6 +152,8 @@ export const ROUTE_ACCESS: Record<string, Rule> = {
   "DELETE /api/documents/:id/discount": "self",
   "GET /api/documents/:id/cancel-check": "self",
   "POST /api/documents/:id/cancel": "self",
+  // Re-issue a cancelled invoice again as a corrected draft (its earlier one was cancelled): making an invoice.
+  "POST /api/documents/:id/reissue": "invoices.edit",
   // Issuing and crediting are rights; each brings Invoices View with it.
   "POST /api/documents/:id/issue": "invoices.issue",
   "POST /api/documents/:id/credit-notes": "credit_notes.issue",

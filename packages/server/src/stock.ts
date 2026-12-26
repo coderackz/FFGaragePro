@@ -60,12 +60,12 @@ const chainIds = (db: Db, doc: ChainDoc): string[] => chainOf(db, doc.id);
  * The stocked parts credited on the invoices a corrected one corrects, before it was re-issued: they are no longer
  * charged, so the corrected copy doesn't carry them, and they no longer count as taken for it (those put back on the
  * shelf went back on the credit note itself; those left on the car stay off the shelf). The credit note that cancelled
- * each invoice for the re-issue doesn't count: what it credited is what the copy charges again.
+ * each invoice counts only for what it put back on the shelf: the rest it credited is what the copy charges again.
  */
 function creditedBefore(db: Db, doc: ChainDoc): Map<string, number> {
   const corrected = chainIds(db, doc).filter((id) => id !== doc.id);
   if (!corrected.length) return new Map();
-  return partsWanted(db, db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
+  const out = partsWanted(db, db.all<{ partId: string | null; qty: number; suppliedBy: string; kitJson: string | null }>(
     `SELECT cl.part_id AS partId, cl.qty, cl.supplied_by AS suppliedBy, sl.kit_json AS kitJson
      FROM document_lines cl JOIN documents c ON c.id = cl.document_id JOIN documents o ON o.id = c.source_id
      LEFT JOIN document_lines sl ON sl.id = cl.source_line_id
@@ -73,6 +73,15 @@ function creditedBefore(db: Db, doc: ChainDoc): Map<string, number> {
        AND (o.cancelled_at IS NULL OR c.created_at <> o.cancelled_at)`,
     corrected,
   ));
+  // The credit note that cancelled it: what it put back on the shelf is no longer taken (a re-issue's puts back none;
+  // an invoice cancelled plainly and re-issued later takes its parts off the shelf again).
+  for (const r of db.all<{ part_id: string; q: number }>(
+    `SELECT m.part_id, SUM(m.qty) AS q FROM stock_movements m JOIN documents c ON c.id = m.document_id JOIN documents o ON o.id = c.source_id
+     WHERE c.type = 'credit_note' AND o.type = 'invoice' AND c.source_id IN (${inList(corrected)}) AND c.created_at = o.cancelled_at
+     GROUP BY m.part_id`,
+    corrected,
+  )) out.set(r.part_id, round3((out.get(r.part_id) ?? 0) + r.q));
+  return out;
 }
 
 const inList = (ids: string[]) => ids.map(() => "?").join(", ");

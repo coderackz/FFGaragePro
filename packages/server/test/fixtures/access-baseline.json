@@ -675,6 +675,10 @@
     "accountant": false,
     "advisor": false
   },
+  "POST /api/documents/:id/reissue": {
+    "accountant": false,
+    "advisor": false
+  },
   "POST /api/documents/:id/revise": {
     "accountant": false,
     "advisor": false
