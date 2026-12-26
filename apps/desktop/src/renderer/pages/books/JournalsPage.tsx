@@ -244,6 +244,10 @@ export function JournalView() {
           {day(e.date)}{e.originalDate && <Badge tone="red">dated {day(e.originalDate)}, posted after the lock</Badge>}
           <Badge>{SOURCE_LABELS[e.sourceType] ?? e.sourceType}</Badge>
           {source && <Link to={source} className="text-brand-800 hover:underline">{e.sourceNumber ?? "source document"}</Link>}
+          {e.customerId && ["receipt", "credit_transfer"].includes(e.sourceType) && (
+            <Link to={`/customers/${e.customerId}`} className="text-brand-800 hover:underline">{e.sourceNumber ?? "customer"}</Link>
+          )}
+          {e.linkedDocumentId && <Link to={`/documents/${e.linkedDocumentId}`} className="text-brand-800 hover:underline">{e.linkedDocumentNumber}</Link>}
           {e.reversesId && <Link to={`/books/journals/${e.reversesId}`} className="text-brand-800 hover:underline">reverses a journal</Link>}
           {e.reversedBy && <Link to={`/books/journals/${e.reversedBy}`} className="text-brand-800 hover:underline">reversed</Link>}
           {e.sourceType === "manual" && e.sourceId && <Link to={`/books/journals?id=${e.sourceId}`} className="text-brand-800 hover:underline">open {e.sourceNumber ?? "the journal"}</Link>}

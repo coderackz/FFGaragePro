@@ -105,7 +105,7 @@ export function ledger(db: Db, q: { accountId?: string; from?: string; to?: stri
   (SELECT number FROM supplier_returns WHERE id = e.source_id), (SELECT number FROM manual_journals WHERE id = e.source_id)) AS source_number
      FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
      WHERE ${filter} AND (:from IS NULL OR e.date >= :from) AND e.date <= :to ${q.history === "1" ? "" : `AND ${hideEditHistory()}`}
-     ORDER BY e.date, e.series, e.seq, l.position`,
+     ORDER BY e.date, e.series, e.seq, (l.debit_fils = 0), l.position`,
     params,
   );
   let running = openingFils;

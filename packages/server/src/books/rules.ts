@@ -43,8 +43,10 @@ function salesLines(db: Db, docId: string, grossFils: number, sign: 1 | -1): Pos
 /** Issued invoices: Dr receivables (customer) gross / Cr sales by line kind, output VAT. Credit notes: the mirror. */
 export function postSalesDocuments(c: PostCtx): number {
   let n = 0;
-  const docs = c.db.all<{ id: string; type: string; number: string; customer_id: string; gross_fils: number; day: string }>(
-    `SELECT d.id, d.type, d.number, d.customer_id, d.gross_fils, date(d.issued_at, ${DUBAI}) AS day FROM documents d
+  const docs = c.db.all<{ id: string; type: string; number: string; customer_id: string; gross_fils: number; day: string; invoice_number: string | null; old_number: string | null }>(
+    `SELECT d.id, d.type, d.number, d.customer_id, d.gross_fils, date(d.issued_at, ${DUBAI}) AS day,
+            (SELECT number FROM documents WHERE id = d.source_id) AS invoice_number, (SELECT number FROM documents WHERE id = d.reissue_of) AS old_number
+     FROM documents d
      WHERE d.type IN ('invoice', 'credit_note') AND d.status <> 'draft' AND d.issued_at IS NOT NULL AND date(d.issued_at, ${DUBAI}) >= ?
        AND ${unposted("d.type || ':' || d.id")}
      ORDER BY d.issued_at`,
@@ -54,7 +56,9 @@ export function postSalesDocuments(c: PostCtx): number {
     if (c.full()) break;
     const invoice = d.type === "invoice";
     const id = c.post({
-      date: d.day, narration: `${invoice ? "Invoice" : "Credit note"} ${d.number}`, sourceType: invoice ? "invoice" : "credit_note", sourceId: d.id,
+      date: d.day, narration: invoice
+        ? `Invoice ${d.number}${d.old_number ? ` (re-issue of ${d.old_number})` : ""}`
+        : `Credit note ${d.number}${d.invoice_number ? ` for ${d.invoice_number}` : ""}`, sourceType: invoice ? "invoice" : "credit_note", sourceId: d.id,
       postKey: `${d.type}:${d.id}`, userId: null,
       lines: [debit(A.receivables.id, (invoice ? 1 : -1) * d.gross_fils, { customerId: d.customer_id }), ...salesLines(c.db, d.id, d.gross_fils, invoice ? 1 : -1)],
     });
