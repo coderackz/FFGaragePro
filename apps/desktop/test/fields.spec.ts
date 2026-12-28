@@ -271,7 +271,7 @@ test.describe.serial("form fields", () => {
   };
   const pickCustomer = async (page: Page, text: string) => {
     await page.getByText("Choose customer…").click();
-    await page.getByPlaceholder("Search name, phone or plate…").fill(text);
+    await page.getByPlaceholder("Search name, phone, plate or VIN…").fill(text);
   };
 
   test("a new customer's vehicle is added without leaving the job card", async ({ page, request }) => {
@@ -370,7 +370,7 @@ test.describe.serial("form fields", () => {
     await page.getByText("Wrong Person", { exact: true }).click();
     await expect(page.getByLabel("Odometer (km)")).toHaveValue("99000");
     await page.getByText("Wrong Person", { exact: true }).click();
-    await page.getByPlaceholder("Search name, phone or plate…").fill("Sara New");
+    await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("Sara New");
     await page.getByText(/New customer “/).click();
     await page.getByRole("button", { name: "Save customer" }).click();
     await dialog.getByLabel("Plate number").fill("SHJ 2 8888");
@@ -401,12 +401,12 @@ test.describe.serial("form fields", () => {
     await newJobCard(page, `?customerId=${fleet.id}`);
     await expect(vehicle).toHaveText("Choose vehicle…");
     await page.getByText("Same Fleet", { exact: true }).click();
-    await page.getByPlaceholder("Search name, phone or plate…").fill("AJM A 5551");
+    await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("AJM A 5551");
     await page.getByText("Same Fleet", { exact: true }).click();
     await expect(vehicle).toHaveText(/AJM A 5551/);
     await expect(page.getByLabel("Odometer (km)")).toHaveValue("6100");
     await page.getByText("Same Fleet", { exact: true }).click();
-    await page.getByPlaceholder("Search name, phone or plate…").fill("Same Fl");
+    await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("Same Fl");
     await page.getByText("Same Fleet", { exact: true }).click();
     await expect(vehicle).toHaveText(/AJM A 5551/);
     await page.evaluate(() => localStorage.clear());

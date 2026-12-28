@@ -7,7 +7,7 @@ import { bulkBills, cloneBill, createBill, deleteBill, getBill, listBills, saveB
 import { postPending } from "../books/pending";
 import { expenseFromLine, importStatement, matchLine, reconcileView, setMapping, unmatchLine } from "../payables/reconcile";
 import { payablesAging, supplierBalance, supplierOpenItems, supplierStatement } from "../payables/ledger";
-import { allocatePayment, createPayment, deletePayment, getPayment, listPayments, setAllocations, updatePayment, type PaymentQuery } from "../payables/payments";
+import { allocatePayment, createPayment, deletePayment, getPayment, pagePayments, setAllocations, updatePayment, type PaymentQuery } from "../payables/payments";
 import {
   bulkExpenses, chequesInHand, chequesIssued, clearCheques, cloneExpense, createExpense, createTransfer, deleteExpense, depositCheques, expensePhoto, getExpense,
   listExpenses, moneyAccounts, updateExpense,
@@ -61,7 +61,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   // ── Bills ──
   app.get<{ Querystring: BillQuery }>("/api/bills", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
-    return { bills: listBills(db, req.query) };
+    return listBills(db, req.query);
   });
   app.get<{ Params: { id: string } }>("/api/bills/:id", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
@@ -174,7 +174,7 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   // ── Paying suppliers ──
   app.get<{ Querystring: PaymentQuery }>("/api/supplier-payments", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
-    return { payments: listPayments(db, req.query) };
+    return pagePayments(db, req.query);
   });
   app.get<{ Params: { id: string } }>("/api/supplier-payments/:id", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
@@ -211,9 +211,9 @@ export function payablesRoutes(app: FastifyInstance, db: Db, o: PayablesRouteOpt
   });
 
   // ── Expenses, transfers, cheques, money accounts ──
-  app.get<{ Querystring: { from?: string; to?: string; q?: string } }>("/api/expenses", async (req) => {
+  app.get<{ Querystring: { from?: string; to?: string; q?: string; limit?: string } }>("/api/expenses", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");
-    return { expenses: listExpenses(db, req.query) };
+    return listExpenses(db, req.query);
   });
   app.get<{ Params: { id: string } }>("/api/expenses/:id/photo", async (req) => {
     requireAction(sessionUser(db, req), "payables.view");

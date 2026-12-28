@@ -7,6 +7,7 @@ import { PartLink, PartPicker } from "../components/PartPicker";
 import { LinkPartDialog } from "../components/LinkPartDialog";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { SendToVendorDialog } from "../components/SendToVendorDialog";
+import { SupplierPicker } from "../components/SupplierPicker";
 import { PartsRequestView, VendorMessages } from "./PartsRequestView";
 import { Badge, Button, Card, Empty, Field, Input, MoneyInput, NumberInput, PageHeader, Select, Spinner, StatusBadge, Table, Textarea } from "../components/ui";
 import { get, patch, post } from "../lib/api";
@@ -171,10 +172,7 @@ export function PurchaseOrderPage() {
         {isNew && (
           <Card title="Supplier">
             <Field label="Supplier" className="max-w-sm">
-              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} aria-label="Supplier">
-                <option value="">Choose the supplier…</option>
-                {(suppliers.data?.suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </Select>
+              <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={supplierId} onChange={setSupplierId} label="Supplier" none="Choose the supplier…" />
             </Field>
           </Card>
         )}

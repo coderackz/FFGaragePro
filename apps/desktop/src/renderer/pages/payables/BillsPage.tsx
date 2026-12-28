@@ -4,6 +4,9 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { DetailPane, Facts, ItemList, Totals, type BulkAction, type MenuItem, type TotalRow } from "../../components/ItemList";
+import { ListSummary } from "../../components/ListTools";
+import { ShowMore, usePageLimit } from "../../components/ShowMore";
+import type { ListTotal } from "../../lib/listSheet";
 import { Badge, Button, Empty, Field, Input, Modal, PageHeader } from "../../components/ui";
 import type { Account } from "../../books/types";
 import { del, post } from "../../lib/api";
@@ -47,8 +50,9 @@ export function BillsPage() {
   const [search, setSearch] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
   const q = useDebounced(search);
-  const { data, reload } = useApi<{ bills: Bill[] }>(
-    `/api/bills?status=${tab}&q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`);
+  const url = `/api/bills?status=${tab}&q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`;
+  const [limit, showMore] = usePageLimit(url);
+  const { data, loading, reload } = useApi<{ bills: Bill[]; more?: boolean; total?: ListTotal }>(`${url}&limit=${limit}`);
   const selectedId = params.get("id");
   const select = (id: string | null) => setParams(id ? { id } : {}, { replace: true });
   const [voiding, setVoiding] = useState<Bill | null>(null);
@@ -103,6 +107,12 @@ export function BillsPage() {
         range={range} onRange={setRange} rows={data?.bills ?? null} rowKey={(b) => b.id} selectedId={selectedId} onSelect={select}
         bulkActions={bulkActions} detail={detail}
         empty={<Empty title={tab === "all" && !q ? "No bills yet" : "No bills here"} />}
+        summary={<ListSummary<{ bills: Bill[] }> total={data?.total} noun="bill" file="Bills" url={url} range={range} amountKey="gross"
+          balanceLabel="Still owed" balanceKey="balance" note={tab === "all" || tab === "void" ? "Void bills aren't counted" : undefined}
+          columns={[{ header: "Bill #", key: "no", width: 18 }, { header: "Supplier", key: "supplier" }, { header: "Date", key: "date", width: 14 }, { header: "Due", key: "due", width: 14 }, { header: "Status", key: "status", width: 14 },
+            { header: "Net", key: "net", money: true }, { header: "VAT", key: "vat", money: true }, { header: "Total", key: "gross", money: true }, { header: "Balance", key: "balance", money: true }]}
+          rowsOf={(r) => r.bills.map((b) => ({ no: b.supplierInvoiceNo, supplier: b.supplierName, date: day(b.billDate), due: day(b.effectiveDueDate), status: BILL_STATUS_LABELS[b.displayStatus], net: b.netFils, vat: b.vatFils, gross: b.grossFils, balance: b.owedFils }))} />}
+        more={<ShowMore more={data?.more} loading={loading} shown={data?.bills.length ?? 0} onMore={showMore} />}
         columns={[
           { header: "Bill #", cell: (b) => <span className="tabular">{b.supplierInvoiceNo}</span>, compact: true },
           { header: "Supplier", cell: (b) => b.supplierName, compact: true, grow: true },

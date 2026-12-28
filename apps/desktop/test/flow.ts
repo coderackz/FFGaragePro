@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Saves a full-page screenshot to test-results/screens/<prefix><name>.png. */
 /** Opens a side-menu screen: its section is opened first when it's closed (one section is open at a time). */
@@ -10,6 +10,14 @@ export async function menu(page: Page, name: string) {
     await page.locator("[data-menu-group]").filter({ has: page.locator(`a[data-menu-label="${name}"]`) }).getByRole("button").click();
   }
   await link.click();
+}
+
+/** Chooses a supplier in a searchable supplier field, by typing their name. */
+export async function pickSupplier(within: Page | Locator, label: string, name: string) {
+  await within.getByLabel(label, { exact: true }).click();
+  await within.getByRole("combobox", { name: "Search suppliers" }).fill(name);
+  await within.getByRole("option", { name }).first().click();
+  await expect(within.getByLabel(label, { exact: true })).toContainText(name);
 }
 
 export const shooter = (page: Page, prefix = "") => (name: string) =>

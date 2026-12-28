@@ -6,6 +6,7 @@ import {
   type ApprovalInput, CANCELLABLE_FROM, cancelAction, CONVERTS_TO, DEFAULT_SETTINGS, docAction, defaultUnit, DOC_LABELS, DOC_STATUSES, PAYMENT_METHODS, STATUS_LABELS, docTotals, promoShares, type DocType, type LineKind, dubaiDate, timeForDay, formatDay, warrantyState,
 } from "@ffgp/shared";
 import { CustomerPicker } from "../components/CustomerPicker";
+import { newCustomerFrom } from "../lib/newCustomer";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
 import { BuyUsedPartDialog, type UsedPartRequest } from "../components/BuyUsedPartDialog";
 import { AlreadyBoughtDialog } from "../components/AlreadyBoughtDialog";
@@ -130,7 +131,7 @@ function DocumentScreen() {
     revisionRef.current += 1;
     setRevision(revisionRef.current);
   };
-  const [newCustomer, setNewCustomer] = useState<string | null>(null);
+  const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string } | null>(null);
   const [addingVehicle, setAddingVehicle] = useState<{ customer: { id: string; name: string }; skip: boolean } | null>(null);
   // What was there when the document was opened: auto-save storing a half-typed phone doesn't make it right.
   const driverPhoneBefore = useRef("");
@@ -840,7 +841,7 @@ function DocumentScreen() {
                     update({ customer: c, vehicleId: null, odometer: null });
                     picked.current = c ? { customerId: c.id, plate } : null;
                   }}
-                  onCreate={(name) => setNewCustomer(name)}
+                  onCreate={(typed) => setNewCustomer(newCustomerFrom(typed))}
                 />
               </Field>
               <Field label="Vehicle">
@@ -1096,7 +1097,7 @@ function DocumentScreen() {
 
       <CustomerFormModal
         open={newCustomer !== null}
-        initialName={newCustomer ?? ""}
+        initialName={newCustomer?.name} initialPhone={newCustomer?.phone}
         onClose={() => setNewCustomer(null)}
         onSaved={(c) => {
           update({ customer: c, vehicleId: null, odometer: null });

@@ -6,14 +6,14 @@ import { DOC_LABELS } from "@ffgp/shared";
 import { AccountCard } from "../components/AccountCard";
 import { ContactsPanel } from "../components/ContactsPanel";
 import { MessageLog } from "../components/MessageLog";
-import { ConfirmModal } from "../components/ConfirmModal";
+import { ArchiveOrDelete } from "../components/ArchiveOrDelete";
 import { CustomerFormModal, VehicleFormModal } from "../components/forms";
 import { VehicleHistoryModal } from "../components/VehicleHistoryModal";
 import { Badge, Button, Card, Empty, PageHeader, Spinner, StatusBadge, Table } from "../components/ui";
 import { formatAED, formatDate, formatKm, vehicleLabel } from "../lib/format";
 import type { Customer, DocumentSummary, Vehicle } from "../lib/types";
 import { useAuth } from "../lib/auth";
-import { del, post } from "../lib/api";
+import { post } from "../lib/api";
 import { useApi } from "../lib/useApi";
 
 export function CustomerPage() {
@@ -29,39 +29,28 @@ export function CustomerPage() {
   const [vehicleModal, setVehicleModal] = useState<{ vehicle: Vehicle | null } | null>(null);
   const [tab, setTab] = useState<Tab>("history");
   const [history, setHistory] = useState<Vehicle | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: "customer" | "vehicle"; vehicle?: Vehicle; action: "archive" | "delete" } | null>(null);
+  const [removing, setRemoving] = useState<{ customerId: string; vehicleId?: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (error) return <Empty title="Customer not found">{error}</Empty>;
   if (!data) return <Spinner />;
   const { customer, vehicles } = data;
   const archived = !!customer.archivedAt;
-  const liveVehicles = vehicles.filter((v) => !v.archivedAt);
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-  /** Archive, restore or delete; a refusal ("Finish or cancel JC-00007 first") is shown as it is. */
-  const run = async (what: () => Promise<unknown>, done: string, then?: () => void) => {
+  /** Restore; a refusal is shown as it is. */
+  const run = async (what: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try {
       await what();
       toast.success(done);
-      then ? then() : await reload();
+      await reload();
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
       setBusy(false);
-      setConfirm(null);
     }
   };
   const restoreVehicle = (v: Vehicle) => void run(() => post(`/api/vehicles/${v.id}/restore`), `${v.plate} restored`);
-  const confirmed = () => {
-    if (!confirm) return;
-    const v = confirm.vehicle;
-    if (confirm.kind === "vehicle" && v) return void run(() => (confirm.action === "archive" ? post(`/api/vehicles/${v.id}/archive`) : del(`/api/vehicles/${v.id}`)), confirm.action === "archive" ? `${v.plate} archived` : `${v.plate} deleted`);
-    if (confirm.action === "archive") return void run(() => post(`/api/customers/${customer.id}/archive`), `${customer.name} archived`);
-    void run(() => del(`/api/customers/${customer.id}`), `${customer.name} deleted`, () => navigate("/customers"));
-  };
-  const owes = customer.balanceFils ?? 0;
 
   return (
     <>
@@ -74,7 +63,7 @@ export function CustomerPage() {
             {editsCustomer && <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>Edit</Button>}
             {editsCustomer && (archived
               ? <Button busy={busy} onClick={() => void run(() => post(`/api/customers/${customer.id}/restore`), `${customer.name} restored`)}>Restore</Button>
-              : <Button onClick={() => setConfirm({ kind: "customer", action: customer.hasHistory ? "archive" : "delete" })}>{customer.hasHistory ? "Archive" : "Delete"}</Button>)}
+              : <Button onClick={() => setRemoving({ customerId: customer.id })}>{customer.hasHistory ? "Archive" : "Delete"}</Button>)}
             {can("jobs.edit") && !archived && (
               <>
                 <Button icon={<FileText className="size-4" />} onClick={() => navigate(`/documents/new/estimate?customerId=${customer.id}`)}>New estimate</Button>
@@ -112,7 +101,7 @@ export function CustomerPage() {
                   {editsCustomer && <Button size="sm" aria-label={`Edit ${v.plate}`} onClick={() => setVehicleModal({ vehicle: v })}>Edit</Button>}
                   {editsCustomer && (v.archivedAt
                     ? <Button size="sm" aria-label={`Restore ${v.plate}`} disabled={busy} onClick={() => restoreVehicle(v)}>Restore</Button>
-                    : <Button size="sm" aria-label={`${v.hasHistory ? "Archive" : "Delete"} ${v.plate}`} onClick={() => setConfirm({ kind: "vehicle", vehicle: v, action: v.hasHistory ? "archive" : "delete" })}>{v.hasHistory ? "Archive" : "Delete"}</Button>)}
+                    : <Button size="sm" aria-label={`${v.hasHistory ? "Archive" : "Delete"} ${v.plate}`} onClick={() => setRemoving({ customerId: customer.id, vehicleId: v.id })}>{v.hasHistory ? "Archive" : "Delete"}</Button>)}
                 </span>
               ) },
             ]}
@@ -142,25 +131,8 @@ export function CustomerPage() {
       <CustomerFormModal open={editing} customer={customer} onClose={() => setEditing(false)} onSaved={() => void reload()} />
       <VehicleFormModal open={vehicleModal !== null} vehicle={vehicleModal?.vehicle} customerId={customer.id} ownerName={customer.name} onClose={() => setVehicleModal(null)} onSaved={() => void reload()} />
       <VehicleHistoryModal vehicle={history} onClose={() => setHistory(null)} />
-      <ConfirmModal
-        open={confirm !== null}
-        title={confirm?.action === "delete" ? `Delete ${confirm.vehicle?.plate ?? customer.name}` : `Archive ${confirm?.vehicle?.plate ?? customer.name}`}
-        confirmLabel={confirm?.action === "delete" ? "Delete" : "Archive"}
-        danger={confirm?.action === "delete"}
-        busy={busy}
-        onConfirm={confirmed}
-        onClose={() => setConfirm(null)}
-      >
-        {confirm?.kind === "customer" && confirm.action === "archive" && (
-          <>
-            <p>Archiving {customer.name} {liveVehicles.length ? `also archives ${plural(liveVehicles.length, "vehicle")}. Their history stays.` : "hides them from lists and pickers. Their history stays."}</p>
-            {owes > 0 && <p className="font-medium text-amber-800">{customer.name} still owes {formatAED(owes)}.</p>}
-          </>
-        )}
-        {confirm?.kind === "customer" && confirm.action === "delete" && <p>{customer.name} has no history, so {liveVehicles.length ? `they and ${plural(liveVehicles.length, "vehicle")}` : "they"} will be deleted for good.</p>}
-        {confirm?.kind === "vehicle" && confirm.action === "archive" && <p>Archiving {confirm.vehicle?.plate} hides it from lists and pickers. Its history stays.</p>}
-        {confirm?.kind === "vehicle" && confirm.action === "delete" && <p>{confirm.vehicle?.plate} has no history, so it will be deleted for good.</p>}
-      </ConfirmModal>
+      <ArchiveOrDelete target={removing} onClose={() => setRemoving(null)}
+        onDone={(did) => { if (did === "delete" && !removing?.vehicleId) navigate("/customers"); else void reload(); }} />
     </>
   );
 }

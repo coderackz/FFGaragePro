@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { Segmented } from "../../components/Segmented";
-import { Badge, Button, Card, Empty, NumberInput, PageHeader, Select, Spinner, Table } from "../../components/ui";
+import { SupplierPicker } from "../../components/SupplierPicker";
+import { Badge, Button, Card, Empty, NumberInput, PageHeader, Spinner, Table } from "../../components/ui";
 import { post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { formatAED } from "../../lib/format";
@@ -89,10 +90,7 @@ function SuggestedOrders() {
                   ...(g.supplierId ? [] : [{
                     header: "Supplier",
                     cell: (l: SuggestedLine) => (
-                      <span className="block w-44 shrink-0"><Select value={supplierFor[l.partId] ?? ""} onChange={(e) => setSupplierFor((s) => ({ ...s, [l.partId]: e.target.value }))} aria-label={`Supplier for ${l.partNo}`} className="h-8">
-                        <option value="">Choose…</option>
-                        {(suppliers.data?.suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                      </Select></span>
+                      <span className="block w-44 shrink-0"><SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={supplierFor[l.partId] ?? ""} onChange={(id) => setSupplierFor((s) => ({ ...s, [l.partId]: id }))} label={`Supplier for ${l.partNo}`} /></span>
                     ),
                   }]),
                   { header: "Order", align: "right", cell: (l) => <span className="inline-block w-24"><NumberInput value={qty[l.partId] ?? l.qty} onChange={(v) => setQty((q) => ({ ...q, [l.partId]: v }))} aria-label={`Quantity of ${l.partNo}`} className="h-8" /></span> },

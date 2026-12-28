@@ -1,9 +1,10 @@
-import { Car, Plus } from "lucide-react";
+import { Car, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { VehicleFormModal } from "../components/forms";
 import { VehicleNamesDialog } from "../components/VehicleNamesDialog";
 import { useAuth } from "../lib/auth";
+import { ArchiveOrDelete } from "../components/ArchiveOrDelete";
 import { ShowMore, usePageLimit } from "../components/ShowMore";
 import { Badge, Button, Card, Empty, PageHeader, SearchInput, Spinner, Table } from "../components/ui";
 import { formatKm, vehicleLabel } from "../lib/format";
@@ -20,6 +21,8 @@ export function VehiclesPage() {
   const { data, loading, reload } = useApi<{ vehicles: Vehicle[]; more: boolean }>(`/api/vehicles?q=${encodeURIComponent(query)}&limit=${limit}&archived=${showArchived ? "show" : "hide"}`);
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
+  const editsCustomer = can("customers.edit");
+  const [removing, setRemoving] = useState<{ customerId: string; vehicleId?: string } | null>(null);
 
   return (
     <>
@@ -45,10 +48,15 @@ export function VehiclesPage() {
             { header: "Owner", cell: (v) => v.customerName },
             { header: "VIN", cell: (v) => <span className="font-mono text-xs text-zinc-500">{v.vin ?? "—"}</span> },
             { header: "Odometer", cell: (v) => formatKm(v.odometer), align: "right" },
+            ...(editsCustomer ? [{ header: "", className: "w-px whitespace-nowrap", cell: (v: Vehicle) => v.archivedAt ? null : (
+              <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} aria-label={`Delete ${v.plate}`} title="Delete, or archive if it has history"
+                onClick={(e) => { e.stopPropagation(); setRemoving({ customerId: v.customerId, vehicleId: v.id }); }} />
+            ) }] : []),
           ]}
         />
         <ShowMore more={data?.more} loading={loading} shown={data?.vehicles.length ?? 0} onMore={showMore} />
       </Card>
+      <ArchiveOrDelete target={removing} onClose={() => setRemoving(null)} onDone={() => void reload()} />
       <VehicleFormModal open={creating} onClose={() => setCreating(false)} onSaved={(v) => navigate(`/customers/${v.customerId}`)} />
     </>
   );

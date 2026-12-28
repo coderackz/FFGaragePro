@@ -6,6 +6,7 @@ import { newId, now, type Db } from "../db";
 import { badRequest, conflict, notFound } from "../errors";
 import { isReconciled } from "./money";
 import { reserveNumber, takeNumber, type NumberSource } from "../numbering";
+import { listLimit, page } from "../paging";
 import { getSettings } from "../settings";
 import { parseLines, type StoredLine } from "./bills";
 import { supplierItems, supplierOpenItems } from "./ledger";
@@ -43,18 +44,24 @@ export function getPayment(db: Db, id: string): PaymentOut | null {
   const p = db.get<PaymentRow>(`${SELECT} WHERE p.id = ? AND p.deleted_at IS NULL`, [id]);
   return p ? paymentOut(db, p) : null;
 }
-export interface PaymentQuery { supplierId?: string; q?: string; from?: string; to?: string }
+export interface PaymentQuery { supplierId?: string; q?: string; from?: string; to?: string; limit?: string }
 /** Payments not deleted, newest first: one supplier's or everyone's, searched by number, reference, cheque or supplier. */
-export const listPayments = (db: Db, query: PaymentQuery | string = {}) => {
-  const q = typeof query === "string" ? { supplierId: query } : query;
+export const listPayments = (db: Db, query: PaymentQuery | string = {}) => pagePayments(db, query).payments;
+
+/** The same with whether there are more, and what everything that matches comes to. */
+export function pagePayments(db: Db, query: PaymentQuery | string = {}) {
+  const q: PaymentQuery = typeof query === "string" ? { supplierId: query } : query;
+  const limit = listLimit(q.limit);
   const search = q.q?.trim() ? `%${q.q.trim().toLowerCase()}%` : null;
-  return db.all<PaymentRow>(
-    `${SELECT} WHERE p.deleted_at IS NULL AND (:s IS NULL OR p.supplier_id = :s) AND (:from IS NULL OR p.paid_at >= :from) AND (:to IS NULL OR p.paid_at <= :to)
-       AND (:q IS NULL OR lower(p.number) LIKE :q OR lower(COALESCE(p.reference, '')) LIKE :q OR lower(COALESCE(p.cheque_no, '')) LIKE :q OR lower(s.name) LIKE :q)
-     ORDER BY p.paid_at DESC, p.seq DESC LIMIT 500`,
-    { s: q.supplierId || null, from: q.from || null, to: q.to || null, q: search },
-  ).map((p) => paymentOut(db, p));
-};
+  const where = `WHERE p.deleted_at IS NULL AND (:s IS NULL OR p.supplier_id = :s) AND (:from IS NULL OR p.paid_at >= :from) AND (:to IS NULL OR p.paid_at <= :to)
+       AND (:q IS NULL OR lower(p.number) LIKE :q OR lower(COALESCE(p.reference, '')) LIKE :q OR lower(COALESCE(p.cheque_no, '')) LIKE :q OR lower(s.name) LIKE :q)`;
+  const match = { s: q.supplierId || null, from: q.from || null, to: q.to || null, q: search };
+  const { rows, more } = page(db.all<PaymentRow>(`${SELECT} ${where} ORDER BY p.paid_at DESC, p.seq DESC LIMIT :limit`, { ...match, limit: limit + 1 }), limit);
+  const total = db.get<{ count: number; amountFils: number }>(
+    `SELECT COUNT(*) AS count, COALESCE(SUM(p.amount_fils), 0) AS amountFils FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id ${where}`, match,
+  )!;
+  return { payments: rows.map((p) => paymentOut(db, p)), more, total: { ...total } };
+}
 
 /** Allocations checked against what each item still owes (this supplier's, not more than owed, not more than `left`). */
 function checkAllocations(db: Db, supplierId: string, allocations: PayableTarget[], left: number, own: { target: string; id: string; amountFils: number }[] = []): void {

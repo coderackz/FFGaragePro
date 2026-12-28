@@ -3,6 +3,7 @@ import { z } from "zod";
 import { audit } from "../audit";
 import { checkNotLocked } from "../books/journals";
 import { newId, now, type Db } from "../db";
+import { listLimit, page } from "../paging";
 import { applyAdvances } from "./payments";
 import { badRequest, conflict, notFound } from "../errors";
 
@@ -64,21 +65,33 @@ export function getBill(db: Db, id: string): BillOut | null {
   return b ? billOut(db, b) : null;
 }
 
-export interface BillQuery { supplierId?: string; status?: string; q?: string; from?: string; to?: string }
-/** Bills not deleted, newest first; `status` is a display status (draft, open, overdue, partially_paid, paid, void) or all. */
+export interface BillQuery { supplierId?: string; status?: string; q?: string; from?: string; to?: string; limit?: string }
+/**
+ * Bills not deleted, newest first; `status` is a display status (draft, open, overdue, partially_paid, paid, void) or all.
+ * `total`: everything that matches, not only the rows sent; void ones don't count.
+ */
 export function listBills(db: Db, q: BillQuery) {
   const search = q.q?.trim() ? `%${q.q.trim().toLowerCase()}%` : null;
-  const bills = db.all<BillRow>(
+  const all = db.all<BillRow>(
     `${SELECT} WHERE b.deleted_at IS NULL AND (:s IS NULL OR b.supplier_id = :s) AND (:from IS NULL OR b.bill_date >= :from) AND (:to IS NULL OR b.bill_date <= :to)
        AND (:q IS NULL OR lower(b.supplier_invoice_no) LIKE :q OR lower(s.name) LIKE :q OR lower(COALESCE(b.notes, '')) LIKE :q)
-     ORDER BY b.bill_date DESC, b.created_at DESC LIMIT 500`,
+     ORDER BY b.bill_date DESC, b.created_at DESC`,
     { s: q.supplierId || null, from: q.from || null, to: q.to || null, q: search },
-  ).map((b) => billOut(db, b));
+  );
   const st = q.status && q.status !== "all" ? q.status : null;
-  // Older screens asked by stored status.
-  if (st === "posted") return bills.filter((b) => b.status === "posted");
-  if (st === "cancelled") return bills.filter((b) => b.status === "cancelled");
-  return st ? bills.filter((b) => b.displayStatus === st) : bills;
+  const paid = new Map(db.all<{ id: string; p: number }>("SELECT target_id AS id, SUM(amount_fils) AS p FROM supplier_allocations WHERE target = 'bill' GROUP BY target_id").map((r) => [r.id, r.p]));
+  const paidOf = (b: BillRow) => paid.get(b.id) ?? 0;
+  // The status is worked out, so it's chosen before the page is cut. Older screens asked by stored status.
+  const bills = all.filter((b) => !st || (st === "posted" || st === "cancelled" ? b.status === st : displayStatus(b, paidOf(b), b.due_date ?? addDays(b.bill_date, b.supplier_terms)) === st));
+  const counted = bills.filter((b) => b.status !== "cancelled");
+  const { rows, more } = page(bills, listLimit(q.limit));
+  return {
+    bills: rows.map((b) => billOut(db, b)), more,
+    total: {
+      count: counted.length, amountFils: counted.reduce((s, b) => s + b.gross_fils, 0),
+      balanceFils: counted.reduce((s, b) => s + (b.status === "posted" ? b.gross_fils - paidOf(b) : 0), 0),
+    },
+  };
 }
 
 /** This database's own copy of a bill's lines (supplier_bill_lines), from lines_json; after a save, and after sync. */

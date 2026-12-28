@@ -6,8 +6,8 @@ import { get } from "../lib/api";
 import type { Customer } from "../lib/types";
 import { useDebounced } from "../lib/useApi";
 
-/** Searchable customer select (name, phone or plate); a plate that finds one of their vehicles is passed on. */
-export function CustomerPicker({ value, onChange, onCreate, disabled }: { value: { id: string; name: string } | null; onChange: (c: Customer | null, plate?: string) => void; onCreate?: (name: string) => void; disabled?: boolean }) {
+/** Searchable customer select (name, phone, plate or VIN); one of their vehicles found by its plate or VIN is passed on. */
+export function CustomerPicker({ value, onChange, onCreate, disabled }: { value: { id: string; name: string } | null; onChange: (c: Customer | null, plate?: string) => void; onCreate?: (typed: string) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [results, setResults] = useState<Customer[]>([]);
@@ -35,7 +35,7 @@ export function CustomerPicker({ value, onChange, onCreate, disabled }: { value:
   const choose = (c: Customer) => {
     const key = (s: string) => s.replace(/[\s-]/g, "").toLowerCase();
     const found = key(q).length >= 2 ? (c.plates ?? []).filter((p) => key(p).includes(key(q))) : [];
-    onChange(c, found.length === 1 ? found[0] : undefined);
+    onChange(c, found.length === 1 ? found[0] : c.foundPlate ?? undefined);
     setOpen(false);
     setQ("");
   };
@@ -53,7 +53,7 @@ export function CustomerPicker({ value, onChange, onCreate, disabled }: { value:
             if (e.key === "Enter" && results[active]) (e.preventDefault(), choose(results[active]!));
             if (e.key === "Escape") setOpen(false);
           }}
-          placeholder="Search name, phone or plate…"
+          placeholder="Search name, phone, plate or VIN…"
           className="h-9 w-full rounded-md border border-brand-700 bg-white px-2.5 text-sm ring-2 ring-brand/40 outline-none"
         />
       ) : (
@@ -79,7 +79,7 @@ export function CustomerPicker({ value, onChange, onCreate, disabled }: { value:
             >
               <span className="truncate font-medium">{c.name}</span>
               <span className="shrink-0 text-xs text-zinc-500">
-                {[c.phone, ...(c.plates ?? []).slice(0, 2)].filter(Boolean).join(" · ")}
+                {[c.phone, ...(c.foundPlate ? [c.foundPlate] : (c.plates ?? []).slice(0, 2))].filter(Boolean).join(" · ")}
                 {!!c.balanceFils && <span className={c.overLimit ? "ml-2 font-medium text-red-700" : "ml-2 text-zinc-700"}>{formatAED(c.balanceFils)}{c.overLimit ? " · over limit" : ""}</span>}
               </span>
             </button>

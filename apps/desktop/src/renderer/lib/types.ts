@@ -23,6 +23,8 @@ export interface Garage { name: string; trn: string | null; address: string | nu
 export interface Customer {
   id: string; kind: "individual" | "company"; name: string; phone: string | null; email: string | null; trn: string | null;
   address: string | null; addressParts?: AddressParts; notes: string | null; createdAt: string; plates?: string[];
+  /** In a search: the one vehicle of theirs found by its plate or VIN. */
+  foundPlate?: string | null;
   creditAllowed?: boolean; creditLimitFils?: number; termsDays?: number | null; discountPct?: number; lpoRequired?: boolean;
   openingBalanceFils?: number; openingBalanceDate?: string | null;
   /** Archived (hidden from lists and pickers, history kept); on the customer's own page: whether it has history, and the open estimates and job cards. */

@@ -197,7 +197,7 @@ test("cancel a paid invoice: refund, re-issue, credit-note refund, walk-in", asy
     await expect(page.getByTestId("held-for")).toContainText(`AED 105.00 held for ${draftNumber} (corrected draft)`);
     await page.goto(`/#/documents/${correctedId}`);
     await page.getByRole("button", { name: "Customer", exact: true }).click();
-    await page.getByPlaceholder("Search name, phone or plate…").fill("Bilal");
+    await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("Bilal");
     await page.getByRole("button", { name: /Bilal Trading/ }).click();
     await waitSaved(page);
     asked.length = 0;

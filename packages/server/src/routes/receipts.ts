@@ -11,6 +11,7 @@ import { CREDIT_SOURCES, creditMovedFrom, creditSources } from "../credit-transf
 import { recomputeInvoiceMoney } from "../invoice-money";
 import { availableCreditFils, creditNoteRefundFils, customerBalance } from "../ledger";
 import { reserveNumber, takeNumber, type NumberSource, type Reserved } from "../numbering";
+import { listLimit, page } from "../paging";
 import { getSettings } from "../settings";
 
 interface ReceiptRow {
@@ -216,17 +217,20 @@ export function settleHeldCredit(db: Db, invoiceId: string, user: SessionUser): 
 
 export function receiptRoutes(app: FastifyInstance, db: Db, numbers?: NumberSource): void {
   /** `creditFor`: the receipts a customer's credit is on (their own, and those of customers who moved credit to them). */
-  app.get<{ Querystring: { customerId?: string; creditFor?: string; q?: string } }>("/api/receipts", async (req) => {
+  app.get<{ Querystring: { customerId?: string; creditFor?: string; q?: string; from?: string; to?: string; limit?: string } }>("/api/receipts", async (req) => {
     sessionUser(db, req);
     const q = req.query.q?.trim() || null;
-    const rows = db.all<{ id: string }>(
-      `SELECT r.id FROM receipts r JOIN customers c ON c.id = r.customer_id
+    const limit = listLimit(req.query.limit);
+    const day = "date(r.received_at, '+4 hours')";
+    const matching = `FROM receipts r JOIN customers c ON c.id = r.customer_id
        WHERE (:customer IS NULL OR r.customer_id = :customer) AND (:credit IS NULL OR r.customer_id IN (${creditSources(":credit")}))
          AND (:q IS NULL OR r.number LIKE :like OR c.name LIKE :like OR r.reference LIKE :like)
-       ORDER BY r.received_at DESC, r.seq DESC LIMIT 500`,
-      { customer: req.query.customerId ?? null, credit: req.query.creditFor ?? null, q, like: `%${q ?? ""}%` },
-    );
-    return { receipts: rows.map((r) => receiptOut(db, r.id)!) };
+         AND (:from IS NULL OR ${day} >= :from) AND (:to IS NULL OR ${day} <= :to)`;
+    const match = { customer: req.query.customerId ?? null, credit: req.query.creditFor ?? null, q, like: `%${q ?? ""}%`,
+      from: req.query.from || null, to: req.query.to || null };
+    const { rows, more } = page(db.all<{ id: string }>(`SELECT r.id ${matching} ORDER BY r.received_at DESC, r.seq DESC LIMIT :limit`, { ...match, limit: limit + 1 }), limit);
+    const total = db.get<{ count: number; amountFils: number }>(`SELECT COUNT(*) AS count, COALESCE(SUM(r.amount_fils), 0) AS amountFils ${matching}`, match)!;
+    return { receipts: rows.map((r) => receiptOut(db, r.id)!), more, total: { ...total } };
   });
 
   app.get<{ Params: { id: string } }>("/api/receipts/:id", async (req) => {

@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import { Segmented } from "../../components/Segmented";
 import { splitCodes, UnitChooser, UnitCodesInput } from "../../components/trackedFields";
+import { SupplierPicker } from "../../components/SupplierPicker";
 import { Badge, Button, Card, Empty, Field, Input, Modal, MoneyInput, NumberInput, PageHeader, Select, Spinner, Table, Textarea } from "../../components/ui";
 import { post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -111,10 +112,7 @@ function ReturnDialog({ open, kind, onClose, onDone, preset }: {
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!supplierId || reason.trim().length < 3} onClick={() => void submit()}>Make debit note</Button></>}>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Supplier">
-          <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} aria-label="Supplier" disabled={!!preset}>
-            <option value="">Choose…</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
+          <SupplierPicker suppliers={suppliers} value={supplierId} onChange={setSupplierId} label="Supplier" disabled={!!preset} />
         </Field>
         <Field label="Their reference" hint="Their credit note or return number"><Input value={ref} onChange={(e) => setRef(e.target.value)} /></Field>
       </div>
@@ -288,10 +286,7 @@ function ClaimDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
           </>
         )}
         <Field label="Supplier">
-          <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} aria-label="Claim supplier">
-            <option value="">Choose…</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
+          <SupplierPicker suppliers={suppliers} value={supplierId} onChange={setSupplierId} label="Claim supplier" />
         </Field>
         <Field label="What failed"><Input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="What failed" /></Field>
         <Field label="Claim date"><Input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} aria-label="Claim date" /></Field>

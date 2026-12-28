@@ -9,6 +9,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors"
 import { resolveAddress, saveAddress, sentAddress, shownAddress, type AddressRow } from "../address";
 import { page, pageLimit } from "../paging";
 import { phoneHas, phoneSearch } from "../phones";
+import { plateHas, plateSearch, vinHas, vinSearch } from "../search";
 import { mulkiyaOf } from "../requests";
 import { archiveCustomer, archiveVehicle, customerHistory, deleteCustomer, deleteVehicle, openWork, refuseArchived, restoreCustomer, restoreVehicle, vehicleHistory } from "../archive";
 
@@ -71,17 +72,20 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     const q = req.query.q?.trim();
     const limit = pageLimit(req.query.limit);
     const arch = archivedFilter(req.query.archived);
-    const fetched = db.all<CustomerRow>(
-      `SELECT c.*, (SELECT group_concat(plate) FROM vehicles WHERE customer_id = c.id) AS plates
+    const fetched = db.all<CustomerRow & { found_plate: string | null }>(
+      `SELECT c.*, (SELECT group_concat(plate) FROM vehicles WHERE customer_id = c.id) AS plates,
+         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(v.plate) END FROM vehicles v
+          WHERE v.customer_id = c.id AND v.archived_at IS NULL AND (${plateHas("v.plate")} OR ${vinHas("v.vin")})) AS found_plate
        FROM customers c
        WHERE (:q IS NULL OR c.name LIKE :like ESCAPE '\\' OR c.phone LIKE :like ESCAPE '\\' OR ${phoneHas("c.phone")} OR c.email LIKE :like ESCAPE '\\'
-          OR EXISTS (SELECT 1 FROM vehicles v WHERE v.customer_id = c.id AND v.plate LIKE :like ESCAPE '\\'))
+          OR EXISTS (SELECT 1 FROM vehicles v WHERE v.customer_id = c.id AND (v.plate LIKE :like ESCAPE '\\' OR ${plateHas("v.plate")} OR ${vinHas("v.vin")})))
          ${archivedSql("c.archived_at")}
        ORDER BY c.name COLLATE NOCASE LIMIT :limit`,
-      { q: q || null, like: like(q ?? ""), digits: phoneSearch(q), limit: limit + 1, arch },
+      { q: q || null, like: like(q ?? ""), digits: phoneSearch(q), plate: plateSearch(q), vin: vinSearch(q), limit: limit + 1, arch },
     );
     const { rows, more } = page(fetched, limit);
-    return { customers: rows.map((c) => customerWithBalance(db, c)), more };
+    // `foundPlate`: the one vehicle of theirs the search found by its plate or VIN.
+    return { customers: rows.map((c) => ({ ...customerWithBalance(db, c), foundPlate: c.found_plate })), more };
   });
 
   app.get<{ Params: { id: string } }>("/api/customers/:id", async (req) => {
@@ -181,11 +185,11 @@ export function customerRoutes(app: FastifyInstance, db: Db): void {
     const arch = archivedFilter(req.query.archived);
     const fetched = db.all<VehicleRow>(
       `SELECT v.*, c.name AS customer_name FROM vehicles v JOIN customers c ON c.id = v.customer_id
-       WHERE (:q IS NULL OR v.plate LIKE :like ESCAPE '\\' OR v.make LIKE :like ESCAPE '\\' OR v.model LIKE :like ESCAPE '\\'
+       WHERE (:q IS NULL OR v.plate LIKE :like ESCAPE '\\' OR ${plateHas("v.plate")} OR v.make LIKE :like ESCAPE '\\' OR v.model LIKE :like ESCAPE '\\'
           OR v.vin LIKE :like ESCAPE '\\' OR c.name LIKE :like ESCAPE '\\')
          ${archivedSql("v.archived_at")}
        ORDER BY v.plate LIMIT :limit`,
-      { q: q || null, like: like(q ?? ""), limit: limit + 1, arch },
+      { q: q || null, like: like(q ?? ""), plate: plateSearch(q), limit: limit + 1, arch },
     );
     const { rows, more } = page(fetched, limit);
     return { vehicles: rows.map(vehicleOut), more };

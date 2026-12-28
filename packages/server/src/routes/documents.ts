@@ -8,6 +8,8 @@ import { z } from "zod";
 import { audit } from "../audit";
 import { assertCancellable, cancelCheck, cancelDocument, linkedCancelled, refuseCancelled } from "../cancel";
 import { phoneHas, phoneSearch } from "../phones";
+import { listLimit, page } from "../paging";
+import { plateHas, plateSearch } from "../search";
 import { checkNotLocked } from "../books/journals";
 import { LoginThrottle, requireAction, sessionUser, userById, verifyPassword, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
@@ -608,7 +610,7 @@ export function documentRoutes(
     };
   }
 
-  app.get<{ Querystring: { type?: string; status?: string; q?: string; customerId?: string; vehicleId?: string; cancelled?: string } }>("/api/documents", async (req) => {
+  app.get<{ Querystring: { type?: string; status?: string; q?: string; customerId?: string; vehicleId?: string; cancelled?: string; from?: string; to?: string; limit?: string } }>("/api/documents", async (req) => {
     const user = sessionUser(db, req);
     const { type, status, customerId, vehicleId } = req.query;
     if (type && !DOC_TYPES.includes(type as DocType)) throw badRequest("Unknown document type");
@@ -619,17 +621,32 @@ export function documentRoutes(
     const seen = DOC_TYPES.filter((t) => seesDocType(user, t));
     if (type ? !seen.includes(type as DocType) : !seen.length) throw forbidden();
     const q = req.query.q?.trim() || null;
-    const rows = db.all<DocRow & { customer_name: string; plate: string | null; cancelled_by_name: string | null }>(
-      `SELECT d.*, c.name AS customer_name, v.plate, cu.name AS cancelled_by_name FROM documents d
+    const limit = listLimit(req.query.limit);
+    // The date the list shows: the document's own, else the day it was issued or made (in Dubai).
+    const shown = "COALESCE(d.doc_date, date(COALESCE(d.issued_at, d.created_at), '+4 hours'))";
+    const matching = `FROM documents d
        JOIN customers c ON c.id = d.customer_id LEFT JOIN vehicles v ON v.id = d.vehicle_id LEFT JOIN users cu ON cu.id = d.cancelled_by
        WHERE (:type IS NULL OR d.type = :type) AND (:status IS NULL OR d.status = :status)
          AND (:customer IS NULL OR d.customer_id = :customer) AND (:vehicle IS NULL OR d.vehicle_id = :vehicle)
          AND d.type IN (SELECT value FROM json_each(:seen)) AND (:showCancelled = 1 OR d.cancelled_at IS NULL)
-         AND (:q IS NULL OR d.number LIKE :like OR c.name LIKE :like OR v.plate LIKE :like OR c.phone LIKE :like OR ${phoneHas("c.phone")})
-       ORDER BY d.created_at DESC, d.seq DESC LIMIT 500`,
-      { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, seen: JSON.stringify(seen), showCancelled: cancelled === "show" ? 1 : 0, q, like: `%${q ?? ""}%`, digits: phoneSearch(q) },
-    );
+         AND (:q IS NULL OR d.number LIKE :like OR c.name LIKE :like OR v.plate LIKE :like OR ${plateHas("v.plate")} OR c.phone LIKE :like OR ${phoneHas("c.phone")})
+         AND (:from IS NULL OR ${shown} >= :from) AND (:to IS NULL OR ${shown} <= :to)`;
+    const match = { type: type ?? null, status: status ?? null, customer: customerId ?? null, vehicle: vehicleId ?? null, seen: JSON.stringify(seen), showCancelled: cancelled === "show" ? 1 : 0, q, like: `%${q ?? ""}%`, digits: phoneSearch(q),
+      plate: plateSearch(q), from: req.query.from || null, to: req.query.to || null };
+    const { rows, more } = page(db.all<DocRow & { customer_name: string; plate: string | null; cancelled_by_name: string | null }>(
+      `SELECT d.*, c.name AS customer_name, v.plate, cu.name AS cancelled_by_name ${matching}
+       ORDER BY ${shown} DESC, d.created_at DESC, d.seq DESC LIMIT :limit`,
+      { ...match, limit: limit + 1 },
+    ), limit);
+    // Everything that matches, not only the rows sent; cancelled ones don't count.
+    const total = db.get<{ count: number; amountFils: number; balanceFils: number }>(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(d.gross_fils), 0) AS amountFils,
+         COALESCE(SUM(CASE WHEN d.type = 'invoice' THEN d.gross_fils - d.credited_fils - d.paid_fils ELSE 0 END), 0) AS balanceFils
+       ${matching} AND d.cancelled_at IS NULL`,
+      match,
+    )!;
     return {
+      total: { ...total }, more,
       documents: rows.map((d) => ({
         id: d.id, type: d.type, number: d.number, status: d.status, customerName: d.customer_name, plate: d.plate,
         grossFils: d.gross_fils, paidFils: d.paid_fils, balanceFils: d.type === "invoice" ? d.gross_fils - d.credited_fils - d.paid_fils : 0,

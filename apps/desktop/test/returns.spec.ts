@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter, menu } from "./flow";
+import { setUpGarage, shooter, menu, pickSupplier } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const nav = (page: Page, name: string) => menu(page, name);
@@ -36,7 +36,7 @@ test("returns to the supplier, cores, warranty claims", async ({ page, request }
   await nav(page, "Returns & claims");
   await page.getByRole("button", { name: "Return parts" }).click();
   const dlg = page.getByRole("dialog");
-  await dlg.getByLabel("Supplier").selectOption(supplier.id);
+  await pickSupplier(dlg, "Supplier", "Al Futtaim Parts");
   await dlg.getByLabel("Part number").fill("OF-1");
   await expect(dlg.getByText("Oil filter · 10 on the shelf")).toBeVisible();
   await dlg.getByLabel("Return quantity").fill("2");
@@ -72,7 +72,7 @@ test("returns to the supplier, cores, warranty claims", async ({ page, request }
   await page.getByRole("button", { name: "New claim" }).click();
   await page.getByRole("dialog").getByLabel("Claim serial").fill("55821");
   await page.getByRole("dialog").getByRole("button", { name: /AM70-55821/ }).click();
-  await page.getByRole("dialog").getByLabel("Claim supplier").selectOption(supplier.id);
+  await pickSupplier(page.getByRole("dialog"), "Claim supplier", "Al Futtaim Parts");
   await page.getByRole("dialog").getByLabel("What failed").fill("Won't hold charge");
   await page.getByRole("dialog").getByRole("button", { name: "Open claim" }).click();
   await expect(page.getByRole("row", { name: /WC-00001.*AMR-70.*Serial AM70-55821/ })).toBeVisible();

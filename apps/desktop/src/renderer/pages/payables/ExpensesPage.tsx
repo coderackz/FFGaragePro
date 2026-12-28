@@ -4,6 +4,9 @@ import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { DetailPane, Facts, ItemList, Totals, type BulkAction, type MenuItem } from "../../components/ItemList";
+import { ListSummary } from "../../components/ListTools";
+import { ShowMore, usePageLimit } from "../../components/ShowMore";
+import type { ListTotal } from "../../lib/listSheet";
 import { Button, Empty, PageHeader } from "../../components/ui";
 import { del, post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -22,7 +25,9 @@ export function ExpensesPage() {
   const [search, setSearch] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
   const q = useDebounced(search);
-  const { data, reload } = useApi<{ expenses: Expense[] }>(`/api/expenses?q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`);
+  const url = `/api/expenses?q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`;
+  const [limit, showMore] = usePageLimit(url);
+  const { data, loading, reload } = useApi<{ expenses: Expense[]; more?: boolean; total?: ListTotal }>(`${url}&limit=${limit}`);
   const selectedId = params.get("id");
   const select = (id: string | null) => setParams(id ? { id } : {}, { replace: true });
   const [deleting, setDeleting] = useState<Expense | null>(null);
@@ -66,6 +71,11 @@ export function ExpensesPage() {
         tabs={[{ key: "all", label: "All" }]} tab="all" onTab={() => undefined} search={search} onSearch={setSearch} searchPlaceholder="Number, description, paid to or reference"
         range={range} onRange={setRange} rows={data?.expenses ?? null} rowKey={(x) => x.id} selectedId={selectedId} onSelect={select} bulkActions={bulkActions}
         detail={detail} empty={<Empty title={q ? "No expenses found" : "No expenses yet"} />}
+        summary={<ListSummary<{ expenses: Expense[] }> total={data?.total} noun="expense" file="Expenses" url={url} range={range} amountKey="gross"
+          columns={[{ header: "Number", key: "number", width: 14 }, { header: "Date", key: "date", width: 14 }, { header: "For", key: "for" }, { header: "Account", key: "account" }, { header: "Paid to", key: "payee" }, { header: "Paid from", key: "from" }, { header: "Reference", key: "reference", width: 18 },
+            { header: "Net", key: "net", money: true }, { header: "VAT", key: "vat", money: true }, { header: "Total", key: "gross", money: true }]}
+          rowsOf={(r) => r.expenses.map((x) => ({ number: x.number, date: day(x.date), for: x.description, account: x.lines.length > 1 ? x.lines.map((l) => l.name).join(", ") : x.accountName, payee: x.payee, from: x.paidFromName, reference: x.reference, net: x.netFils, vat: x.vatFils, gross: x.grossFils }))} />}
+        more={<ShowMore more={data?.more} loading={loading} shown={data?.expenses.length ?? 0} onMore={showMore} />}
         columns={[
           { header: "Number", cell: (x) => <span className="tabular">{x.number}</span>, compact: true },
           { header: "Date", cell: (x) => day(x.date) },

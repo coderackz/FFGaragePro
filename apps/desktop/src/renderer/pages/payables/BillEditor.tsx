@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Attachments, PendingFiles, uploadPending } from "../../components/Attachments";
+import { SupplierPicker } from "../../components/SupplierPicker";
 import { Button, Card, Field, Input, PageHeader, Select, Spinner, Textarea } from "../../components/ui";
 import type { Account } from "../../books/types";
 import { toFils } from "../../books/types";
@@ -85,10 +86,7 @@ export function BillEditorPage() {
       <Card>
         <div className="mb-4 grid grid-cols-4 gap-3">
           <Field label="Supplier" className="col-span-2">
-            <Select value={v.supplierId} onChange={(e) => setV({ ...v, supplierId: e.target.value })} aria-label="Supplier">
-              <option value="">Choose…</option>
-              {suppliers.data?.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </Select>
+            <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={v.supplierId} onChange={(supplierId) => setV({ ...v, supplierId })} label="Supplier" />
           </Field>
           <Field label="Bill # (their invoice number)" className="col-span-2"><Input value={v.invoiceNo} onChange={(e) => setV({ ...v, invoiceNo: e.target.value })} aria-label="Supplier's invoice number" /></Field>
           <Field label="Bill date"><Input type="date" value={v.billDate} onChange={(e) => setV({ ...v, billDate: e.target.value })} aria-label="Bill date" /></Field>

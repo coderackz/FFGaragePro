@@ -8,9 +8,10 @@ import { SupplierFormModal } from "../../components/inventoryForms";
 import { Button, Card, Empty, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner, Table } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { formatAED, formatDate } from "../../lib/format";
+import { formatAED, formatAmount, formatDate } from "../../lib/format";
 import type { Supplier } from "../../lib/types";
 import { useApi } from "../../lib/useApi";
+import { itemKey, oldestFirst, splitOf, type Split } from "../../payables/split";
 import { METHOD_LABELS, type MoneyAccount, type OpenItem, type SupplierPayment } from "../../payables/types";
 
 const day = (ymd: string) => formatDate(`${ymd}T00:00:00.000Z`);
@@ -98,14 +99,23 @@ async function fetchStatement(id: string, from: string, to: string) {
   return statement;
 }
 
-/** Pay a supplier: split across what's owed, oldest due first; anything over is kept as an advance. */
+/**
+ * Pay a supplier: tick what's being paid (and type less to pay part of it), or have the amount split oldest due first.
+ * What isn't put against anything is kept as an advance, said before it's paid.
+ */
 export function PaySupplierDialog({ open, supplier, owedFils, bill, onClose, onDone }: {
   open: boolean; supplier: Pick<Supplier, "id" | "name">; owedFils: number; onClose: () => void; onDone: () => void;
   /** Paying one bill ("Record payment" on it): the payment goes against it; anything over is kept as an advance. */
   bill?: { id: string; number: string };
 }) {
   const accounts = useApi<{ accounts: MoneyAccount[] }>(open ? "/api/money-accounts" : null);
+  const owed = useApi<{ items: OpenItem[] }>(open && !bill ? `/api/suppliers/${supplier.id}/open-items` : null);
+  const items = owed.data?.items ?? [];
+  const [split, setSplit] = useState<Split>({});
+  // The payment follows what's ticked; an amount typed over it afterwards is more (an advance) or to be split.
+  const put = (next: Split) => { setSplit(next); setAmount(Object.values(next).reduce((s, n) => s + n, 0)); };
   const [amount, setAmount] = useState(0);
+  const { allocations, advanceFils, problem } = splitOf(items, split, amount);
   const [method, setMethod] = useState("bank_transfer");
   const [from, setFrom] = useState("");
   const [reference, setReference] = useState("");
@@ -113,7 +123,7 @@ export function PaySupplierDialog({ open, supplier, owedFils, bill, onClose, onD
   const [chequeDate, setChequeDate] = useState("");
   const [paidAt, setPaidAt] = useState(today());
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) { setAmount(owedFils); setReference(""); setChequeNo(""); setChequeDate(""); setPaidAt(today()); } }, [open, owedFils]);
+  useEffect(() => { if (open) { setAmount(bill ? owedFils : 0); setSplit({}); setReference(""); setChequeNo(""); setChequeDate(""); setPaidAt(today()); } }, [open, owedFils, !!bill]); // eslint-disable-line react-hooks/exhaustive-deps
   const usable = (accounts.data?.accounts ?? []).filter((a) => (method === "cash" ? a.moneyKind === "cash" : method === "card" ? a.moneyKind !== "cheques_in_hand" : a.moneyKind === "bank"));
   useEffect(() => { if (usable.length && !usable.some((a) => a.id === from)) setFrom(usable[0]!.id); }, [usable, from]);
 
@@ -123,7 +133,7 @@ export function PaySupplierDialog({ open, supplier, owedFils, bill, onClose, onD
       const { payment } = await post<{ payment: SupplierPayment }>("/api/supplier-payments", {
         supplierId: supplier.id, amountFils: amount, method, paidFromAccountId: from, reference: reference || null, paidAt,
         chequeNo: method === "cheque" ? chequeNo || null : null, chequeDate: method === "cheque" && chequeDate ? chequeDate : null,
-        ...(bill ? { allocations: [{ target: "bill", id: bill.id, amountFils: Math.min(amount, owedFils) }] } : {}),
+        allocations: bill ? [{ target: "bill", id: bill.id, amountFils: Math.min(amount, owedFils) }] : allocations,
       });
       toast.success(`${payment.number} saved${payment.unallocatedFils ? `: ${formatAED(payment.unallocatedFils)} kept as an advance` : ""}`);
       onDone();
@@ -135,8 +145,44 @@ export function PaySupplierDialog({ open, supplier, owedFils, bill, onClose, onD
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title={bill ? `Pay bill ${bill.number}` : `Pay ${supplier.name}`}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={amount <= 0 || !from} onClick={() => void pay()}>Pay {formatAED(amount)}</Button></>}>
+    <Modal open={open} onClose={onClose} title={bill ? `Pay bill ${bill.number}` : `Pay ${supplier.name}`} width={bill ? undefined : "max-w-2xl"}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={amount <= 0 || !from || (!bill && (!owed.data || !!problem))} onClick={() => void pay()}>Pay {formatAED(amount)}</Button></>}>
+      {!bill && (owed.error ? <p className="mb-4 text-sm text-red-700">{owed.error}</p> : !owed.data ? <Spinner /> : items.length > 0 && (
+        <div className="mb-4">
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <span className="text-[13px] font-medium text-zinc-700">What are you paying?</span>
+            <Button size="sm" onClick={() => (amount > 0 ? setSplit(oldestFirst(items, amount)) : put(oldestFirst(items, Infinity)))}>Pay oldest first</Button>
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-md border border-zinc-200">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
+                <th className="w-8 px-3 py-2" /><th className="py-2 pr-3 font-medium">Their invoice</th><th className="py-2 pr-3 font-medium">Due</th>
+                <th className="py-2 pr-3 text-right font-medium">Owed (AED)</th><th className="w-36 py-2 pr-3 text-right font-medium">Pay (AED)</th>
+              </tr></thead>
+              <tbody className="divide-y divide-zinc-100">
+                {items.map((i) => {
+                  const key = itemKey(i);
+                  const paying = split[key] ?? 0;
+                  return (
+                    <tr key={key}>
+                      <td className="px-3 py-1.5"><input type="checkbox" className="size-4 accent-zinc-900" aria-label={`Pay ${i.number}`} checked={paying > 0} onChange={(e) => put({ ...split, [key]: e.target.checked ? i.owedFils : 0 })} /></td>
+                      <td className="py-1.5 pr-3"><span className="font-mono text-[13px]">{i.number}</span>{i.target === "goods_receipt" && i.number !== "Parts received" && <span className="ml-2 text-xs text-zinc-500">Parts</span>}</td>
+                      <td className={i.dueDate < today() ? "py-1.5 pr-3 whitespace-nowrap text-red-700" : "py-1.5 pr-3 whitespace-nowrap"}>{day(i.dueDate)}</td>
+                      <td className="py-1.5 pr-3 text-right tabular">{formatAmount(i.owedFils)}</td>
+                      <td className="py-1.5 pr-3"><MoneyInput fils={paying} onChange={(n) => put({ ...split, [key]: n })} aria-label={`Amount for ${i.number}`} className="!h-8" /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {(problem || (advanceFils > 0 && amount > 0)) && (
+            <p className={problem ? "mt-2 text-sm text-red-700" : "mt-2 text-sm text-amber-800"} data-testid="split-note">
+              {problem ?? `${formatAED(advanceFils)} isn't put against anything: it's kept as an advance.`}
+            </p>
+          )}
+        </div>
+      ))}
       <div className="grid grid-cols-2 gap-4">
         <Field label="Amount (AED)" hint={owedFils ? `Owed: ${formatAED(owedFils)}` : "Nothing owed: this is an advance"}><MoneyInput fils={amount} onChange={setAmount} aria-label="Amount" /></Field>
         <Field label="Date"><Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} aria-label="Date" /></Field>

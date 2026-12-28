@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter, menu } from "./flow";
+import { setUpGarage, shooter, menu, pickSupplier } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const nav = (page: Page, name: string) => menu(page, name);
@@ -69,7 +69,7 @@ test("the parts catalogue: numbers, fitment, category, packs, replaced by", asyn
   // A purchase order bought in boxes.
   const supplier = (await (await request.post(`${API}/api/suppliers`, { headers, data: { name: "Filters Co" } })).json()).supplier;
   await page.goto("/#/purchase-orders/new");
-  await page.getByLabel("Supplier").selectOption(supplier.id);
+  await pickSupplier(page, "Supplier", "Filters Co");
   await page.getByLabel("Part", { exact: true }).fill("TY-OF1");
   await page.getByRole("option", { name: /TY-OF1/ }).click();
   await page.getByLabel("Buy in").selectOption({ label: "Box of 10" });

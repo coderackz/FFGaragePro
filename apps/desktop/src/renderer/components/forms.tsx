@@ -21,7 +21,7 @@ const creditOf = (c: Customer) => ({
   openingBalance: c.openingBalanceFils ? filsToInput(c.openingBalanceFils) : "", openingBalanceDate: c.openingBalanceDate ?? "",
 });
 
-export function CustomerFormModal({ open, customer, initialName, onClose, onSaved }: { open: boolean; customer?: Customer | null; initialName?: string; onClose: () => void; onSaved: (c: Customer) => void }) {
+export function CustomerFormModal({ open, customer, initialName, initialPhone, onClose, onSaved }: { open: boolean; customer?: Customer | null; initialName?: string; initialPhone?: string; onClose: () => void; onSaved: (c: Customer) => void }) {
   const { can } = useAuth();
   // Credit terms are the Owner's or an Accountant's to set (the server checks too).
   const canCredit = can("payments.record");
@@ -40,9 +40,9 @@ export function CustomerFormModal({ open, customer, initialName, onClose, onSave
           kind: customer.kind, name: customer.name, phone: customer.phone ?? "", email: customer.email ?? "", trn: customer.trn ?? "", addressParts: customer.addressParts ?? EMPTY_ADDRESS,
           notes: customer.notes ?? "",
         }
-      : { ...emptyCustomer, name: initialName ?? "" });
+      : { ...emptyCustomer, name: initialName ?? "", phone: initialPhone ?? "" });
     setCredit(customer ? creditOf(customer) : emptyCredit);
-  }, [open, customer, initialName]);
+  }, [open, customer, initialName, initialPhone]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

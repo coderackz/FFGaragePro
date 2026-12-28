@@ -27,7 +27,7 @@ test("transfer a car, delete a customer with no history, archive and restore one
   await page.getByRole("button", { name: "Edit D 11111" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Owner (customer)").click();
-  await page.getByPlaceholder("Search name, phone or plate…").fill("Sara");
+  await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("Sara");
   await page.getByRole("button", { name: /^Sara/ }).click();
   await expect(dialog.getByText(`1 open estimate/job card(s) stay with Ahmed: ${job.number}`)).toBeVisible();
   await shot("01-transfer");
@@ -79,7 +79,7 @@ test("transfer a car, delete a customer with no history, archive and restore one
   // Not offered for a new job card either.
   await page.goto("/#/documents/new/jobcard");
   await page.getByRole("button", { name: "Customer", exact: true }).click();
-  await page.getByPlaceholder("Search name, phone or plate…").fill("Ahmed");
+  await page.getByPlaceholder("Search name, phone, plate or VIN…").fill("Ahmed");
   await expect(page.getByText("No customers found")).toBeVisible();
 
   // Restore.

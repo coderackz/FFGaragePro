@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter, menu } from "./flow";
+import { setUpGarage, shooter, menu, pickSupplier } from "./flow";
 
 // Books like Zoho: bills, expenses, payments made and manual journals created, changed, voided and deleted.
 const API = "http://127.0.0.1:4780";
@@ -31,7 +31,7 @@ test("bills, expenses, payments made and journals are changed like Zoho", async 
   // A bill saved as a draft, then opened, then its amount changed.
   await nav(page, "Bills");
   await page.getByRole("button", { name: "New bill" }).click();
-  await page.getByLabel("Supplier", { exact: true }).selectOption({ label: "Al Quoz Properties" });
+  await pickSupplier(page, "Supplier", "Al Quoz Properties");
   await page.getByLabel("Supplier's invoice number").fill("AQP-100");
   await page.getByLabel("Account, line 1").selectOption({ label: "6010 Rent" });
   await page.getByLabel("Description, line 1").fill("Workshop rent, December");

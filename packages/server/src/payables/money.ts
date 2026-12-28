@@ -6,6 +6,7 @@ import { formatDay } from "../books/post";
 import { newId, now, type Db } from "../db";
 import { badRequest, conflict, notFound } from "../errors";
 import { reserveNumber, takeNumber, type NumberSource } from "../numbering";
+import { listLimit, page } from "../paging";
 import { getSettings } from "../settings";
 import { NOT_ON_BILLS, parseLines, type StoredLine } from "./bills";
 
@@ -49,14 +50,15 @@ export const getExpense = (db: Db, id: string): ExpenseOut | null => {
   return e ? expenseOut(db, e) : null;
 };
 
-export const listExpenses = (db: Db, q: { from?: string; to?: string; q?: string }) => {
+export const listExpenses = (db: Db, q: { from?: string; to?: string; q?: string; limit?: string }) => {
+  const limit = listLimit(q.limit);
   const search = q.q?.trim() ? `%${q.q.trim().toLowerCase()}%` : null;
-  return db.all<ExpenseRow>(
-    `${EXPENSE_SELECT} WHERE e.deleted_at IS NULL AND (:from IS NULL OR e.date >= :from) AND (:to IS NULL OR e.date <= :to)
-       AND (:q IS NULL OR lower(e.number) LIKE :q OR lower(e.description) LIKE :q OR lower(COALESCE(e.payee, '')) LIKE :q OR lower(COALESCE(e.reference, '')) LIKE :q)
-     ORDER BY e.date DESC, e.seq DESC LIMIT 500`,
-    { from: q.from || null, to: q.to || null, q: search },
-  ).map((e) => expenseOut(db, e));
+  const where = `WHERE e.deleted_at IS NULL AND (:from IS NULL OR e.date >= :from) AND (:to IS NULL OR e.date <= :to)
+       AND (:q IS NULL OR lower(e.number) LIKE :q OR lower(e.description) LIKE :q OR lower(COALESCE(e.payee, '')) LIKE :q OR lower(COALESCE(e.reference, '')) LIKE :q)`;
+  const match = { from: q.from || null, to: q.to || null, q: search };
+  const { rows, more } = page(db.all<ExpenseRow>(`${EXPENSE_SELECT} ${where} ORDER BY e.date DESC, e.seq DESC LIMIT :limit`, { ...match, limit: limit + 1 }), limit);
+  const total = db.get<{ count: number; amountFils: number }>(`SELECT COUNT(*) AS count, COALESCE(SUM(e.gross_fils), 0) AS amountFils FROM expenses e ${where}`, match)!;
+  return { expenses: rows.map((e) => expenseOut(db, e)), more, total: { ...total } };
 };
 
 /** The receipt photo: the expense's first image attachment (or, before attachments, its own photo). */

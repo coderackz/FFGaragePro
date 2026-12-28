@@ -348,21 +348,34 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     };
   }
 
-  app.get<{ Querystring: { status?: string; supplierId?: string; limit?: string } }>("/api/purchase-orders", async (req) => {
+  app.get<{ Querystring: { status?: string; supplierId?: string; limit?: string; q?: string; from?: string; to?: string; cancelled?: string } }>("/api/purchase-orders", async (req) => {
     const user = sessionUser(db, req);
     requireAction(user, "purchases.view");
     const limit = pageLimit(req.query.limit);
+    const { status, supplierId, from, to } = req.query;
+    const q = req.query.q?.trim().toLowerCase();
+    // The date the list shows: the order date, else the day it was made (in Dubai).
+    const shown = "COALESCE(po.order_date, date(po.created_at, '+4 hours'))";
+    const matching = `FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id
+       WHERE (:status IS NULL OR po.status = :status) AND (:supplier IS NULL OR po.supplier_id = :supplier)
+         AND (:hide = 0 OR po.status <> 'cancelled') AND (:from IS NULL OR ${shown} >= :from) AND (:to IS NULL OR ${shown} <= :to)
+         AND (:q IS NULL OR lower(po.number) LIKE :q OR lower(COALESCE(s.name, '')) LIKE :q)`;
+    const match = {
+      status: status || null, supplier: supplierId || null, from: from || null, to: to || null, q: q ? `%${q}%` : null,
+      hide: req.query.cancelled === "hide" && status !== "cancelled" ? 1 : 0,
+    };
     const fetched = db.all<PoRow & { supplier_name: string | null; line_count: number; used_count: number }>(
       `SELECT po.*, s.name AS supplier_name, (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
               (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id AND condition = 'used') AS used_count
-       FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id
-       WHERE (:status IS NULL OR po.status = :status) AND (:supplier IS NULL OR po.supplier_id = :supplier)
-       ORDER BY po.created_at DESC, po.rowid DESC LIMIT :limit`,
-      { status: req.query.status ?? null, supplier: req.query.supplierId ?? null, limit: limit + 1 },
+       ${matching} ORDER BY ${shown} DESC, po.created_at DESC, po.rowid DESC LIMIT :limit`,
+      { ...match, limit: limit + 1 },
     );
     const { rows, more } = page(fetched, limit);
     const showCost = can(user, "costs.view");
+    // Everything that matches, not only the rows sent; cancelled ones don't count.
+    const total = db.get<{ n: number; net: number }>(`SELECT COUNT(*) AS n, COALESCE(SUM(po.net_fils), 0) AS net ${matching} AND po.status <> 'cancelled'`, match)!;
     return {
+      total: { count: total.n, ...(showCost ? { amountFils: total.net } : {}) },
       purchaseOrders: rows.map((r) => ({
         id: r.id, number: r.number, status: r.status, supplierId: r.supplier_id, supplierName: r.supplier_name, lineCount: r.line_count,
         usedPart: r.line_count > 0 && r.used_count === r.line_count,

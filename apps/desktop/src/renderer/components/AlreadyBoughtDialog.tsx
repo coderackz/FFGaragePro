@@ -7,6 +7,7 @@ import { formatAED } from "../lib/format";
 import type { DocLine, DocumentFull, Supplier } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { PurchaseVatNote } from "./PurchaseVatNote";
+import { SupplierPicker } from "./SupplierPicker";
 import { Button, Field, Input, Modal, MoneyInput, NumberInput, Select } from "./ui";
 
 /** Owner/Accountant: a job card's part already bought (paid at a shop), bought and received in one step. */
@@ -59,10 +60,7 @@ export function AlreadyBoughtDialog({ request, onClose, onDone }: {
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2 rounded-md bg-zinc-50 px-3 py-2 text-sm">{request?.line.description}</div>
         <Field label="Bought from">
-          <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} aria-label="Bought from">
-            <option value="">Choose the shop…</option>
-            {(suppliers.data?.suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
+          <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={supplierId} onChange={setSupplierId} label="Bought from" none="Choose the shop…" />
         </Field>
         <Field label="Quantity"><NumberInput value={qty} onChange={setQty} aria-label="Quantity bought" /></Field>
         <Field label="Cost each (AED, before VAT)"><MoneyInput fils={costFils} onChange={setCostFils} aria-label="Cost each" /></Field>

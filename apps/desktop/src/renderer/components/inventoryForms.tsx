@@ -7,6 +7,7 @@ import type { Part, PartCategory, Supplier } from "../lib/types";
 import { useApi } from "../lib/useApi";
 import { AttributeFields, FitmentRows, NumberRows, PackRows, type Fitments, type Numbers, type Packs } from "./catalogueFields";
 import { TrackingFields, UnitChooser, UnitCodesInput, splitCodes, type KitRow, type Tracking } from "./trackedFields";
+import { SupplierPicker } from "./SupplierPicker";
 import { Button, Field, Input, Modal, MoneyInput, NumberInput, Select, Textarea } from "./ui";
 import { AddressFields, EmailField, firstProblem, PhoneField, TrnField } from "./fields";
 
@@ -108,10 +109,7 @@ export function PartFormModal({ open, part, prefill, onClose, onSaved }: {
         )}
         {form.stocked && !form.isKit && (
           <Field label="Preferred supplier">
-            <Select value={form.preferredSupplierId ?? ""} onChange={(e) => set("preferredSupplierId", e.target.value || null)} aria-label="Preferred supplier">
-              <option value="">The one last bought from</option>
-              {(suppliers.data?.suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </Select>
+            <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={form.preferredSupplierId ?? ""} onChange={(id) => set("preferredSupplierId", id || null)} label="Preferred supplier" none="The one last bought from" canClear />
           </Field>
         )}
         {form.stocked && !form.isKit && (

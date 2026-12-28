@@ -7,6 +7,10 @@ export function pageLimit(value: string | undefined): number {
   return Number.isInteger(n) && n > 0 ? Math.min(n, MAX_PAGE) : PAGE;
 }
 
+/** Lists that send up to 500 unless asked for another number (the Books lists, documents and receipts). */
+export const LIST = 500;
+export const listLimit = (value: string | undefined): number => (value === undefined ? LIST : pageLimit(value));
+
 /** Rows fetched with LIMIT limit + 1: the page, and whether there are more. */
 export function page<T>(rows: T[], limit: number): { rows: T[]; more: boolean } {
   return { rows: rows.slice(0, limit), more: rows.length > limit };

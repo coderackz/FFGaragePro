@@ -5,6 +5,9 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { DetailPane, Facts, ItemList, type MenuItem } from "../../components/ItemList";
+import { ListSummary } from "../../components/ListTools";
+import { ShowMore, usePageLimit } from "../../components/ShowMore";
+import type { ListTotal } from "../../lib/listSheet";
 import { Button, Empty, Field, Input, Modal, MoneyInput, PageHeader, Select, Spinner } from "../../components/ui";
 import { del, put } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -22,7 +25,9 @@ export function PaymentsMadePage() {
   const [search, setSearch] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
   const q = useDebounced(search);
-  const { data, reload } = useApi<{ payments: SupplierPayment[] }>(`/api/supplier-payments?q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`);
+  const url = `/api/supplier-payments?q=${encodeURIComponent(q)}&from=${range.from}&to=${range.to}`;
+  const [limit, showMore] = usePageLimit(url);
+  const { data, loading, reload } = useApi<{ payments: SupplierPayment[]; more?: boolean; total?: ListTotal }>(`${url}&limit=${limit}`);
   const selectedId = params.get("id");
   const select = (id: string | null) => setParams(id ? { id } : {}, { replace: true });
   const [editing, setEditing] = useState<SupplierPayment | null>(null);
@@ -55,6 +60,11 @@ export function PaymentsMadePage() {
         tabs={[{ key: "all", label: "All" }]} tab="all" onTab={() => undefined} search={search} onSearch={setSearch} searchPlaceholder="Number, supplier, reference or cheque"
         range={range} onRange={setRange} rows={data?.payments ?? null} rowKey={(p) => p.id} selectedId={selectedId} onSelect={select} detail={detail}
         empty={<Empty title={q ? "No payments found" : "No payments yet"} />}
+        summary={<ListSummary<{ payments: SupplierPayment[] }> total={data?.total} noun="payment" file="Payments made" url={url} range={range} amountKey="gross"
+          columns={[{ header: "Number", key: "number", width: 14 }, { header: "Date", key: "date", width: 14 }, { header: "Supplier", key: "supplier" }, { header: "How", key: "how", width: 16 }, { header: "Cheque number", key: "cheque", width: 16 }, { header: "Reference", key: "reference", width: 18 },
+            { header: "Bills paid", key: "bills" }, { header: "Amount", key: "gross", money: true }, { header: "Unused", key: "unused", money: true }]}
+          rowsOf={(r) => r.payments.map((p) => ({ number: p.number, date: day(p.paidAt), supplier: p.supplierName, how: METHOD_LABELS[p.method] ?? p.method, cheque: p.chequeNo, reference: p.reference, bills: p.allocations.map((a) => a.number).join(", "), gross: p.amountFils, unused: p.unallocatedFils }))} />}
+        more={<ShowMore more={data?.more} loading={loading} shown={data?.payments.length ?? 0} onMore={showMore} />}
         columns={[
           { header: "Number", cell: (p) => <span className="tabular">{p.number}</span>, compact: true },
           { header: "Date", cell: (p) => day(p.paidAt) },

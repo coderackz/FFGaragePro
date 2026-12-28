@@ -70,13 +70,20 @@ Use one PC as the main computer, or link the garage to Fleetfix Cloud: every PC 
 - You need the right to edit jobs or invoices, or to issue credit notes, for the document you cancel.
 - If one PC cancels and another PC finishes the same document, the finishing action wins and a notice tells you.
 
+## Finding things in lists
+- Estimates, job cards, invoices and purchase orders are listed by their date, newest first. Choose dates to see only those days.
+- A plate is found with or without its spaces: K48213 finds DXB K 48213. A VIN, or the end of it, finds the car too.
+- The line above a list says how many match and what they come to, even when not all are shown yet. Cancelled ones aren't counted.
+- **Excel** downloads everything that matches, with the total at the end.
+- On a job card or estimate, type a phone number that isn't found, then **New customer**: the number goes in Phone.
+
 ## Tips
 - Parts supplied by Fleet Fix print at no charge and touch no stock.`,
   },
   {
     slug: "customers-vehicles", title: "Customers and vehicles: archive, delete, new owner", area: "Operations",
     body: `## Where
-- Open the customer: **Archive** or **Delete** is at the top. Their vehicles are listed on the same page, each with **Edit**, **History** and **Archive** or **Delete** (Vehicles opens the owner's page).
+- Open the customer: **Archive** or **Delete** is at the top. Their vehicles are listed on the same page, each with **Edit**, **History** and **Archive** or **Delete** (Vehicles opens the owner's page). Or press the bin beside them on the Customers or Vehicles list.
 - A customer or vehicle with history (documents, payments and so on) shows **Archive**. One with none, such as one added by mistake, shows **Delete**.
 
 ## Archive
@@ -119,6 +126,8 @@ All of this needs the right to edit customers.`,
 ## Buying stock
 - Purchases: raise a purchase order to a supplier, send it, then receive the goods with the supplier's invoice number. Stock goes up at the price paid.
 - Already bought at a shop: **Already bought** on the job card's line records it in one step.
+- Type part of a supplier's name, phone or TRN to choose them, or to find them on Suppliers.
+- Cancelled purchase orders are hidden: tick **Show cancelled**, or search for the number.
 - VAT starts at 0 for a supplier with no TRN saved. Save the TRN on the supplier if they give VAT bills.
 
 ## Used parts
@@ -191,6 +200,7 @@ Bills, expenses, payments to suppliers and manual journals are changed like any 
 - Edit, Clone and Delete from its details. An expense matched in bank reconciliation must be unmatched first.
 
 ## Payments made
+- Paying a supplier: Suppliers → the supplier → **Pay supplier**. Tick what you're paying; type less in **Pay** to pay part of it. Or type one amount and press **Pay oldest first**. Anything over is kept as an advance, and the window says so.
 - Finance → Payments made lists every payment to suppliers. Change the amount, date, method or account with **Edit**.
 - Under **Bills paid**, change what a payment paid, **Remove** it from a bill, or put the unused part against another bill, then **Save what it paid**.
 - **Delete** puts the bills it paid back to owed. A cheque that has cleared, or a payment matched in the bank, can't be changed.

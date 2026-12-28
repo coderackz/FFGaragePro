@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter, menu } from "./flow";
+import { setUpGarage, shooter, menu, pickSupplier } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const nav = (page: Page, name: string) => menu(page, name);
@@ -26,7 +26,7 @@ test("from a supplier bill to a reconciled bank", async ({ page, request }) => {
   // A rent bill.
   await nav(page, "Bills");
   await page.getByRole("button", { name: "New bill" }).click();
-  await page.getByLabel("Supplier", { exact: true }).selectOption({ label: "Al Quoz Properties" });
+  await pickSupplier(page, "Supplier", "Al Quoz Properties");
   await page.getByLabel("Supplier's invoice number").fill("AQP-2611");
   await page.getByLabel("Account, line 1").selectOption({ label: "6010 Rent" });
   await page.getByLabel("Description, line 1").fill("Workshop rent, November");
@@ -37,7 +37,7 @@ test("from a supplier bill to a reconciled bank", async ({ page, request }) => {
 
   // The same bill entered twice by mistake: voided from its details on the Bills page.
   await page.getByRole("button", { name: "New bill" }).click();
-  await page.getByLabel("Supplier", { exact: true }).selectOption({ label: "Al Quoz Properties" });
+  await pickSupplier(page, "Supplier", "Al Quoz Properties");
   await page.getByLabel("Supplier's invoice number").fill("AQP-2611-DUP");
   await page.getByLabel("Account, line 1").selectOption({ label: "6010 Rent" });
   await page.getByLabel("Description, line 1").fill("Workshop rent, November");
@@ -54,6 +54,7 @@ test("from a supplier bill to a reconciled bank", async ({ page, request }) => {
   await page.goto(`/#/suppliers/${supplier.id}`);
   await expect(page.getByTestId("supplier-balance")).toHaveText("AED 1,050.00");
   await page.getByRole("button", { name: "Pay supplier" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Pay oldest first" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^Pay AED 1,050.00$/ }).click();
   await expect(page.getByTestId("supplier-balance")).toHaveText("AED 0.00");
   await shot("01-supplier");

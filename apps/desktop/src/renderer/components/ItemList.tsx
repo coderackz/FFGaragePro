@@ -32,7 +32,7 @@ function useWide(): boolean {
  * row, with a bar of bulk actions once any are ticked; and, with a row chosen, its details in a pane on the right.
  */
 export function ItemList<T>({
-  tabs, tab, onTab, search, onSearch, searchPlaceholder, range, onRange, columns, rows, rowKey, selectedId, onSelect, bulkActions, detail, empty,
+  tabs, tab, onTab, search, onSearch, searchPlaceholder, range, onRange, columns, rows, rowKey, selectedId, onSelect, bulkActions, detail, empty, summary, more,
 }: {
   tabs: { key: string; label: string }[];
   tab: string;
@@ -50,6 +50,9 @@ export function ItemList<T>({
   bulkActions?: BulkAction[];
   detail: (row: T) => ReactNode;
   empty: ReactNode;
+  /** What the list comes to, with its Excel download, above the rows; and "Show more" under them. */
+  summary?: ReactNode;
+  more?: ReactNode;
 }) {
   const wide = useWide();
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -107,6 +110,7 @@ export function ItemList<T>({
             </div>
           )}
         </div>
+        {summary}
         {ticked.size > 0 && bulkActions?.length ? (
           <div className="flex items-center gap-2 border-y border-brand-100 bg-brand-50/70 px-3 py-2 text-sm" data-testid="bulk-bar">
             <span className="font-medium">{ticked.size} selected</span>
@@ -150,6 +154,7 @@ export function ItemList<T>({
             </tbody>
           </table>
         )}
+        {more}
       </Card>
       {compact && selected && <div>{detail(selected)}</div>}
     </div>

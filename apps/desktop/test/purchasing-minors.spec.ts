@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { setUpGarage, shooter } from "./flow";
+import { setUpGarage, shooter, pickSupplier } from "./flow";
 
 const API = "http://127.0.0.1:4780";
 const token = (page: Page) => page.evaluate(() => sessionStorage.getItem("ffgp.token"));
@@ -36,7 +36,7 @@ test("CSV re-import sets shelf counts when ticked; an already-bought part takes 
   await page.goto(`/#/documents/${jc.id}`);
   await page.getByRole("button", { name: "Already bought" }).click();
   const dlg = page.getByRole("dialog");
-  await dlg.getByLabel("Bought from").selectOption({ label: "Fleet Fix" });
+  await pickSupplier(dlg, "Bought from", "Fleet Fix");
   await dlg.getByLabel("Cost each").fill("30");
   await expect(dlg.getByLabel("VAT on the receipt")).toHaveValue("3.00");
   await expect(dlg.getByText("Total AED 63.00")).toBeVisible();
