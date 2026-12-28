@@ -57,6 +57,15 @@ describe("document lists", () => {
     expect(res.total).toEqual({ count: 2, amountFils: 31500, balanceFils: 0 });
   });
 
+  it("a draft invoice counts in the total, but nobody owes it yet", async () => {
+    const g = await garage();
+    const c = await customer(g, "Ahmed");
+    const invoice = async () => (await g.post("/api/documents", { type: "invoice", customerId: c.id, lines: [line(10000)] })).document;
+    await invoice();
+    await g.post(`/api/documents/${(await invoice()).id}/issue`);
+    expect((await g.get("/api/documents?type=invoice")).total).toEqual({ count: 2, amountFils: 21000, balanceFils: 10500 });
+  });
+
   it("find a plate typed without its spaces", async () => {
     const g = await garage();
     const c = await customer(g, "Ahmed");

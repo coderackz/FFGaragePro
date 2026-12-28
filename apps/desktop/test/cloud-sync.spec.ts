@@ -86,7 +86,7 @@ test("a new PC downloads the cloud garage and edits meet both ways", async ({ pa
   await dialog.getByRole("button", { name: "Sign in and download" }).click();
   await signIn(win);
   await customerNames(win);
-  await expect(win.getByRole("cell", { name: "Customer A" })).toBeVisible();
+  await expect(win.getByRole("cell", { name: "Customer A", exact: true })).toBeVisible();
 
   // The PC adds a customer and syncs; the browser sees it.
   await addCustomer(win, "Customer B");
@@ -96,14 +96,14 @@ test("a new PC downloads the cloud garage and edits meet both ways", async ({ pa
   await pcShot("02-cloud-card");
   await page.reload();
   await customerNames(page);
-  await expect(page.getByRole("cell", { name: "Customer B" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Customer B", exact: true })).toBeVisible();
   await shot("03-browser-sees-pc");
 
   // The browser adds one; the PC gets it on its next sync.
   await addCustomer(page, "Customer C");
   await syncNow(win);
   await customerNames(win);
-  await expect(win.getByRole("cell", { name: "Customer C" })).toBeVisible();
+  await expect(win.getByRole("cell", { name: "Customer C", exact: true })).toBeVisible();
   await pcShot("04-pc-sees-browser");
 
   // A payment taken on the PC reaches the browser's customer balance.
@@ -151,6 +151,6 @@ test("an existing PC garage uploads", async ({ page }) => {
   await openGarage(page, "pc-garage");
   await signIn(page);
   await customerNames(page);
-  await expect(page.getByRole("cell", { name: "Customer on the PC" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Customer on the PC", exact: true })).toBeVisible();
   await app.close();
 });

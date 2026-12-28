@@ -175,7 +175,7 @@ export async function stockDay(page: Page, shot: (name: string) => Promise<unkno
 
   // Job card: labour, a filter from the shelf, two discs to order.
   await nav("Customers");
-  await page.getByRole("cell", { name: "Emirates Logistics LLC" }).click();
+  await page.getByRole("cell", { name: "Emirates Logistics LLC", exact: true }).click();
   await page.getByRole("button", { name: "New job card" }).click();
   await expect(page.getByRole("combobox", { name: "Vehicle" })).toHaveValue(/.+/);
   await page.getByPlaceholder("e.g. Replace front brake pads").fill("Oil change and front discs");

@@ -638,10 +638,10 @@ export function documentRoutes(
        ORDER BY ${shown} DESC, d.created_at DESC, d.seq DESC LIMIT :limit`,
       { ...match, limit: limit + 1 },
     ), limit);
-    // Everything that matches, not only the rows sent; cancelled ones don't count.
+    // Everything that matches, not only the rows sent; cancelled ones don't count, and nobody owes a draft yet.
     const total = db.get<{ count: number; amountFils: number; balanceFils: number }>(
       `SELECT COUNT(*) AS count, COALESCE(SUM(d.gross_fils), 0) AS amountFils,
-         COALESCE(SUM(CASE WHEN d.type = 'invoice' THEN d.gross_fils - d.credited_fils - d.paid_fils ELSE 0 END), 0) AS balanceFils
+         COALESCE(SUM(CASE WHEN d.type = 'invoice' AND d.status <> 'draft' THEN d.gross_fils - d.credited_fils - d.paid_fils ELSE 0 END), 0) AS balanceFils
        ${matching} AND d.cancelled_at IS NULL`,
       match,
     )!;

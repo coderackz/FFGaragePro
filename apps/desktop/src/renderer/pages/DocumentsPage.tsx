@@ -72,7 +72,7 @@ export function DocumentsPage({ type }: { type: DocType }) {
             { header: "Status", key: "status", width: 14 }, { header: "Total", key: "total", money: true }, ...(type === "invoice" ? [{ header: "Balance", key: "balance", money: true }] : []),
           ]}
           rowsOf={(r) => r.documents.map((d) => ({
-            number: d.number, date: shownDate(d), customer: d.customerName, plate: d.plate, status: d.cancelled ? "Cancelled" : STATUS_LABELS[d.status] ?? d.status, total: d.grossFils, balance: d.balanceFils,
+            number: d.number, date: shownDate(d), customer: d.customerName, plate: d.plate, status: d.cancelled ? "Cancelled" : STATUS_LABELS[d.status] ?? d.status, total: d.grossFils, balance: d.status === "draft" ? null : d.balanceFils,
           }))} />
         <Table
           rows={data?.documents ?? []}
