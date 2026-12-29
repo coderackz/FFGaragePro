@@ -125,6 +125,7 @@ All of this needs the right to edit customers.`,
 
 ## Buying stock
 - Purchases: raise a purchase order to a supplier, send it, then receive the goods with the supplier's invoice number. Stock goes up at the price paid.
+- A purchase order can be changed after it's sent, until its first delivery: the parts, quantities, prices, supplier and notes. It then says **Changed since it was sent** until you press **Send to vendor** again, or **They've been told** if you phoned. If you change the supplier, tell the first one their order is off.
 - Already bought at a shop: **Already bought** on the job card's line records it in one step.
 - Type part of a supplier's name, phone or TRN to choose them, or to find them on Suppliers.
 - Cancelled purchase orders are hidden: tick **Show cancelled**, or search for the number.

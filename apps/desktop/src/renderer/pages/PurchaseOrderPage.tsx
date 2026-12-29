@@ -26,7 +26,6 @@ export function PurchaseOrderPage() {
   const { can, garage, settings } = useAuth();
   const poQuery = useApi<{ purchaseOrder: PurchaseOrder }>(isNew ? null : `/api/purchase-orders/${id}`);
   const po = poQuery.data?.purchaseOrder ?? null;
-  const suppliers = useApi<{ suppliers: Supplier[] }>(isNew ? "/api/suppliers" : null);
   // Nobody is preselected: the supplier is chosen every time.
   const [supplierId, setSupplierId] = useState("");
   const [notes, setNotes] = useState("");
@@ -45,9 +44,11 @@ export function PurchaseOrderPage() {
   const manage = can("purchases.manage");
   const showCost = can("costs.view");
   const editable = manage && (isNew || (po?.editable ?? false));
+  const suppliers = useApi<{ suppliers: Supplier[] }>(editable && !po?.request ? "/api/suppliers" : null);
 
   useEffect(() => {
     if (po) {
+      setSupplierId(po.supplier?.id ?? "");
       setNotes(po.notes ?? "");
       setOrderDate(po.orderDate ?? "");
       setExpectedDate(po.expectedDate ?? "");
@@ -89,9 +90,12 @@ export function PurchaseOrderPage() {
       return res.purchaseOrder;
     }
     if (!dirty || !editable) return po!;
-    const res = await patch<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po!.id}`, body);
+    const from = po!.supplier;
+    const res = await patch<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${po!.id}`, { ...body, ...(supplierId && supplierId !== from?.id ? { supplierId } : {}) });
     poQuery.setData(res);
     setDirty(false);
+    const to = res.purchaseOrder.supplier;
+    if (from && to && from.id !== to.id && po!.status === "sent") toast.warning(`Now with ${to.name}. Tell ${from.name} their order is off.`, { duration: 10_000 });
     return res.purchaseOrder;
   };
 
@@ -99,17 +103,17 @@ export function PurchaseOrderPage() {
     if (status === "cancelled" && !window.confirm(`Cancel ${po!.number}? Job cards waiting on it can request the parts again.`)) return;
     const saved = await save();
     poQuery.setData(await patch<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${saved.id}`, { status, version: saved.version }));
-    toast.success(status === "sent" ? "Marked as sent" : "Purchase order cancelled");
+    toast.success(status === "sent" ? (po!.status === "sent" ? "Up to date with the vendor" : "Marked as sent") : "Purchase order cancelled");
   });
 
   /**
-   * A date changed: on a new or draft order it's saved with the rest; on an order already sent (its lines fixed) it's
-   * saved straight away.
+   * A date changed: on a new or draft order, or with other changes unsaved, it's saved with the rest; on an order
+   * already sent it's saved straight away.
    */
   const changeDate = (p: { orderDate?: string; expectedDate?: string }) => {
     if (p.orderDate !== undefined) setOrderDate(p.orderDate);
     if (p.expectedDate !== undefined) setExpectedDate(p.expectedDate);
-    if (isNew || editable) return setDirty(true);
+    if (isNew || dirty || po?.status === "draft") return setDirty(true);
     if (!po || !manage || p.orderDate === "") return;
     void run("dates", async () => {
       const body = { version: po.version, ...(p.orderDate ? { orderDate: p.orderDate } : {}), ...(p.expectedDate !== undefined ? { expectedDate: p.expectedDate || null } : {}) };
@@ -168,11 +172,22 @@ export function PurchaseOrderPage() {
           </>
         }
       />
+      {po?.changedSinceSent && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="changed-since-sent">
+          <span>Changed since it was sent. {po.supplier?.name ?? "The vendor"} hasn't been told.</span>
+          {manage && (
+            <span className="flex gap-2">
+              <Button size="sm" busy={busy === "sent"} onClick={() => setStatus("sent")}>They've been told</Button>
+              <Button size="sm" icon={<MessageCircle className="size-3.5" />} onClick={() => run("send", async () => { await save(); setSending(true); })}>Send to vendor</Button>
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-5">
-        {isNew && (
+        {(isNew || (editable && po?.supplier)) && (
           <Card title="Supplier">
             <Field label="Supplier" className="max-w-sm">
-              <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={supplierId} onChange={setSupplierId} label="Supplier" none="Choose the supplier…" />
+              <SupplierPicker suppliers={suppliers.data?.suppliers ?? []} value={supplierId} onChange={(v) => { setSupplierId(v); setDirty(true); }} label="Supplier" none="Choose the supplier…" />
             </Field>
           </Card>
         )}

@@ -491,6 +491,30 @@ function revive(c: Ctx, table: "customers" | "vehicles", id: string): void {
   addIssue(c, "delete_archived", table, id, archivedInstead(table, row, from), null, newId(), del.origin === c.own ? null : del.origin);
 }
 
+const lineKept = (c: Ctx, line: Row) =>
+  `${String(line.description)} was taken off ${c.db.get<{ number: string }>("SELECT number FROM purchase_orders WHERE id = ?", [String(line.po_id)])?.number ?? "a purchase order"} on one computer but received on another, so it stays on the order.`;
+
+/** What a delivery writes that names its order line. */
+const DELIVERED = new Set(["goods_receipt_lines", "stock_movements", "stock_units"]);
+
+/**
+ * A delivery arriving for an order line taken off here: the line comes back, from the row its delete logged, as a
+ * customer with work does (see revive). At the cloud that's its own change and the delete is no longer sent on.
+ */
+function revivePoLine(c: Ctx, id: string): void {
+  if (c.db.get("SELECT 1 FROM po_lines WHERE id = ?", [id])) return;
+  const del = c.db.get<{ seq: number; origin: string; data: string }>(
+    "SELECT seq, origin, data FROM change_log WHERE table_name = 'po_lines' AND row_id = ? AND op = 'delete' ORDER BY seq DESC LIMIT 1", [id],
+  );
+  if (!del) return;
+  const row = JSON.parse(del.data) as Row;
+  const write = () => writeRow(c, tableInfo("po_lines")!, id, row, row, undefined);
+  if (c.mode === "pc") return write();
+  as(c.db, c.own, null, write);
+  c.db.run("DELETE FROM change_log WHERE seq = ?", [del.seq]);
+  addIssue(c, "delete_refused", "po_lines", id, lineKept(c, row), null, newId(), del.origin === c.own ? null : del.origin);
+}
+
 function touch(c: Ctx, table: string, row: Row | null, rowId: string): void {
   const s = c.touched;
   // An address is printed from its parts, and the parts may have come from two places.
@@ -576,6 +600,15 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     if (c.mode === "cloud" && (t.name === "supplier_bills" || t.name === "manual_journals") && current.status !== "draft") {
       logOwn(c, t, e.rowId, syncedColumns(c.db, t));
       addIssue(c, "delete_refused", t.name, e.rowId, `${itemLabel(t.name, current)} had been entered on another computer, so deleting it on ${c.from} was undone.`);
+      return false;
+    }
+    // An order line taken off elsewhere but received here stays: the cloud sends its copy back. A PC just keeps it, as
+    // the cloud will once its delivery goes up.
+    if (t.name === "po_lines" && c.db.get("SELECT 1 FROM goods_receipt_lines WHERE po_line_id = ?", [e.rowId])) {
+      if (c.mode === "cloud") {
+        logOwn(c, t, e.rowId, syncedColumns(c.db, t));
+        addIssue(c, "delete_refused", t.name, e.rowId, lineKept(c, current));
+      }
       return false;
     }
     // A draft bill deleted for good: this database's own copy of its lines goes first.
@@ -677,6 +710,7 @@ function applyEntry(c: Ctx, e: ChangeEntry): boolean {
     const ref = (current ? { ...current, ...values } : values)[col];
     if (ref) revive(c, to, String(ref));
   }
+  if (DELIVERED.has(t.name) && data.po_line_id) revivePoLine(c, String(data.po_line_id));
   upsert(c, t, e.rowId, data, values, current);
   // A bill's lines are kept with it (lines_json); each database keeps its own copy in supplier_bill_lines.
   if (t.name === "supplier_bills" && ("lines_json" in values || !current)) writeBillLines(c.db, e.rowId);

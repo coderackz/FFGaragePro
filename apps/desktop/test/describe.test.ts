@@ -46,6 +46,13 @@ describe("activity log in plain words", () => {
     expect(describeAudit(entry({ action: "backup.restore", after: { file: "Fleetfix G 2026-11-18 09-00.db" } }))).toBe("Restored a backup (Fleetfix G 2026-11-18 09-00.db)");
   });
 
+  it("a purchase order changed after it was sent", () => {
+    const po = { number: "PO-00004", supplier: "Gulf Parts", netFils: 9000, notes: null, lines: [{ description: "Brake pads", qty: 2, unitCostFils: 4500 }] };
+    expect(describeAudit(entry({ action: "purchase_order.change", before: po, after: { ...po, supplier: "Deira Parts", netFils: 18000, lines: [{ ...po.lines[0], qty: 4 }] } })))
+      .toBe("Changed PO-00004 after it was sent — supplier Gulf Parts → Deira Parts; 2 × Brake pads → 4 × Brake pads; total AED 90.00 → AED 180.00");
+    expect(describeAudit(entry({ action: "purchase_order.change", before: po, after: { ...po, notes: "Urgent" } }))).toBe("Changed PO-00004 after it was sent — notes");
+  });
+
   it("credit, receipts and credit notes", () => {
     expect(describeAudit(entry({ action: "credit.override", after: { document: "INV-00012", approvedBy: "Owner One" } })))
       .toBe("Approved going over the credit limit on INV-00012");

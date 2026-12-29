@@ -35,8 +35,8 @@ describe("migration 39: Move credit between customers", () => {
     expect(rights(db, "advisor")).not.toContain("credit.move");
     expect(rights(db, "cashier")).not.toContain("credit.move");
     expect(rights(db, "custom")).toEqual(["invoices.issue"]);
-    expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 39 });
-    expect(SCHEMA_VERSION).toBe(39);
+    expect(db.get("SELECT MAX(id) AS v FROM schema_migrations")).toEqual({ v: 40 });
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(39);
     db.close();
   });
 

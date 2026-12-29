@@ -73,7 +73,7 @@ export function PurchaseOrdersPage() {
             { header: "Supplier", cell: (p) => p.supplierName ?? <span className="text-amber-700">Not chosen yet</span> },
             { header: "Date", cell: shownDate },
             { header: "Lines", cell: (p) => p.lineCount, align: "right" },
-            { header: "Status", cell: (p) => <StatusBadge status={p.status} /> },
+            { header: "Status", cell: (p) => <span className="flex items-center gap-2"><StatusBadge status={p.status} />{p.changedSinceSent && <span className="text-xs text-amber-700">Changed</span>}</span> },
             ...(showCost ? [{ header: "Amount", align: "right" as const, cell: (p: PurchaseOrderSummary) => formatAED(p.netFils ?? 0) }] : []),
           ]}
         />

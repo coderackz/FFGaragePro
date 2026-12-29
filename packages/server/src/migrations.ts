@@ -2252,6 +2252,11 @@ CREATE INDEX journal_entries_reverses ON journal_entries(reverses_id);
       }
     },
   },
+  {
+    id: 40,
+    // When a purchase order was changed after it was sent and its vendor not told yet (null: nothing to tell).
+    sql: "ALTER TABLE purchase_orders ADD COLUMN changed_at TEXT;",
+  },
 ];
 
 /** The newest migration this code knows: the garage database's schema version. */

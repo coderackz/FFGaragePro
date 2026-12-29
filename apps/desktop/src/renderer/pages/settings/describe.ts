@@ -102,6 +102,16 @@ export function describeAudit(e: AuditEntry): string {
       return `Made ${after.document ?? "a corrected invoice"} to re-issue ${after.reissueOf ?? "a cancelled invoice"}`;
     case "credit.transfer":
       return `Moved ${formatAED(Number(after.amountFils ?? 0))} of credit from ${after.from} to ${after.to} for ${after.document ?? "a corrected invoice"}${after.approvedBy ? `, approved by ${after.approvedBy}` : ""}`;
+    case "purchase_order.change": {
+      const was = e.before ?? {};
+      const items = (v: unknown) => ((v as { qty: number; description: string; unitCostFils: number }[] | undefined) ?? []).map((l) => `${l.qty} × ${l.description}`).join(", ") || "nothing";
+      const bits: string[] = [];
+      if (was.supplier !== after.supplier) bits.push(`supplier ${was.supplier} → ${after.supplier}`);
+      if (items(was.lines) !== items(after.lines)) bits.push(`${items(was.lines)} → ${items(after.lines)}`);
+      if (was.netFils !== after.netFils) bits.push(`total ${formatAED(Number(was.netFils ?? 0))} → ${formatAED(Number(after.netFils ?? 0))}`);
+      if (was.notes !== after.notes) bits.push("notes");
+      return `Changed ${after.number} after it was sent${bits.length ? ` — ${bits.join("; ")}` : ""}`;
+    }
     case "credit.override":
       return `Approved going over the credit limit on ${after.document ?? "a document"}`;
     case "receipt.create": {

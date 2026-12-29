@@ -44,7 +44,8 @@
     "e2e:booksedit": "playwright test -c playwright.booksedit.config.ts",
     "e2e:poparts": "playwright test -c playwright.poparts.config.ts",
     "e2e:refund": "playwright test -c playwright.refund.config.ts",
-    "e2e:lists": "playwright test -c playwright.lists.config.ts"
+    "e2e:lists": "playwright test -c playwright.lists.config.ts",
+    "e2e:poedit": "playwright test -c playwright.poedit.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

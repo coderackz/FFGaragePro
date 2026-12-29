@@ -251,7 +251,10 @@ export interface PurchaseOrder {
   /** Every line is a used part bought for a job. */
   usedPart?: boolean;
   /** Null: a job card's request, its vendor not chosen yet. */
-  supplier: Supplier | null; editable: boolean; lines: PoLine[]; netFils?: number; receipts?: GoodsReceipt[];
+  supplier: Supplier | null; editable: boolean;
+  /** Changed after it was sent, its vendor not told yet. */
+  changedSinceSent?: boolean;
+  lines: PoLine[]; netFils?: number; receipts?: GoodsReceipt[];
   /** A request: the buyer asks vendors for prices, then orders. */
   request?: boolean;
   job?: RequestJob | null;
@@ -283,7 +286,7 @@ export interface UnsentOrder { id: string; number: string; supplierName: string;
 export interface LatePart { poLineId: string; purchaseOrderId: string; purchaseOrderNumber: string; supplierName: string; description: string; qty: number; jobDocumentNumber: string | null }
 export interface BuyerList { requests: PartsRequest[]; unsent: UnsentOrder[]; late: LatePart[] }
 export interface PurchaseOrderSummary {
-  id: string; number: string; status: string; supplierId: string | null; supplierName: string | null; lineCount: number; usedPart?: boolean; createdAt: string; netFils?: number;
+  id: string; number: string; status: string; supplierId: string | null; supplierName: string | null; lineCount: number; usedPart?: boolean; changedSinceSent?: boolean; createdAt: string; netFils?: number;
   orderDate?: string | null; expectedDate?: string | null;
 }
 

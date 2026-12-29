@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { applyAdvances } from "../payables/payments";
 import { can, defaultPurchaseVat, docAction, dubaiDate, formatPoNumber, poLineNetFils, poLineTotalFils, prefixOf, poSchema, poUpdateSchema, receiveSchema, askVendorsSchema, orderRequestSchema, quotePricesSchema, requestPartSchema, requestPartsSchema, roundFils, usedPurchaseSchema, vendorMessageSchema } from "@ffgp/shared";
 import { z } from "zod";
+import { audit } from "../audit";
 import { requireAction, sessionUser, type SessionUser } from "../auth";
 import { newId, now, type Db } from "../db";
 import { page, pageLimit } from "../paging";
@@ -24,6 +25,8 @@ interface PoRow {
   created_by: string | null; created_at: string; updated_at: string; job_document_id: string | null;
   /** Chosen dates (YYYY-MM-DD): when it was ordered (blank on a draft: the day it's sent) and when the parts are expected. */
   order_date: string | null; expected_date: string | null;
+  /** Changed after it was sent, its vendor not told yet. */
+  changed_at: string | null;
 }
 interface PoLineRow {
   id: string; po_id: string; position: number; part_id: string | null; description: string; qty: number; received_qty: number;
@@ -186,7 +189,25 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
     return id;
   }
 
-  /** Replaces a draft PO's lines, keeping the ids of lines that stay so job cards stay linked. */
+  /** Why an order's supplier and lines can't change now (null: they can): until its first delivery, sent or not. */
+  function locked(po: PoRow, lines: Pick<PoLineRow, "received_qty">[]): string | null {
+    if (po.status === "cancelled") return `${po.number} is cancelled`;
+    if (!["draft", "sent"].includes(po.status) || lines.some((l) => l.received_qty > 0)) return `Part of ${po.number} has been received, so it can't be changed`;
+    return null;
+  }
+  const changedSinceSent = (po: Pick<PoRow, "status" | "changed_at">) => po.status === "sent" && !!po.changed_at;
+
+  /** An order as its vendor has it (dates aside: when parts are expected is often the vendor's own answer). */
+  function asSent(id: string) {
+    const po = getPo(id)!;
+    return {
+      number: po.number, supplier: po.supplier_id ? db.get<{ name: string }>("SELECT name FROM suppliers WHERE id = ?", [po.supplier_id])!.name : null, supplierId: po.supplier_id,
+      netFils: poLines(id).reduce((sum, l) => sum + lineTotal(l), 0), notes: po.notes || null,
+      lines: poLines(id).map((l) => ({ description: l.description, qty: l.qty, unitCostFils: l.unit_cost_fils, partId: l.part_id, pack: l.pack_name ?? null })),
+    };
+  }
+
+  /** Replaces a PO's lines until its first delivery, keeping the ids of lines that stay so job cards stay linked. */
   function replaceLines(poId: string, lines: PoLineInput[], userId: string) {
     const existing = new Map(poLines(poId).map((l) => [l.id, l]));
     const keep = new Set<string>();
@@ -319,7 +340,9 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       id: po.id, number: po.number, status: po.status, version: po.version, notes: po.notes, createdAt: po.created_at, updatedAt: po.updated_at, createdBy,
       orderDate: po.order_date, expectedDate: po.expected_date,
       supplier: supplier && { id: supplier.id, name: supplier.name, trn: supplier.trn, phone: supplier.phone, email: supplier.email, address: supplier.address, isFleetfix: !!supplier.is_fleetfix },
-      editable: po.status === "draft",
+      /** Its supplier, lines and notes can change until the first delivery. */
+      editable: locked(po, lines) === null,
+      changedSinceSent: changedSinceSent(po),
       /** A job card's request: no vendor yet; the buyer asks vendors for prices, then orders. */
       request: !po.supplier_id && po.status === "draft",
       job: requestJob(db, po.job_document_id),
@@ -379,7 +402,7 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       purchaseOrders: rows.map((r) => ({
         id: r.id, number: r.number, status: r.status, supplierId: r.supplier_id, supplierName: r.supplier_name, lineCount: r.line_count,
         usedPart: r.line_count > 0 && r.used_count === r.line_count,
-        createdAt: r.created_at, orderDate: r.order_date, expectedDate: r.expected_date, ...(showCost ? { netFils: r.net_fils } : {}),
+        changedSinceSent: changedSinceSent(r), createdAt: r.created_at, orderDate: r.order_date, expectedDate: r.expected_date, ...(showCost ? { netFils: r.net_fils } : {}),
       })),
       more,
     };
@@ -419,12 +442,32 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
       if (input.version !== undefined && input.version !== po.version) {
         throw conflict(`${po.number} was changed on another PC. Reload it and try again.`);
       }
+      const lines = poLines(po.id);
+      const refused = input.lines || input.supplierId ? locked(po, lines) : null;
+      if (refused) throw conflict(refused);
+      const before = po.status === "sent" ? asSent(po.id) : null;
+      if (input.supplierId && input.supplierId !== po.supplier_id) {
+        if (!po.supplier_id) throw conflict("Order this request from a vendor instead");
+        checkSupplier(input.supplierId);
+        db.run("UPDATE purchase_orders SET supplier_id = ? WHERE id = ?", [input.supplierId, po.id]);
+      }
       if (input.lines) {
-        if (po.status !== "draft") throw conflict(`${po.number} has been sent; its lines can't be changed`);
-        replaceLines(po.id, input.lines, user.id);
+        // Someone who can't see costs sends none: the lines keep theirs.
+        const was = new Map(can(user, "costs.view") ? [] : lines.map((l) => [l.id, l]));
+        replaceLines(po.id, input.lines.map((l) => {
+          const old = l.id ? was.get(l.id) : undefined;
+          return old ? { ...l, unitCostFils: old.unit_cost_fils, packCostFils: l.packSize && l.packSize === old.pack_size ? old.pack_cost_fils ?? null : null } : l;
+        }), user.id);
         updateNet(po.id);
       }
       if (input.notes !== undefined) db.run("UPDATE purchase_orders SET notes = ? WHERE id = ?", [input.notes, po.id]);
+      if (before) {
+        const after = asSent(po.id);
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          db.run("UPDATE purchase_orders SET changed_at = ? WHERE id = ?", [now(), po.id]);
+          audit(db, { action: "purchase_order.change", entity: "purchase_order", entityId: po.id, before, after, userId: user.id });
+        }
+      }
       if (input.orderDate !== undefined || input.expectedDate !== undefined) {
         const orderDate = input.orderDate ?? po.order_date;
         const expected = input.expectedDate !== undefined ? input.expectedDate : po.expected_date;
@@ -439,8 +482,13 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
           unlinkJobs("SELECT id FROM po_lines WHERE po_id = ?", [po.id]);
         }
         db.run("UPDATE purchase_orders SET status = ? WHERE id = ?", [input.status, po.id]);
+        if (input.status === "sent") db.run("UPDATE purchase_orders SET changed_at = NULL WHERE id = ?", [po.id]);
         // Sent without a chosen order date: ordered today.
         if (input.status === "sent") db.run("UPDATE purchase_orders SET order_date = COALESCE(order_date, ?) WHERE id = ?", [dubaiDate(now()), po.id]);
+      } else if (input.status === "sent") {
+        // Sent again, or its vendor told another way: nothing is left to tell them.
+        if (!changedSinceSent(getPo(po.id)!)) throw conflict(`${po.number} has already been sent`);
+        db.run("UPDATE purchase_orders SET changed_at = NULL WHERE id = ?", [po.id]);
       }
       updateNet(po.id);
     });
@@ -632,6 +680,9 @@ export function purchaseRoutes(app: FastifyInstance, db: Db, docs: { full: Docum
         );
       } else if (po.status === "draft") {
         db.run("UPDATE purchase_orders SET status = 'sent', order_date = COALESCE(order_date, ?), updated_at = ? WHERE id = ?", [dubaiDate(t), t, po.id]);
+        updateNet(po.id);
+      } else if (po.changed_at) {
+        db.run("UPDATE purchase_orders SET changed_at = NULL, updated_at = ? WHERE id = ?", [t, po.id]);
         updateNet(po.id);
       }
       return queueMessage(db, {

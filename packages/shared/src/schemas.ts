@@ -338,6 +338,7 @@ export const poSchema = z.object({
 export const poUpdateSchema = z.object({
   /** The version the editor loaded; a different current version means another PC changed it. */
   version: z.number().int().min(0).optional(),
+  supplierId: z.string().uuid().optional(),
   notes: patchText(4000),
   orderDate: day.optional(),
   expectedDate: day.nullable().optional(),
